@@ -140,7 +140,7 @@ Firmware dependencies are declared through the ESP-IDF component manager:
 - `espressif/cjson`
 - `78/esp-opus`
 - StickS3 and Magiclick 2P5 use `espressif/esp_codec_dev` and `lvgl/lvgl`
-- StickS3 uses `espressif/bmi270` for shake cancellation
+- StickS3 uses `espressif/bmi270` for shake-to-delete-last-sentence
 - Magiclick 2P5 also uses `espressif/esp_lcd_gc9a01` for the GC9107 panel
 - Magiclick 2P5 and VoiceStick C3 use `espressif/adc_battery_estimation` for battery percentage
 - VoiceStick C3: `espressif/led_strip`

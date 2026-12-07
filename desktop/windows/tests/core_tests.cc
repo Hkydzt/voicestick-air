@@ -974,7 +974,7 @@ void TestCoordinatorPreservesRecordingAcrossDeviceDisconnect() {
     }
 }
 
-void TestCoordinatorPrimaryPausesAndHostShakeCancelsConfirmation() {
+void TestCoordinatorPrimaryPausesAndShakeDeletesLastPhrase() {
     auto config = AppConfig::Defaults();
     config.auto_enter = true;
     auto ble = std::make_unique<FakeBleCentral>();
@@ -989,7 +989,7 @@ void TestCoordinatorPrimaryPausesAndHostShakeCancelsConfirmation() {
     ble_ptr->on_audio_frame("5A74", AudioStartFrame(1, 0));
     ble_ptr->on_audio_frame("5A74", AudioDataFrame(1, 1));
     ble_ptr->on_audio_frame("5A74", EmptyEndFrame(1, 2, 600));
-    asr_ptr->on_final({"hello"});
+    asr_ptr->on_final({"第一句。第二句。"});
 
     // Entering pending confirmation stops audio_in so primary button pauses instead of recording.
     assert(!ble_ptr->stopped_audio_in.empty() && ble_ptr->stopped_audio_in.back() == "5A74");
@@ -1000,9 +1000,9 @@ void TestCoordinatorPrimaryPausesAndHostShakeCancelsConfirmation() {
     ble_ptr->on_audio_frame("5A74", AudioStartFrame(1, 4));
 
     assert(ui.final_countdowns.size() == 1);
-    assert(ui.final_countdowns.back() == "hello");
+    assert(ui.final_countdowns.back() == "第一句。第二句。");
     assert(ui.paused_finals.size() == 1);
-    assert(ui.paused_finals.back() == "hello");
+    assert(ui.paused_finals.back() == "第一句。第二句。");
     assert(ble_ptr->sent_displays.back().scene == "confirmation");
     assert(ui.countdown_duration_ms == 1000);
     assert(!ble_ptr->started_imu.empty());
@@ -1010,20 +1010,36 @@ void TestCoordinatorPrimaryPausesAndHostShakeCancelsConfirmation() {
     ui.final_countdown_completion();
     assert(input.pasted_text.empty());
 
-    // IMU shake from another device does not cancel.
+    // A shake from another device does not touch the draft.
     EmitShakeSamples(*ble_ptr, "6B85");
+    assert(ui.paused_finals.size() == 1);
     assert(ui.hide_overlay_count == 0);
 
-    // IMU shake from active device cancels paused confirmation and stops IMU.
+    // A shake from the active device deletes the last sentence and keeps the
+    // confirmation window open.
     EmitShakeSamples(*ble_ptr, "5A74");
+    assert(ui.paused_finals.size() == 2);
+    assert(ui.paused_finals.back() == "第一句。");
+    assert(ui.hide_overlay_count == 0);
+    assert(ble_ptr->stopped_imu.empty());
+
+    // Never delete the only remaining sentence.
+    EmitShakeSamples(*ble_ptr, "5A74");
+    assert(ui.paused_finals.size() == 2);
+    assert(ui.paused_finals.back() == "第一句。");
+
+    // Cancel still discards the whole draft and stops the IMU stream.
+    coordinator.DismissPendingConfirmation();
     assert(ui.hide_overlay_count == 1);
     assert(!ble_ptr->stopped_imu.empty() && ble_ptr->stopped_imu.back() == "5A74");
 
     assert(coordinator.RestoreLastInputConfirmation());
+    assert(ui.paused_finals.size() == 3);
+    assert(ui.paused_finals.back() == "第一句。第二句。");
     ui.edited_confirmation = "edited";
     input.paste_succeeds = false;
     coordinator.ConfirmPendingPaste();
-    assert(ui.paused_finals.size() == 2);
+    assert(ui.paused_finals.size() == 3);
     assert(input.attempted_enter && !input.used_current_field);
     assert(ui.concealed_confirmations == 1);
     assert(ui.paste_failures == 1);
@@ -1360,7 +1376,7 @@ int main() {
     TestCoordinatorPreservesRecordingAcrossDeviceDisconnect();
     TestRapidTapControlQueue();
     TestLostAudioReplies();
-    TestCoordinatorPrimaryPausesAndHostShakeCancelsConfirmation();
+    TestCoordinatorPrimaryPausesAndShakeDeletesLastPhrase();
     TestCoordinatorCloudOutputWithManualAndImmediateConfirmation();
     TestCoordinatorOtherDeviceDuringRecordingGetsReady();
     TestCoordinatorSubtitleOutputSkipsPaste();

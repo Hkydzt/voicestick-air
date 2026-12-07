@@ -383,6 +383,7 @@ private:
     std::map<std::string, DeviceImuCapabilities> device_imu_caps_;
     std::optional<std::string> shake_device_id_;
     ShakeDetector shake_detector_;
+    std::chrono::steady_clock::time_point shake_ignore_until_{};
     std::atomic_uint64_t shake_renew_generation_{0};
     std::map<std::string, DeviceFirmwareInfo> firmware_info_by_device_id_;
     struct FirmwareFeed {

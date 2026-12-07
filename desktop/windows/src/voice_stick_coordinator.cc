@@ -43,6 +43,58 @@ std::string AsrStartFailureMessage(const AsrClient& asr) {
     return message.empty() ? "Failed to start ASR" : message;
 }
 
+// Removes the last phrase from a draft without ever clearing the whole draft.
+// Chinese punctuation is the primary boundary for dictation; ASCII punctuation
+// and newlines are accepted as well. A draft with only one phrase is left
+// unchanged so repeated shakes cannot erase everything.
+bool TrimLastPhrase(std::string& text) {
+    const auto trim_right = [](std::string& value) {
+        const auto pos = value.find_last_not_of(" \t\r\n");
+        if (pos == std::string::npos) {
+            value.clear();
+        } else {
+            value.erase(pos + 1);
+        }
+    };
+    trim_right(text);
+    if (text.empty()) return false;
+
+    static constexpr std::string_view kBoundaries[] = {
+        "。", "！", "？", "；", "，", "、", "\n", "!", "?", ";", ",",
+    };
+    const auto view = std::string_view(text);
+
+    // Skip the terminator of the final phrase. What remains before it is the
+    // phrase to delete; the preceding boundary is what stays in the draft.
+    std::size_t content_end = text.size();
+    while (content_end > 0) {
+        bool stripped = false;
+        for (const auto boundary : kBoundaries) {
+            if (content_end >= boundary.size() &&
+                view.substr(content_end - boundary.size(), boundary.size()) == boundary) {
+                content_end -= boundary.size();
+                stripped = true;
+                break;
+            }
+        }
+        if (!stripped) break;
+    }
+    if (content_end == 0) return false;
+
+    std::size_t boundary_end = 0;
+    for (const auto boundary : kBoundaries) {
+        const auto pos = view.rfind(boundary, content_end - 1);
+        if (pos != std::string_view::npos && pos + boundary.size() <= content_end) {
+            boundary_end = std::max(boundary_end, pos + boundary.size());
+        }
+    }
+    if (boundary_end == 0) return false;
+
+    text.erase(boundary_end);
+    trim_right(text);
+    return true;
+}
+
 } // namespace
 
 VoiceStickCoordinator::VoiceStickCoordinator(AppConfig config,
@@ -728,10 +780,21 @@ void VoiceStickCoordinator::HandleImuFrame(const ImuStreamFrame& frame, const st
     if (pending_paste_state_.kind != PendingPasteKind::kPaused || shake_device_id_ != device_id) return;
     const auto it = device_imu_caps_.find(device_id);
     if (it == device_imu_caps_.end() || it->second.accel_lsb_per_g == 0) return;
+    const auto now = std::chrono::steady_clock::now();
+    if (now < shake_ignore_until_) return;
     if (shake_detector_.Sample(frame.ax, frame.ay, frame.az, it->second.accel_lsb_per_g,
                                static_cast<std::int64_t>(frame.timestamp_ms) * 1000LL)) {
-        StopShakeConfirmation();
-        DismissPendingConfirmation();
+        // The edited draft is authoritative: keep user edits made in the
+        // confirmation window, then remove only its last phrase.
+        const auto edited = ui_->EditedConfirmationText();
+        std::string text = edited.value_or(pending_paste_state_.text);
+        if (TrimLastPhrase(text)) {
+            LogCoordinatorLine("shake trim dev=VS-" + device_id + " remaining_bytes=" +
+                               std::to_string(text.size()));
+            EnterPausedConfirmation(text, "shake_trim");
+            shake_detector_.Reset();
+            shake_ignore_until_ = now + std::chrono::milliseconds(500);
+        }
     }
 }
 
@@ -758,6 +821,7 @@ void VoiceStickCoordinator::StartShakeConfirmation(const std::string& device_id)
     StopShakeConfirmation();
     shake_device_id_ = device_id;
     shake_detector_.Reset();
+    shake_ignore_until_ = {};
     const auto generation = shake_renew_generation_.fetch_add(1) + 1;
     ble_->StartImu(device_id, "accel", 50, 3000);
     std::thread([this, alive = alive_, generation, device_id] {

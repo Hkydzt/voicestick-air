@@ -33,8 +33,8 @@ constexpr const wchar_t* kOverlayFontFamily = L"Microsoft YaHei UI";
 constexpr float kTextLayoutMaxHeight = 10000.0f;
 constexpr wchar_t kSendTitle[] = L"Send [Main]";
 constexpr wchar_t kRetryTitle[] = L"Paste Here";
-constexpr wchar_t kCancelShakeTitle[] = L"Cancel [Shake]";
 constexpr wchar_t kCancelSideTitle[] = L"Cancel [Side]";
+constexpr wchar_t kShakeHintTitle[] = L"Shake: delete last sentence";
 constexpr int kConfirmationMargin = 24;
 constexpr int kConfirmationButtonGap = 10;
 constexpr COLORREF kConfirmationTextColor = RGB(32, 32, 32);
@@ -347,10 +347,10 @@ void OverlayWindow::ShowPausedFinal(const std::string& text, bool supports_shake
         SendMessageW(draft_edit_, EM_SETSEL, 0, 0);
         SendMessageW(draft_edit_, EM_EMPTYUNDOBUFFER, 0, 0);
     }
-    SetWindowTextW(confirmation_status_, L"");
+    show_shake_hint_ = supports_shake;
+    SetWindowTextW(confirmation_status_, supports_shake ? kShakeHintTitle : L"");
     SetWindowTextW(send_button_, has_primary_button ? kSendTitle : L"Send");
-    SetWindowTextW(cancel_button_, supports_shake ? kCancelShakeTitle
-                       : (has_secondary_button ? kCancelSideTitle : L"Cancel"));
+    SetWindowTextW(cancel_button_, has_secondary_button ? kCancelSideTitle : L"Cancel");
     retrying_paste_ = false;
     mode_ = Mode::kPaused;
     text_ = text_wide;
@@ -462,6 +462,7 @@ void OverlayWindow::SetConfirmationMode(bool active) {
     confirmation_active_ = active;
     if (!active) {
         retrying_paste_ = false;
+        show_shake_hint_ = false;
         for (HWND control : {draft_edit_, confirmation_status_, cancel_button_, send_button_}) {
             ShowWindow(control, SW_HIDE);
         }
@@ -504,7 +505,7 @@ int OverlayWindow::ConfirmationButtonWidth(std::wstring_view title) {
 
 int OverlayWindow::MinimumConfirmationWidth() {
     SetConfirmationFonts();
-    const int cancel = std::max(ConfirmationButtonWidth(kCancelShakeTitle), ConfirmationButtonWidth(kCancelSideTitle));
+    const int cancel = ConfirmationButtonWidth(kCancelSideTitle);
     const int send = std::max(ConfirmationButtonWidth(kSendTitle), ConfirmationButtonWidth(kRetryTitle));
     return 2 * Dp(kConfirmationMargin) + Dp(kConfirmationButtonGap) + cancel + send;
 }
@@ -560,7 +561,7 @@ void OverlayWindow::LayoutConfirmationControls() {
     MoveWindow(cancel_button_, right - send_width - gap - cancel_width, button_top,
                cancel_width, button_height, TRUE);
     MoveWindow(send_button_, right - send_width, button_top, send_width, button_height, TRUE);
-    ShowWindow(confirmation_status_, retrying_paste_ ? SW_SHOWNA : SW_HIDE);
+    ShowWindow(confirmation_status_, retrying_paste_ || show_shake_hint_ ? SW_SHOWNA : SW_HIDE);
     ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
     RedrawWindow(hwnd_, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW);
     UpdateShadow(x, y, width, height);

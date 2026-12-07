@@ -93,6 +93,7 @@ private:
     UINT confirmation_font_dpi_ = 0;
     bool confirmation_active_ = false;
     bool retrying_paste_ = false;
+    bool show_shake_hint_ = false;
     Mode mode_ = Mode::kHidden;
     std::wstring text_;
     std::wstring output_mode_;

@@ -53,7 +53,7 @@ Magiclick 2P5 复位时按住左键可进入 USB 下载模式。
 
 macOS 菜单栏里的 `Send Confirmation` 可以选择立即粘贴、1、2、3、5、10、15 秒倒计时或手动确认。确认窗也可以用触控板编辑文字、点 **Send** 粘贴或点 **Cancel** 取消。
 
-StickS3 和 MagiClick 2P5 在暂停确认时也可以摇晃设备，取消当前草稿。
+StickS3 和 MagiClick 2P5 在暂停确认时也可以摇晃设备，删除草稿的最后一句；连续摇晃可以逐句删除，但不会删掉最后一句。
 
 语音和游戏共用 `button_down` / `button_up` 事件，设备上报按键 ID 和设备时间戳。VoiceStick 0.5.0 需要搭配固件 0.5.0 才能使用输入功能，旧固件仍可连接并从设备菜单升级。桌面应用管理交互状态并回传 `ui_state`。StickS3 显示配对、就绪、录音、识别、待确认、错误和电池状态，空闲 30 秒后调暗背光。接 USB 或充电时保持在调暗状态。
 
@@ -96,7 +96,7 @@ idf.py -B build-magiclick-2p5 -DBOARD=magiclick_2p5 build
 idf.py -B build-magiclick-2p5 -p /dev/cu.usbmodemXXXX flash monitor
 ```
 
-`boards/<board>/board.cmake` 选择芯片，板级默认配置叠加在固件公共配置之上。可通过 `idf.py -B build-c3 menuconfig` 调整 C3 的麦克风时钟、声道和增益。公共依赖包括 `espressif/button`、`espressif/cjson` 和 `78/esp-opus`。StickS3 和 Magiclick 2P5 使用 `espressif/esp_codec_dev` 和 `lvgl/lvgl`。StickS3 用 `espressif/bmi270` 支持摇晃取消，Magiclick 的 GC9107 屏幕使用 `espressif/esp_lcd_gc9a01`。Magiclick 和 C3 共用 `espressif/adc_battery_estimation` 估算电量，C3 用 `espressif/led_strip` 驱动状态灯。
+`boards/<board>/board.cmake` 选择芯片，板级默认配置叠加在固件公共配置之上。可通过 `idf.py -B build-c3 menuconfig` 调整 C3 的麦克风时钟、声道和增益。公共依赖包括 `espressif/button`、`espressif/cjson` 和 `78/esp-opus`。StickS3 和 Magiclick 2P5 使用 `espressif/esp_codec_dev` 和 `lvgl/lvgl`。StickS3 用 `espressif/bmi270` 支持摇晃删除最后一句，Magiclick 的 GC9107 屏幕使用 `espressif/esp_lcd_gc9a01`。Magiclick 和 C3 共用 `espressif/adc_battery_estimation` 估算电量，C3 用 `espressif/led_strip` 驱动状态灯。
 
 分区表包含两个 3 MB OTA 槽和一个 1984 KB 存储区。使用旧单应用分区表的 StickS3，需要先通过 USB 运行一次 `idf.py -p /dev/cu.usbmodemXXXX erase-flash flash monitor`，再使用 BLE OTA。该命令会擦除设备上的现有数据。
 
