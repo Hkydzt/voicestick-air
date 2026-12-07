@@ -515,7 +515,8 @@ void OverlayWindow::LayoutConfirmationControls() {
     const int shadow = Dp(kShadowPadding);
     const int body_width = target_window_width_ - shadow * 2;
     const int preview_height = target_window_height_ - shadow * 2;
-    const int footer = Dp(retrying_paste_ ? kPasteFailureFooterHeight : kConfirmationFooterHeight);
+    const int footer = Dp(retrying_paste_ || show_shake_hint_ ? kPasteFailureFooterHeight
+                                                              : kConfirmationFooterHeight);
     const int text_left = Dp(kHorizontalPadding) + Dp(kIndicatorSize) + Dp(kContentSpacing);
     const int vertical_padding = Dp(kVerticalPadding);
     const int button_height = Dp(38);
@@ -743,7 +744,8 @@ void OverlayWindow::OnPaint() {
         const int indicator = Dp(kIndicatorSize);
         RECT client{};
         GetClientRect(hwnd_, &client);
-        const int body_height = client.bottom - Dp(retrying_paste_ ? kPasteFailureFooterHeight : kConfirmationFooterHeight);
+        const int body_height = client.bottom - Dp(retrying_paste_ || show_shake_hint_
+            ? kPasteFailureFooterHeight : kConfirmationFooterHeight);
         PaintIndicator(graphics, Dp(kHorizontalPadding), (body_height - indicator) / 2, indicator);
     } else {
         PaintPreview(dc);
