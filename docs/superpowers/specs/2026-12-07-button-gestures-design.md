@@ -1,7 +1,7 @@
 # 固件实体按键手势设计
 
 - 日期：2026-12-07
-- 状态：已批准，待实现
+- 状态：已实现（2026-12-07）
 - 需求来源：m04826（两个实体键都支持长按、双击、三击判定）
 - 实现范围：Windows 桌面客户端 + 共享层；不改固件、不改 BLE 协议
 
@@ -100,7 +100,7 @@ public:
 
 `desktop/windows/src/voice_stick_coordinator.cc` 的 `HandleButtonEvent`：
 
-- `primary`：保留现有录音触发、`HandleFrontButtonDuringPendingPaste` 和 `HandleCaptureStop` 逻辑；同时把 down/up 送入手势检测器。
+- `primary`：保留现有录音触发、`HandleFrontButtonDuringPendingPaste` 和 `HandleCaptureStop` 逻辑；仅在点击说话（`click_to_talk`）模式下把 down/up 送入手势检测器，按住说话模式不参与手势判定，保持原始录音手感。
 - `secondary`：删除 `secondary_down_ms_` 的 3000ms 短按判断，改为 down 调 `Press`、up 调 `Release`，单击动作由手势层派发。
 - 旧字段 `secondary_down_ms_` 和 `HandleButtonEvent` 中的直接 `HandleSecondaryButtonClick` 调用删除。
 
@@ -204,12 +204,11 @@ secondary_long = "none"
 
 ### 7.2 Settings 对话框
 
-- `desktop/windows/src/settings_dialog.h/.cc` 增加 `Button Gestures...` 按钮，ID `2016`，放在 Input Box Size 下方。
-- 新增 `desktop/windows/src/button_gesture_dialog.h/.cc`，构造函数接收 `HINSTANCE`、父窗口、`AppConfig`；保存时通过 `on_config_changed` 返回新配置。
-- 对话框尺寸 560×360，两列（Primary / Secondary）× 四行（Single / Double / Triple / Long press），共 8 个 ComboBox。
+- `desktop/windows/src/settings_dialog.h/.cc` 增加 `Button Gestures...` 按钮，ID `2016`，放在 Open Config Folder 旁边。
+- `ButtonGestureDialog` 实际实现也放在 `desktop/windows/src/settings_dialog.h/.cc`（没有单独新增 `button_gesture_dialog.*`，因此 `CMakeLists.txt` 无需加新源文件）；构造函数接收 `HINSTANCE`、父窗口和 `ButtonGestureConfig`，保存时通过 `on_saved` 回调把新配置写回父对话框的 `config_`。
+- 对话框尺寸 660×270 逻辑像素，两列（Primary button (front) / Secondary button (side)）× 四行（Single click / Double click / Triple click / Long press），共 8 个 ComboBox。
 - 每个 ComboBox 选项为 `None`、`Cancel / Restore`、`Restore Last Input`、`Open Settings`、`Toggle Interaction Mode`。
-- 底部 `Save` / `Cancel`；`Save` 写回 8 个键、关闭对话框，并由 `Win32App` 现有配置保存/`UpdateConfig` 流程应用。
-- `desktop/windows/CMakeLists.txt` 的 `VoiceStickApp` 源列表加入 `src/button_gesture_dialog.cc`。
+- 底部 `Save` / `Cancel`；`Save` 写回 8 个键、关闭对话框，并在父设置对话框点 Save 时随 `AppConfig::Save()` 一起写入 `config.toml`。
 
 ## 8. 错误处理与边界
 
@@ -261,8 +260,8 @@ secondary_long = "none"
 
 - `desktop/shared/button_gesture_detector.h`
 - `desktop/shared/tests/button_gesture_detector_test.h`
-- `desktop/windows/src/button_gesture_dialog.h`
-- `desktop/windows/src/button_gesture_dialog.cc`
+
+实际实现把 `ButtonGestureDialog` 放在 `desktop/windows/src/settings_dialog.h/.cc`，未新增独立的 `button_gesture_dialog.*`。
 
 修改：
 

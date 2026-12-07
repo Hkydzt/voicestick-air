@@ -38,6 +38,11 @@ std::string NewConfirmationId() {
                        bytes[12], bytes[13], bytes[14], bytes[15]);
 }
 
+std::uint64_t SteadyNowMs() {
+    return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count());
+}
+
 std::string AsrStartFailureMessage(const AsrClient& asr) {
     const auto message = asr.LastStartError();
     return message.empty() ? "Failed to start ASR" : message;
@@ -150,7 +155,10 @@ void VoiceStickCoordinator::Start() {
                 }
             }
         }
-        std::erase_if(secondary_down_ms_, [&](const auto& entry) { return is_disconnected(entry.first); });
+        {
+            std::lock_guard lock(button_gesture_mutex_);
+            std::erase_if(button_gesture_detectors_, [&](const auto& entry) { return is_disconnected(entry.first); });
+        }
         std::erase_if(active_capture_utterance_, [&](const auto& entry) { return is_disconnected(entry.first); });
         std::erase_if(device_imu_caps_, [&](const auto& entry) { return is_disconnected(entry.first); });
         if (shake_device_id_ && is_disconnected(*shake_device_id_)) {
@@ -196,7 +204,8 @@ void VoiceStickCoordinator::Start() {
     };
     ble_->on_input_gap = [this](std::string device_id) {
         if (is_shutdown_) return;
-        secondary_down_ms_.erase(device_id);
+        std::lock_guard lock(button_gesture_mutex_);
+        button_gesture_detectors_.erase(device_id);
     };
     ble_->on_audio_frame = [this](std::string device_id, AudioStreamFrame frame) {
         if (is_shutdown_) return;
@@ -271,6 +280,10 @@ void VoiceStickCoordinator::UpdateConfig(AppConfig config) {
 
     const bool interaction_changed = config_.interaction_mode != config.interaction_mode;
     config_ = std::move(config);
+    {
+        std::lock_guard lock(button_gesture_mutex_);
+        button_gesture_detectors_.clear();
+    }
     translator_ = LLMTranslationClient(config_);
     if (interaction_changed || was_recognizing) {
         for (const auto& device_id : ble_->ConnectedReadyDeviceIds()) {
@@ -616,6 +629,11 @@ void VoiceStickCoordinator::HandleButtonEvent(const std::string& device_id,
                                               std::uint32_t timestamp_ms) {
     if (!CanUseDeviceInput(device_id)) return;
     if (button == "primary") {
+        // In hold-to-talk mode the primary button is exclusively the record
+        // key; feeding it to the gesture layer would compete with recording.
+        if (config_.interaction_mode == InteractionMode::kClickToTalk) {
+            FeedButtonGesture(device_id, ButtonId::kPrimary, is_down);
+        }
         if (is_down) {
             if (HandleFrontButtonDuringPendingPaste(device_id)) return;
             if (session_state_ != SessionState::kReady && !active_capture_utterance_.contains(device_id)) {
@@ -629,13 +647,60 @@ void VoiceStickCoordinator::HandleButtonEvent(const std::string& device_id,
             HandleCaptureStop(capture->second, device_id, is_down ? "button_toggle" : "button_up", timestamp_ms);
         }
     } else if (button == "secondary") {
+        FeedButtonGesture(device_id, ButtonId::kSecondary, is_down);
+    }
+}
+
+void VoiceStickCoordinator::FeedButtonGesture(const std::string& device_id, ButtonId button, bool is_down) {
+    const auto now = SteadyNowMs();
+    std::optional<ButtonGestureEvent> emitted;
+    {
+        std::lock_guard lock(button_gesture_mutex_);
+        auto& detector = button_gesture_detectors_[device_id];
         if (is_down) {
-            secondary_down_ms_[device_id] = timestamp_ms;
-        } else if (const auto press = secondary_down_ms_.extract(device_id);
-                   !press.empty() && timestamp_ms >= press.mapped() &&
-                   timestamp_ms - press.mapped() < 3000) {
-            HandleSecondaryButtonClick(device_id);
+            detector.Press(button, now, &emitted);
+        } else {
+            emitted = detector.Release(button, now);
         }
+    }
+    if (emitted) DispatchButtonGesture(device_id, *emitted);
+}
+
+void VoiceStickCoordinator::PollButtonGestures(std::uint64_t now_ms) {
+    const auto now = now_ms == 0 ? SteadyNowMs() : now_ms;
+    std::vector<std::pair<std::string, ButtonGestureEvent>> emitted;
+    {
+        std::lock_guard lock(button_gesture_mutex_);
+        for (auto& [device_id, detector] : button_gesture_detectors_) {
+            while (auto event = detector.Tick(now)) {
+                emitted.emplace_back(device_id, *event);
+            }
+        }
+    }
+    for (const auto& [device_id, event] : emitted) {
+        DispatchButtonGesture(device_id, event);
+    }
+}
+
+void VoiceStickCoordinator::DispatchButtonGesture(const std::string& device_id,
+                                                   const ButtonGestureEvent& event) {
+    const auto action = ButtonActionForGesture(config_.button_gestures, event.button, event.gesture);
+    if (action == ButtonAction::kNone) return;
+    LogCoordinatorLine("button gesture " + std::string(ButtonGestureName(event.gesture)) + " -> " +
+                       ButtonActionName(action));
+    switch (action) {
+    case ButtonAction::kCancelRestore:
+        HandleSecondaryButtonClick(device_id);
+        break;
+    case ButtonAction::kRestoreLastInput:
+        RestoreLastInputConfirmation(device_id);
+        break;
+    case ButtonAction::kOpenSettings:
+    case ButtonAction::kToggleInteractionMode:
+        if (on_button_gesture_action) on_button_gesture_action(action, device_id);
+        break;
+    case ButtonAction::kNone:
+        break;
     }
 }
 

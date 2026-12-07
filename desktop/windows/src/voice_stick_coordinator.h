@@ -184,6 +184,9 @@ public:
     void RemovePairedDevice(const std::string& device_id);
     void CancelPendingConnect(const std::string& device_id);
     bool RestoreLastInputConfirmation();
+    // Polls the per-device button gesture detectors. Call about every 25 ms
+    // from the UI thread so pending clicks and long presses are emitted.
+    void PollButtonGestures(std::uint64_t now_ms = 0);
     void ConfirmPendingPaste();
     void DismissPendingConfirmation();
     void CheckFirmwareUpdates();
@@ -193,6 +196,10 @@ public:
                                   std::function<void(FirmwareUpdateProgress)> progress,
                                   std::function<void(bool, std::string)> completion);
     void CancelFirmwareUpdate();
+
+    // Raised for actions the host application owns (open settings, toggle
+    // interaction mode). Cancel/restore actions stay inside the coordinator.
+    std::function<void(ButtonAction action, const std::string& device_id)> on_button_gesture_action;
 
 private:
     enum class PendingPasteKind {
@@ -262,6 +269,8 @@ private:
     bool CanUseDeviceInput(const std::string& device_id);
     void HandleButtonEvent(const std::string& device_id, const std::string& button,
                            bool is_down, std::uint32_t timestamp_ms);
+    void FeedButtonGesture(const std::string& device_id, ButtonId button, bool is_down);
+    void DispatchButtonGesture(const std::string& device_id, const ButtonGestureEvent& event);
     void HandleSecondaryButtonClick(const std::string& device_id);
     void HandlePrimaryButtonDown(std::uint32_t session_id, const std::string& device_id,
                                  std::uint32_t start_timestamp_ms);
@@ -380,7 +389,8 @@ private:
     std::optional<std::string> last_recoverable_text_;
     std::optional<std::string> last_recoverable_device_id_;
     std::vector<std::string> paired_device_ids_;
-    std::map<std::string, std::uint64_t> secondary_down_ms_;
+    std::map<std::string, ButtonGestureDetector> button_gesture_detectors_;
+    mutable std::mutex button_gesture_mutex_;
     std::map<std::string, std::uint32_t> active_capture_utterance_;
     std::uint32_t next_utterance_id_ = 1;
     std::map<std::string, DeviceImuCapabilities> device_imu_caps_;

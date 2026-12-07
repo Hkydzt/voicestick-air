@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../../shared/button_gesture_detector.h"
+
 #include <cstdint>
 #include <filesystem>
 #include <map>
@@ -97,6 +99,7 @@ struct AppConfig {
     std::map<std::string, OverlayThemeColor> device_theme_colors;
     std::map<std::string, OverlayPosition> device_overlay_positions;
     OverlaySize overlay_size = OverlaySize::kStandard;
+    ButtonGestureConfig button_gestures;
     OutputProfile default_output_profile;
     std::map<std::string, OutputProfile> device_output_profiles;
     static constexpr int send_confirmation_options_ms[] = {0, 1000, 2000, 3000, 5000, 10000, 15000, -1};

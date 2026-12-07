@@ -9,6 +9,54 @@
 
 namespace voicestick {
 
+class ButtonGestureDialog {
+public:
+    ButtonGestureDialog(HINSTANCE instance, HWND parent, ButtonGestureConfig gestures);
+    ~ButtonGestureDialog();
+
+    void Show();
+
+    std::function<void(ButtonGestureConfig)> on_saved;
+
+private:
+    static INT_PTR CALLBACK DialogProc(HWND hwnd, UINT message, WPARAM w_param, LPARAM l_param);
+    INT_PTR HandleMessage(UINT message, WPARAM w_param, LPARAM l_param);
+    LPCDLGTEMPLATE BuildDialogTemplate();
+    void RebuildUi();
+    void DestroyControls();
+    void BuildControls();
+    void LoadConfigIntoControls();
+    void SaveSettings();
+    bool IsLabelControl(HWND control) const;
+    int Dp(int px) const;
+
+    HINSTANCE instance_;
+    HWND parent_;
+    HWND hwnd_ = nullptr;
+    ButtonGestureConfig gestures_;
+    UINT dpi_ = 96;
+
+    HWND primary_combos_[4]{};
+    HWND secondary_combos_[4]{};
+    HFONT ui_font_ = nullptr;
+    std::vector<BYTE> dialog_template_;
+    std::vector<HWND> all_controls_;
+    std::vector<HWND> label_controls_;
+
+    static constexpr int kClientWidth = 660;
+    static constexpr int kClientHeight = 270;
+    static constexpr UINT kIdPrimarySingle = 2101;
+    static constexpr UINT kIdPrimaryDouble = 2102;
+    static constexpr UINT kIdPrimaryTriple = 2103;
+    static constexpr UINT kIdPrimaryLong = 2104;
+    static constexpr UINT kIdSecondarySingle = 2105;
+    static constexpr UINT kIdSecondaryDouble = 2106;
+    static constexpr UINT kIdSecondaryTriple = 2107;
+    static constexpr UINT kIdSecondaryLong = 2108;
+    static constexpr UINT kIdSave = 2111;
+    static constexpr UINT kIdCancel = 2112;
+};
+
 class SettingsDialog {
 public:
     SettingsDialog(HINSTANCE instance, HWND parent, AppConfig config);
@@ -28,6 +76,7 @@ private:
     void BuildControls();
     void LoadConfigIntoControls();
     void SaveSettings();
+    void ShowButtonGestures();
     void UpdateProviderVisibility();
     void ApplyTrialApiKey();
     void ChooseDebugDirectory();
@@ -65,6 +114,7 @@ private:
     static constexpr UINT kIdApplyTrialApiKey = 2013;
     static constexpr UINT kIdOpenConfigFolder = 2014;
     static constexpr UINT kIdOverlaySizeCombo = 2015;
+    static constexpr UINT kIdButtonGestures = 2016;
 };
 
 } // namespace voicestick

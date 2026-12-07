@@ -55,6 +55,8 @@ macOS 菜单栏里的 `Send Confirmation` 可以选择立即粘贴、1、2、3�
 
 StickS3 和 MagiClick 2P5 在录音、识别和暂停确认期间都可以摇晃设备，删除当前文本的最后一句；连续摇晃可以逐句删除，但不会删掉最后一句。录音中还没有产生文字时不会触发。
 
+两个实体键还支持单击、双击、三击和长按手势。主键只在点击说话模式下参与手势判定，按住说话模式保持原来的录音手感；侧键单击默认为取消/恢复。可在托盘右键菜单的 **Settings... → Button Gestures...** 中，为两个键的四种手势分别映射 `None`、`Cancel / Restore`、`Restore Last Input`、`Open Settings` 或 `Toggle Interaction Mode`，映射保存到 `config.toml` 的 `[button_gestures]`。
+
 语音和游戏共用 `button_down` / `button_up` 事件，设备上报按键 ID 和设备时间戳。VoiceStick 0.5.0 需要搭配固件 0.5.0 才能使用输入功能，旧固件仍可连接并从设备菜单升级。桌面应用管理交互状态并回传 `ui_state`。StickS3 显示配对、就绪、录音、识别、待确认、错误和电池状态，空闲 30 秒后调暗背光。接 USB 或充电时保持在调暗状态。
 
 ## 音频和 BLE 协议
@@ -151,6 +153,16 @@ overlay_size = "standard"
 debug_audio_cache = false
 # debug_audio_dir = "~/Library/Application Support/VoiceStick/DebugAudio"
 
+[button_gestures]
+primary_single = "none"
+primary_double = "none"
+primary_triple = "none"
+primary_long = "none"
+secondary_single = "cancel_restore"
+secondary_double = "none"
+secondary_triple = "none"
+secondary_long = "none"
+
 [output]
 target = "focused_app"
 transform = "original"
@@ -172,6 +184,7 @@ translation_target = "en"
 | `paired_device_ids`、`device_theme_colors`、`device_overlay_positions` | 配对设备 ID、各设备主题色与浮层位置 |
 | `auto_enter` | 粘贴后按回车 |
 | `overlay_size` | Windows 输入浮层大小（整个浮层含文字和按钮一起缩放）：`small`、`standard`（默认）、`large`、`extra_large` |
+| `[button_gestures]` | Windows 客户端两个实体键的单击、双击、三击、长按动作映射；默认侧键单击为 `cancel_restore`，其余为 `none` |
 | `[output]`、`[device.<id>.output]` | 选择当前输入框或字幕，输出原文、整理稿（macOS）或译文，可按设备覆盖 |
 | `debug_audio_cache`、`debug_audio_dir` | 开启 Ogg Opus 调试录音缓存及设置保存目录 |
 

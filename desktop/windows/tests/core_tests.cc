@@ -1,4 +1,5 @@
 #include "../../shared/tests/audio_input_stream_test.h"
+#include "../../shared/tests/button_gesture_detector_test.h"
 #include "../../shared/tests/control_write_queue_test.h"
 #include "asr_protocol.h"
 #include "ble_protocol.h"
@@ -652,6 +653,10 @@ void TestAppConfig() {
     assert(OverlaySizeScalePercent(OverlaySize::kSmall) == 85);
     assert(OverlaySizeScalePercent(OverlaySize::kLarge) == 125);
     assert(OverlaySizeScalePercent(OverlaySize::kExtraLarge) == 150);
+    assert(cloud.button_gestures.secondary_single == ButtonAction::kCancelRestore);
+    assert(cloud.button_gestures.primary_single == ButtonAction::kNone);
+    assert(ButtonActionForGesture(cloud.button_gestures, ButtonId::kSecondary,
+                                  ButtonGesture::kSingleClick) == ButtonAction::kCancelRestore);
     cache.default_output_profile.target = OutputTarget::kSubtitle;
     cache.default_output_profile.transform = TextTransform::kOriginal;
     cache.device_output_profiles["5A74"] = OutputProfile{
@@ -918,10 +923,67 @@ void TestCoordinatorSecondaryCancelsFinalizing() {
 
     ble_ptr->on_button_event("5A74", "secondary", true, 1000);
     ble_ptr->on_button_event("5A74", "secondary", false, 1100);
+    // A single click is only confirmed after the double-click window.
+    assert(!asr_ptr->cancelled);
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    coordinator.PollButtonGestures();
 
     assert(asr_ptr->cancelled);
     assert(ui.hide_overlay_count == 1);
     assert(HasDisplayScene(*ble_ptr, "idle", "5A74"));
+}
+
+void TestCoordinatorSecondaryDoubleClickAction() {
+    auto config = AppConfig::Defaults();
+    config.button_gestures.secondary_double = ButtonAction::kToggleInteractionMode;
+    auto ble = std::make_unique<FakeBleCentral>();
+    auto* ble_ptr = ble.get();
+    FakeUi ui;
+    FakeInputInjector input;
+    VoiceStickCoordinator coordinator(config, std::move(ble), std::make_unique<FakeAsrClient>(), &ui, &input);
+    std::vector<ButtonAction> actions;
+    coordinator.on_button_gesture_action = [&actions](ButtonAction action, const std::string&) {
+        actions.push_back(action);
+    };
+    coordinator.Start();
+
+    ble_ptr->on_button_event("5A74", "secondary", true, 1000);
+    ble_ptr->on_button_event("5A74", "secondary", false, 1050);
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    ble_ptr->on_button_event("5A74", "secondary", true, 1100);
+    ble_ptr->on_button_event("5A74", "secondary", false, 1150);
+    assert(actions.empty());
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    coordinator.PollButtonGestures();
+    assert(actions == std::vector<ButtonAction>{ButtonAction::kToggleInteractionMode});
+}
+
+void TestCoordinatorPrimaryLongPressOnlyInClickMode() {
+    for (const auto mode : {InteractionMode::kClickToTalk, InteractionMode::kHoldToTalk}) {
+        auto config = AppConfig::Defaults();
+        config.interaction_mode = mode;
+        config.button_gestures.primary_long = ButtonAction::kOpenSettings;
+        auto ble = std::make_unique<FakeBleCentral>();
+        auto* ble_ptr = ble.get();
+        FakeUi ui;
+        FakeInputInjector input;
+        VoiceStickCoordinator coordinator(config, std::move(ble), std::make_unique<FakeAsrClient>(), &ui, &input);
+        std::vector<ButtonAction> actions;
+        coordinator.on_button_gesture_action = [&actions](ButtonAction action, const std::string&) {
+            actions.push_back(action);
+        };
+        coordinator.Start();
+
+        ble_ptr->on_button_event("5A74", "primary", true, 1000);
+        std::this_thread::sleep_for(std::chrono::milliseconds(850));
+        coordinator.PollButtonGestures();
+        if (mode == InteractionMode::kClickToTalk) {
+            assert(actions == std::vector<ButtonAction>{ButtonAction::kOpenSettings});
+        } else {
+            assert(actions.empty());
+        }
+        ble_ptr->on_button_event("5A74", "primary", false, 1900);
+    }
 }
 
 void TestCoordinatorAcceptsAudioFramesUntilEnd() {
@@ -1353,6 +1415,8 @@ void TestCoordinatorKeepsPartialForManualConfirmationAfterAsrError() {
 
     ble_ptr->on_button_event("5A74", "secondary", true, 4000);
     ble_ptr->on_button_event("5A74", "secondary", false, 4100);
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    coordinator.PollButtonGestures();
     assert(ble_ptr->sent_displays.back().scene == "idle");
     assert(input.pasted_text == "already recognized");
     assert(coordinator.RestoreLastInputConfirmation());
@@ -1428,6 +1492,7 @@ int main() {
     TestBatteryAndControlEventsV2();
     TestStreamFramesAndShakeDetector();
     TestOggMuxer();
+    RunButtonGestureDetectorTests();
     TestAsrProtocol();
     TestOpenAIRealtimeProtocol();
     TestAppConfig();
@@ -1439,6 +1504,8 @@ int main() {
     TestCoordinatorPrimaryDuringFinalizingRefreshesThinking();
     TestCoordinatorRecoversWhenAudioEndIsMissing();
     TestCoordinatorSecondaryCancelsFinalizing();
+    TestCoordinatorSecondaryDoubleClickAction();
+    TestCoordinatorPrimaryLongPressOnlyInClickMode();
     TestCoordinatorAcceptsAudioFramesUntilEnd();
     TestCoordinatorPreservesRecordingAcrossDeviceDisconnect();
     TestRapidTapControlQueue();

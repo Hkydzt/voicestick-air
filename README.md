@@ -75,6 +75,8 @@ device menu.
 
 By default the paste flow presses Return after paste. Disable `Press Return after paste` in settings, or set `auto_enter = false` in the config file, to paste without sending Return.
 
+Both physical buttons also support single-click, double-click, triple-click, and long-press gestures. The primary button is fed to the gesture layer only in click-to-talk mode, so hold-to-talk recording keeps its original feel. The secondary button's single click defaults to Cancel / Restore. Map gestures in **Settings... → Button Gestures...**: each gesture can be None, Cancel / Restore, Restore Last Input, Open Settings, or Toggle Interaction Mode. The eight mappings are stored in the `[button_gestures]` table in `config.toml`.
+
 ## Audio Path
 
 ```text
@@ -262,6 +264,16 @@ overlay_size = "standard"
 debug_audio_cache = false
 # debug_audio_dir = "~/Library/Application Support/VoiceStick/DebugAudio"
 
+[button_gestures]
+primary_single = "none"
+primary_double = "none"
+primary_triple = "none"
+primary_long = "none"
+secondary_single = "cancel_restore"
+secondary_double = "none"
+secondary_triple = "none"
+secondary_long = "none"
+
 [output]
 target = "focused_app"
 transform = "original"
@@ -289,6 +301,7 @@ Fields:
 | `device_overlay_positions` | Optional per-device overlay positions, for example `C3D8:top_left,09AF:bottom_right` |
 | `auto_enter` | Whether to press Return after paste |
 | `overlay_size` | Windows overlay size (whole overlay, including text and buttons): `small`, `standard`, `large`, or `extra_large` |
+| `[button_gestures]` | Windows client per-button single/double/triple/long-press action mapping; defaults to `cancel_restore` for the secondary single click and `none` for the other seven gestures |
 | `debug_audio_cache` | Whether to save debug Ogg Opus files |
 | `debug_audio_dir` | Debug audio output directory |
 | `[output].target` | `focused_app` or `subtitle` |

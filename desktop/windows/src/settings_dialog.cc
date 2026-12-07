@@ -122,6 +122,36 @@ HWND CreateCombo(HWND parent, int x, int y, int w, int h, UINT id, HINSTANCE ins
                            reinterpret_cast<HMENU>(static_cast<UINT_PTR>(id)), inst, nullptr);
 }
 
+constexpr ButtonAction kButtonActions[] = {
+    ButtonAction::kNone,
+    ButtonAction::kCancelRestore,
+    ButtonAction::kRestoreLastInput,
+    ButtonAction::kOpenSettings,
+    ButtonAction::kToggleInteractionMode,
+};
+
+int ComboIndexForAction(ButtonAction action) {
+    for (int index = 0; index < static_cast<int>(std::size(kButtonActions)); ++index) {
+        if (kButtonActions[index] == action) return index;
+    }
+    return 0;
+}
+
+ButtonAction ActionFromCombo(HWND combo) {
+    const int index = static_cast<int>(SendMessageW(combo, CB_GETCURSEL, 0, 0));
+    if (index < 0 || index >= static_cast<int>(std::size(kButtonActions))) {
+        return ButtonAction::kNone;
+    }
+    return kButtonActions[index];
+}
+
+void FillActionCombo(HWND combo) {
+    for (const ButtonAction action : kButtonActions) {
+        const std::wstring label = Utf16(ButtonActionDisplayName(action));
+        SendMessageW(combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
+    }
+}
+
 } // namespace
 
 SettingsDialog::SettingsDialog(HINSTANCE instance, HWND parent, AppConfig config)
@@ -184,6 +214,9 @@ INT_PTR SettingsDialog::HandleMessage(UINT message, WPARAM w_param, LPARAM l_par
             return TRUE;
         case kIdChooseDir:
             ChooseDebugDirectory();
+            return TRUE;
+        case kIdButtonGestures:
+            ShowButtonGestures();
             return TRUE;
         case kIdOpenConfigFolder: {
             const auto path = AppConfig::ConfigDirectory();
@@ -388,6 +421,8 @@ void SettingsDialog::BuildControls() {
     const int btn_h = Dp(30);
     remember(CreateButton(hwnd_, L"Open Config Folder", ctrl_x, y, Dp(140), btn_h,
                           kIdOpenConfigFolder, instance_));
+    remember(CreateButton(hwnd_, L"Button Gestures...", ctrl_x + Dp(150), y, Dp(150), btn_h,
+                          kIdButtonGestures, instance_));
     remember(CreateButton(hwnd_, L"Save", Dp(kClientWidth - 200), y, btn_w, btn_h,
                           kIdSave, instance_));
     remember(CreateButton(hwnd_, L"Cancel", Dp(kClientWidth - 105), y, btn_w, btn_h,
@@ -419,6 +454,7 @@ void SettingsDialog::SaveSettings() {
     updated.voicestick_api_key = config_.voicestick_api_key;
     updated.openai_api_key = config_.openai_api_key;
     updated.asr_hotwords = ParseHotwordList(Utf8(GetWindowText(hotwords_edit_)));
+    updated.button_gestures = config_.button_gestures;
 
     const auto overlay_size = SendMessageW(overlay_size_combo_, CB_GETCURSEL, 0, 0);
     if (overlay_size >= 0 && overlay_size <= static_cast<LPARAM>(OverlaySize::kExtraLarge)) {
@@ -439,6 +475,14 @@ void SettingsDialog::SaveSettings() {
     config_ = std::move(updated);
     EndDialog(hwnd_, IDOK);
     if (on_config_changed) on_config_changed(config_);
+}
+
+void SettingsDialog::ShowButtonGestures() {
+    ButtonGestureDialog dialog(instance_, hwnd_, config_.button_gestures);
+    dialog.on_saved = [this](ButtonGestureConfig gestures) {
+        config_.button_gestures = gestures;
+    };
+    dialog.Show();
 }
 
 void SettingsDialog::UpdateProviderVisibility() {
@@ -533,6 +577,240 @@ bool SettingsDialog::IsLabelControl(HWND control) const {
 }
 
 int SettingsDialog::Dp(int px) const {
+    return voicestick::ScalePx(px, dpi_);
+}
+
+ButtonGestureDialog::ButtonGestureDialog(HINSTANCE instance, HWND parent,
+                                         ButtonGestureConfig gestures)
+    : instance_(instance), parent_(parent), gestures_(gestures) {}
+
+ButtonGestureDialog::~ButtonGestureDialog() {
+    if (hwnd_) DestroyWindow(hwnd_);
+    if (ui_font_) {
+        DeleteObject(ui_font_);
+        ui_font_ = nullptr;
+    }
+}
+
+void ButtonGestureDialog::Show() {
+    DialogBoxIndirectParamW(instance_, BuildDialogTemplate(), parent_,
+                            ButtonGestureDialog::DialogProc,
+                            reinterpret_cast<LPARAM>(this));
+}
+
+INT_PTR CALLBACK ButtonGestureDialog::DialogProc(HWND hwnd, UINT message, WPARAM w_param,
+                                                  LPARAM l_param) {
+    auto* dialog = reinterpret_cast<ButtonGestureDialog*>(
+        GetWindowLongPtrW(hwnd, DWLP_USER));
+    if (message == WM_INITDIALOG) {
+        dialog = reinterpret_cast<ButtonGestureDialog*>(l_param);
+        SetWindowLongPtrW(hwnd, DWLP_USER, reinterpret_cast<LONG_PTR>(dialog));
+        dialog->hwnd_ = hwnd;
+        dialog->dpi_ = GetDpiForHwnd(hwnd);
+        dialog->RebuildUi();
+
+        RECT window_rect{};
+        GetWindowRect(hwnd, &window_rect);
+        const int window_width = window_rect.right - window_rect.left;
+        const int window_height = window_rect.bottom - window_rect.top;
+        RECT work_area = GetWorkAreaForWindow(hwnd);
+        const int x = work_area.left + ((work_area.right - work_area.left) - window_width) / 2;
+        const int y = work_area.top + ((work_area.bottom - work_area.top) - window_height) / 2;
+        SetWindowPos(hwnd, nullptr, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
+        return TRUE;
+    }
+    return dialog ? dialog->HandleMessage(message, w_param, l_param) : FALSE;
+}
+
+INT_PTR ButtonGestureDialog::HandleMessage(UINT message, WPARAM w_param, LPARAM l_param) {
+    switch (message) {
+    case WM_COMMAND:
+        switch (LOWORD(w_param)) {
+        case kIdSave:
+            SaveSettings();
+            return TRUE;
+        case kIdCancel:
+            EndDialog(hwnd_, IDCANCEL);
+            return TRUE;
+        }
+        break;
+    case WM_CLOSE:
+        EndDialog(hwnd_, IDCANCEL);
+        return TRUE;
+    case WM_DPICHANGED: {
+        const UINT new_dpi = HIWORD(w_param);
+        if (new_dpi != 0 && new_dpi != dpi_) {
+            dpi_ = new_dpi;
+            auto* rect = reinterpret_cast<const RECT*>(l_param);
+            SetWindowPos(hwnd_, nullptr, rect->left, rect->top,
+                         rect->right - rect->left, rect->bottom - rect->top,
+                         SWP_NOZORDER | SWP_NOACTIVATE);
+            RebuildUi();
+        }
+        return TRUE;
+    }
+    case WM_CTLCOLORSTATIC: {
+        const auto control = reinterpret_cast<HWND>(l_param);
+        if (IsLabelControl(control)) {
+            auto dc = reinterpret_cast<HDC>(w_param);
+            SetBkMode(dc, TRANSPARENT);
+            return reinterpret_cast<INT_PTR>(GetSysColorBrush(COLOR_BTNFACE));
+        }
+        break;
+    }
+    case WM_DESTROY:
+        hwnd_ = nullptr;
+        primary_combos_[0] = primary_combos_[1] = primary_combos_[2] = primary_combos_[3] = nullptr;
+        secondary_combos_[0] = secondary_combos_[1] = secondary_combos_[2] = secondary_combos_[3] = nullptr;
+        all_controls_.clear();
+        label_controls_.clear();
+        return TRUE;
+    default:
+        break;
+    }
+    return FALSE;
+}
+
+LPCDLGTEMPLATE ButtonGestureDialog::BuildDialogTemplate() {
+    dialog_template_.clear();
+    AlignDialogData(&dialog_template_, 4);
+
+    DLGTEMPLATE dialog_template{};
+    dialog_template.style = WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME | DS_SETFONT;
+    dialog_template.dwExtendedStyle = WS_EX_DLGMODALFRAME | WS_EX_WINDOWEDGE;
+    dialog_template.cdit = 0;
+    dialog_template.cx = 300;
+    dialog_template.cy = 150;
+
+    AppendDialogData(&dialog_template_, &dialog_template, sizeof(dialog_template));
+    AppendDialogWord(&dialog_template_, 0);
+    AppendDialogWord(&dialog_template_, 0);
+    AppendDialogWideString(&dialog_template_, L"Button Gestures");
+    AppendDialogWord(&dialog_template_, 9);
+    AppendDialogWideString(&dialog_template_, L"Segoe UI");
+    return reinterpret_cast<LPCDLGTEMPLATE>(dialog_template_.data());
+}
+
+void ButtonGestureDialog::RebuildUi() {
+    DestroyControls();
+
+    const DWORD style = static_cast<DWORD>(GetWindowLongPtrW(hwnd_, GWL_STYLE));
+    const DWORD ex_style = static_cast<DWORD>(GetWindowLongPtrW(hwnd_, GWL_EXSTYLE));
+    RECT desired{0, 0, Dp(kClientWidth), Dp(kClientHeight)};
+    AdjustWindowRectExForDpi(&desired, style, FALSE, ex_style, dpi_);
+    SetWindowPos(hwnd_, nullptr, 0, 0, desired.right - desired.left,
+                 desired.bottom - desired.top, SWP_NOMOVE | SWP_NOZORDER);
+
+    BuildControls();
+    LoadConfigIntoControls();
+}
+
+void ButtonGestureDialog::DestroyControls() {
+    for (HWND control : all_controls_) {
+        if (control && IsWindow(control)) DestroyWindow(control);
+    }
+    all_controls_.clear();
+    label_controls_.clear();
+    for (auto& combo : primary_combos_) combo = nullptr;
+    for (auto& combo : secondary_combos_) combo = nullptr;
+    if (ui_font_) {
+        DeleteObject(ui_font_);
+        ui_font_ = nullptr;
+    }
+}
+
+void ButtonGestureDialog::BuildControls() {
+    ui_font_ = CreateUiFont(dpi_);
+    const HFONT font = ui_font_;
+
+    auto remember = [&](HWND control) {
+        if (control) all_controls_.push_back(control);
+        return control;
+    };
+    auto remember_label = [&](HWND control) {
+        if (control) label_controls_.push_back(control);
+        return remember(control);
+    };
+
+    const int label_w = Dp(150);
+    const int primary_x = Dp(190);
+    const int secondary_x = Dp(430);
+    const int combo_w = Dp(215);
+    const int row_h = Dp(36);
+    int y = Dp(20);
+
+    remember_label(CreateLeftLabel(hwnd_, L"Gesture", Dp(20), y, label_w, Dp(20), instance_));
+    remember_label(CreateLeftLabel(hwnd_, L"Primary button (front)", primary_x, y, combo_w,
+                                   Dp(20), instance_));
+    remember_label(CreateLeftLabel(hwnd_, L"Secondary button (side)", secondary_x, y, combo_w,
+                                   Dp(20), instance_));
+    y += Dp(28);
+
+    const wchar_t* row_labels[] = {L"Single click", L"Double click", L"Triple click", L"Long press"};
+    const UINT primary_ids[] = {kIdPrimarySingle, kIdPrimaryDouble, kIdPrimaryTriple, kIdPrimaryLong};
+    const UINT secondary_ids[] = {kIdSecondarySingle, kIdSecondaryDouble, kIdSecondaryTriple,
+                                  kIdSecondaryLong};
+    for (int index = 0; index < 4; ++index) {
+        remember_label(CreateLeftLabel(hwnd_, row_labels[index], Dp(20), y + Dp(3), label_w,
+                                       Dp(20), instance_));
+        primary_combos_[index] = remember(CreateCombo(hwnd_, primary_x, y, combo_w, Dp(200),
+                                                      primary_ids[index], instance_));
+        secondary_combos_[index] = remember(CreateCombo(hwnd_, secondary_x, y, combo_w, Dp(200),
+                                                        secondary_ids[index], instance_));
+        FillActionCombo(primary_combos_[index]);
+        FillActionCombo(secondary_combos_[index]);
+        y += row_h;
+    }
+
+    y += Dp(16);
+    const int btn_w = Dp(90);
+    const int btn_h = Dp(30);
+    remember(CreateButton(hwnd_, L"Save", Dp(kClientWidth - 210), y, btn_w, btn_h,
+                          kIdSave, instance_));
+    remember(CreateButton(hwnd_, L"Cancel", Dp(kClientWidth - 110), y, btn_w, btn_h,
+                          kIdCancel, instance_));
+
+    for (HWND control : all_controls_) {
+        SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
+    }
+}
+
+void ButtonGestureDialog::LoadConfigIntoControls() {
+    const ButtonAction primary_actions[] = {
+        gestures_.primary_single, gestures_.primary_double,
+        gestures_.primary_triple, gestures_.primary_long,
+    };
+    const ButtonAction secondary_actions[] = {
+        gestures_.secondary_single, gestures_.secondary_double,
+        gestures_.secondary_triple, gestures_.secondary_long,
+    };
+    for (int index = 0; index < 4; ++index) {
+        SendMessageW(primary_combos_[index], CB_SETCURSEL,
+                     static_cast<WPARAM>(ComboIndexForAction(primary_actions[index])), 0);
+        SendMessageW(secondary_combos_[index], CB_SETCURSEL,
+                     static_cast<WPARAM>(ComboIndexForAction(secondary_actions[index])), 0);
+    }
+}
+
+void ButtonGestureDialog::SaveSettings() {
+    gestures_.primary_single = ActionFromCombo(primary_combos_[0]);
+    gestures_.primary_double = ActionFromCombo(primary_combos_[1]);
+    gestures_.primary_triple = ActionFromCombo(primary_combos_[2]);
+    gestures_.primary_long = ActionFromCombo(primary_combos_[3]);
+    gestures_.secondary_single = ActionFromCombo(secondary_combos_[0]);
+    gestures_.secondary_double = ActionFromCombo(secondary_combos_[1]);
+    gestures_.secondary_triple = ActionFromCombo(secondary_combos_[2]);
+    gestures_.secondary_long = ActionFromCombo(secondary_combos_[3]);
+    EndDialog(hwnd_, IDOK);
+    if (on_saved) on_saved(gestures_);
+}
+
+bool ButtonGestureDialog::IsLabelControl(HWND control) const {
+    return std::find(label_controls_.begin(), label_controls_.end(), control) !=
+           label_controls_.end();
+}
+
+int ButtonGestureDialog::Dp(int px) const {
     return voicestick::ScalePx(px, dpi_);
 }
 

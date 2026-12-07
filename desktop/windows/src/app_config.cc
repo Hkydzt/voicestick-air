@@ -261,6 +261,22 @@ AppConfig LoadLegacyConfig(std::istream& input) {
     return config;
 }
 
+void LoadButtonGestures(const toml::table& table, ButtonGestureConfig& config) {
+    const auto* gestures = table["button_gestures"].as_table();
+    if (!gestures) return;
+    auto read = [gestures](const char* key, ButtonAction& target) {
+        if (auto value = TomlString(*gestures, key)) target = ButtonActionFromName(*value);
+    };
+    read("primary_single", config.primary_single);
+    read("primary_double", config.primary_double);
+    read("primary_triple", config.primary_triple);
+    read("primary_long", config.primary_long);
+    read("secondary_single", config.secondary_single);
+    read("secondary_double", config.secondary_double);
+    read("secondary_triple", config.secondary_triple);
+    read("secondary_long", config.secondary_long);
+}
+
 OutputProfile ParseOutputProfile(const toml::table& table, const OutputProfile& fallback, bool include_target) {
     OutputProfile profile = fallback;
     if (include_target) {
@@ -304,6 +320,7 @@ AppConfig AppConfig::Load() {
             config.device_overlay_positions = ParseDeviceValueMap<OverlayPosition>(*value, OverlayPositionFromName);
         }
         if (auto value = TomlString(table, "overlay_size")) config.overlay_size = OverlaySizeFromName(*value);
+        LoadButtonGestures(table, config.button_gestures);
         if (auto value = TomlString(table, "output_target")) {
             config.default_output_profile.target = OutputTargetFromName(*value);
         }
@@ -413,6 +430,15 @@ void AppConfig::Save() const {
         output << "transform = \"" << TextTransformName(profile.transform) << "\"\n";
         output << "translation_target = \"" << TomlEscape(profile.translation_target) << "\"\n";
     }
+    output << "\n[button_gestures]\n";
+    output << "primary_single = \"" << ButtonActionName(button_gestures.primary_single) << "\"\n";
+    output << "primary_double = \"" << ButtonActionName(button_gestures.primary_double) << "\"\n";
+    output << "primary_triple = \"" << ButtonActionName(button_gestures.primary_triple) << "\"\n";
+    output << "primary_long = \"" << ButtonActionName(button_gestures.primary_long) << "\"\n";
+    output << "secondary_single = \"" << ButtonActionName(button_gestures.secondary_single) << "\"\n";
+    output << "secondary_double = \"" << ButtonActionName(button_gestures.secondary_double) << "\"\n";
+    output << "secondary_triple = \"" << ButtonActionName(button_gestures.secondary_triple) << "\"\n";
+    output << "secondary_long = \"" << ButtonActionName(button_gestures.secondary_long) << "\"\n";
 }
 
 std::string AppConfig::ActiveApiKey() const {

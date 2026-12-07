@@ -627,11 +627,17 @@ void BleCentralWin::StopImu(const std::string& device_id) {
         if (it == sessions_by_device_id_.end() || !it->second->ready || !it->second->initialized) return;
         session = it->second;
         stream_id = session->imu_stream_id;
-        session->imu_stream_id = 0;
     }
     if (stream_id != 0) {
-        SendRpc(device_id, session, [stream_id](std::uint32_t rpc_id) {
+        // Keep the id until the stop is acknowledged so a quick StartImu can
+        // serialize a stop before starting the next stream. Clearing it here
+        // would let the next StartImu race the still-active stream, which the
+        // device rejects with code=busy.
+        SendRpc(device_id, session, [this, session, stream_id](std::uint32_t rpc_id) {
             return BleProtocol::RpcStreamStop(rpc_id, stream_id);
+        }, [this, session, stream_id](std::optional<ControlRpcResponse>) {
+            std::lock_guard lock(mutex_);
+            if (session->imu_stream_id == stream_id) session->imu_stream_id = 0;
         });
     }
 }

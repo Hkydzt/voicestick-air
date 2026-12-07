@@ -27,6 +27,7 @@ constexpr UINT kUiDispatchMessage = WM_APP + 2;
 constexpr UINT kTrayIconId = 1;
 constexpr UINT_PTR kFirmwareReminderTimer = 1;
 constexpr UINT_PTR kFirmwareCheckTimer = 2;
+constexpr UINT_PTR kButtonGestureTimer = 3;
 constexpr UINT kMenuRestore = 1001;
 constexpr UINT kMenuSettings = 1002;
 constexpr UINT kMenuQuit = 1005;
@@ -217,6 +218,28 @@ int Win32App::Run() {
                 return std::make_unique<AsrClientWin>(config, post_to_ui);
             },
             post_to_ui);
+        coordinator_->on_button_gesture_action = [this, post_to_ui](ButtonAction action,
+                                                                    const std::string& device_id) {
+            post_to_ui([this, action, device_id] {
+                if (is_shutting_down_) return;
+                LogLine("Button gesture action " + std::string(ButtonActionName(action)) + " on VS-" + device_id);
+                switch (action) {
+                case ButtonAction::kOpenSettings:
+                    ShowSettings();
+                    break;
+                case ButtonAction::kToggleInteractionMode:
+                    config_.interaction_mode = config_.interaction_mode == InteractionMode::kClickToTalk
+                                                   ? InteractionMode::kHoldToTalk
+                                                   : InteractionMode::kClickToTalk;
+                    SaveInputOptions();
+                    break;
+                case ButtonAction::kNone:
+                case ButtonAction::kCancelRestore:
+                case ButtonAction::kRestoreLastInput:
+                    break;
+                }
+            });
+        };
         LogLine("Starting coordinator");
         coordinator_->Start();
         LogLine("Coordinator started");
@@ -239,6 +262,7 @@ int Win32App::Run() {
         }
         SetTimer(hwnd_, kFirmwareReminderTimer, 1000, nullptr);
         SetTimer(hwnd_, kFirmwareCheckTimer, 60 * 60 * 1000, nullptr);
+        SetTimer(hwnd_, kButtonGestureTimer, 25, nullptr);
         LogLine("Startup complete; entering message loop");
 
         MSG message{};
@@ -680,6 +704,10 @@ LRESULT Win32App::HandleMessage(UINT message, WPARAM w_param, LPARAM l_param) {
             if (coordinator_) coordinator_->CheckFirmwareUpdates();
             return 0;
         }
+        if (w_param == kButtonGestureTimer) {
+            if (coordinator_) coordinator_->PollButtonGestures();
+            return 0;
+        }
         break;
     case WM_COMMAND:
         switch (LOWORD(w_param)) {
@@ -811,6 +839,7 @@ LRESULT Win32App::HandleMessage(UINT message, WPARAM w_param, LPARAM l_param) {
     case WM_DESTROY:
         KillTimer(hwnd_, kFirmwareReminderTimer);
         KillTimer(hwnd_, kFirmwareCheckTimer);
+        KillTimer(hwnd_, kButtonGestureTimer);
         updater_window.store(nullptr);
         pair_device_dialog_.reset();
         ble_central_ = nullptr;
