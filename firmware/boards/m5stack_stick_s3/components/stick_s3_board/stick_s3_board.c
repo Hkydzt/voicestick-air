@@ -44,6 +44,48 @@ static i2c_master_dev_handle_t s_pmic_dev;
 #define M5PM1_IRQ_SYS_5VIN_INSERT BIT(0)
 #define M5PM1_IRQ_SYS_5VIN_REMOVE BIT(1)
 
+/* Battery state-of-charge estimation. StickS3's PMIC only exposes battery
+ * voltage, so this is still an estimate; the filtering below keeps it from
+ * jumping with load and charging voltage. */
+#define BATTERY_SAMPLE_COUNT 9
+#define BATTERY_SAMPLE_INTERVAL_MS 5
+#define BATTERY_HISTORY_SIZE 5
+#define BATTERY_FULL_MV 4150
+#define BATTERY_FULL_RELEASE_MV 4080
+#define BATTERY_LEVEL_HYSTERESIS 2
+
+typedef struct {
+    int voltage_mv;
+    int percent;
+} battery_soc_point_t;
+
+/* Approximate single-cell LiPo open-circuit voltage curve. The old linear
+ * 3.30-4.15 V mapping over-reported the middle of the discharge curve. */
+static const battery_soc_point_t s_battery_soc_curve[] = {
+    {4150, 100},
+    {4100, 95},
+    {4050, 90},
+    {4000, 85},
+    {3950, 76},
+    {3900, 67},
+    {3850, 57},
+    {3800, 47},
+    {3750, 35},
+    {3700, 25},
+    {3650, 15},
+    {3600, 8},
+    {3500, 3},
+    {3400, 0},
+};
+
+static int s_battery_history[BATTERY_HISTORY_SIZE];
+static size_t s_battery_history_count;
+static size_t s_battery_history_next;
+static int s_battery_percent;
+static bool s_battery_initialized;
+static bool s_battery_full_latched;
+static bool s_battery_external_power;
+
 static bool read_active_low_button(gpio_num_t pin)
 {
     return gpio_get_level(pin) == 0;
@@ -260,6 +302,98 @@ esp_err_t stick_s3_board_vbus_voltage_mv(int *voltage_mv)
     return ESP_OK;
 }
 
+static int battery_percent_from_voltage(int voltage_mv)
+{
+    const size_t point_count = sizeof(s_battery_soc_curve) / sizeof(s_battery_soc_curve[0]);
+    if (voltage_mv >= s_battery_soc_curve[0].voltage_mv) {
+        return s_battery_soc_curve[0].percent;
+    }
+
+    for (size_t i = 0; i + 1 < point_count; ++i) {
+        const battery_soc_point_t *hi = &s_battery_soc_curve[i];
+        const battery_soc_point_t *lo = &s_battery_soc_curve[i + 1];
+        if (voltage_mv >= lo->voltage_mv) {
+            const int span_mv = hi->voltage_mv - lo->voltage_mv;
+            const int span_percent = hi->percent - lo->percent;
+            return lo->percent + (voltage_mv - lo->voltage_mv) * span_percent / span_mv;
+        }
+    }
+    return 0;
+}
+
+static void battery_history_reset(int percent)
+{
+    for (size_t i = 0; i < BATTERY_HISTORY_SIZE; ++i) {
+        s_battery_history[i] = percent;
+    }
+    s_battery_history_count = BATTERY_HISTORY_SIZE;
+    s_battery_history_next = 0;
+}
+
+static void battery_history_push(int percent)
+{
+    if (s_battery_history_count < BATTERY_HISTORY_SIZE) {
+        s_battery_history[s_battery_history_count++] = percent;
+        return;
+    }
+
+    s_battery_history[s_battery_history_next] = percent;
+    s_battery_history_next = (s_battery_history_next + 1) % BATTERY_HISTORY_SIZE;
+}
+
+static int battery_history_median(void)
+{
+    int values[BATTERY_HISTORY_SIZE];
+    const size_t count = s_battery_history_count;
+    for (size_t i = 0; i < count; ++i) {
+        values[i] = s_battery_history[i];
+    }
+
+    for (size_t i = 1; i < count; ++i) {
+        const int value = values[i];
+        size_t j = i;
+        while (j > 0 && values[j - 1] > value) {
+            values[j] = values[j - 1];
+            --j;
+        }
+        values[j] = value;
+    }
+    return values[count / 2];
+}
+
+static esp_err_t read_battery_voltage_median(int *voltage_mv)
+{
+    int samples[BATTERY_SAMPLE_COUNT];
+    size_t count = 0;
+
+    for (size_t i = 0; i < BATTERY_SAMPLE_COUNT; ++i) {
+        int sample_mv = 0;
+        if (stick_s3_board_battery_voltage_mv(&sample_mv) == ESP_OK) {
+            samples[count++] = sample_mv;
+        }
+        if (i + 1 < BATTERY_SAMPLE_COUNT) {
+            vTaskDelay(pdMS_TO_TICKS(BATTERY_SAMPLE_INTERVAL_MS));
+        }
+    }
+
+    if (count == 0) {
+        return ESP_FAIL;
+    }
+
+    for (size_t i = 1; i < count; ++i) {
+        const int value = samples[i];
+        size_t j = i;
+        while (j > 0 && samples[j - 1] > value) {
+            samples[j] = samples[j - 1];
+            --j;
+        }
+        samples[j] = value;
+    }
+
+    *voltage_mv = samples[count / 2];
+    return ESP_OK;
+}
+
 esp_err_t stick_s3_board_battery_level(int *level_percent)
 {
     if (!level_percent) {
@@ -267,19 +401,77 @@ esp_err_t stick_s3_board_battery_level(int *level_percent)
     }
 
     int voltage_mv = 0;
-    esp_err_t err = stick_s3_board_battery_voltage_mv(&voltage_mv);
+    esp_err_t err = read_battery_voltage_median(&voltage_mv);
     if (err != ESP_OK) {
         return err;
     }
 
-    int level = (voltage_mv - 3300) * 100 / (4150 - 3350);
-    if (level < 0) {
-        level = 0;
-    } else if (level > 100) {
-        level = 100;
+    bool charging = false;
+    bool usb_powered = false;
+    if (stick_s3_board_battery_charging(&charging) != ESP_OK) {
+        charging = false;
+    }
+    if (stick_s3_board_usb_powered(&usb_powered) != ESP_OK) {
+        usb_powered = false;
+    }
+    const bool external_power = charging || usb_powered;
+    const int raw_percent = battery_percent_from_voltage(voltage_mv);
+
+    if (!s_battery_initialized) {
+        s_battery_percent = raw_percent;
+        s_battery_full_latched = external_power && voltage_mv >= BATTERY_FULL_MV;
+        if (s_battery_full_latched) {
+            s_battery_percent = 100;
+        }
+        s_battery_external_power = external_power;
+        battery_history_reset(s_battery_percent);
+        s_battery_initialized = true;
+        ESP_LOGI(TAG, "battery init %d mV -> %d%% charging=%d usb=%d",
+                 voltage_mv, s_battery_percent, charging, usb_powered);
+        *level_percent = s_battery_percent;
+        return ESP_OK;
     }
 
-    *level_percent = level;
+    const bool external_power_changed = external_power != s_battery_external_power;
+    s_battery_external_power = external_power;
+
+    if (external_power) {
+        if (voltage_mv >= BATTERY_FULL_MV) {
+            s_battery_full_latched = true;
+        }
+        if (s_battery_full_latched) {
+            s_battery_percent = 100;
+        }
+        /* Otherwise hold the last discharge estimate: charging voltage is
+         * not a usable state-of-charge signal. */
+    } else {
+        if (external_power_changed) {
+            battery_history_reset(s_battery_percent);
+        } else {
+            battery_history_push(raw_percent);
+        }
+
+        if (s_battery_full_latched) {
+            s_battery_percent = 100;
+            if (voltage_mv < BATTERY_FULL_RELEASE_MV) {
+                s_battery_full_latched = false;
+                battery_history_reset(100);
+            }
+        } else {
+            const int filtered_percent = battery_history_median();
+            int delta = filtered_percent - s_battery_percent;
+            if (delta < 0) {
+                delta = -delta;
+            }
+            if (delta >= BATTERY_LEVEL_HYSTERESIS) {
+                s_battery_percent = filtered_percent;
+            }
+        }
+    }
+
+    ESP_LOGD(TAG, "battery %d mV raw=%d -> %d%% charging=%d usb=%d",
+             voltage_mv, raw_percent, s_battery_percent, charging, usb_powered);
+    *level_percent = s_battery_percent;
     return ESP_OK;
 }
 
