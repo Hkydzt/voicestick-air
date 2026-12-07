@@ -16,6 +16,7 @@
 #include <functional>
 #include <future>
 #include <map>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <string>
@@ -841,10 +842,17 @@ void TestCoordinatorRecoversWhenAudioEndIsMissing() {
         auto* asr_ptr = asr.get();
         FakeUi ui;
         FakeInputInjector input;
-        auto posted = std::make_shared<std::promise<std::function<void()>>>();
-        auto pending = posted->get_future();
+        struct PostedActions {
+            std::mutex mutex;
+            std::vector<std::function<void()>> actions;
+        };
+        auto posted = std::make_shared<PostedActions>();
+        auto post_to_ui = [posted](std::function<void()> action) {
+            std::lock_guard lock(posted->mutex);
+            posted->actions.push_back(std::move(action));
+        };
         VoiceStickCoordinator coordinator(config, std::move(ble), std::move(asr), &ui, &input, {},
-            [posted](std::function<void()> action) { posted->set_value(std::move(action)); });
+            post_to_ui);
         coordinator.Start();
 
         ble_ptr->on_button_event("5A74", "primary", true, 1000);
@@ -858,8 +866,21 @@ void TestCoordinatorRecoversWhenAudioEndIsMissing() {
         ble_ptr->on_button_event("5A74", "primary", mode == InteractionMode::kClickToTalk, 1700);
         assert(ui.statuses.back() == "Processing");
 
-        if (pending.wait_for(std::chrono::seconds(4)) != std::future_status::ready) std::abort();
-        pending.get()();
+        for (int attempt = 0; attempt < 40 && !asr_ptr->last_chunk_was_final; ++attempt) {
+            std::function<void()> action;
+            {
+                std::lock_guard lock(posted->mutex);
+                if (!posted->actions.empty()) {
+                    action = std::move(posted->actions.front());
+                    posted->actions.erase(posted->actions.begin());
+                }
+            }
+            if (action) {
+                action();
+            } else {
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            }
+        }
         assert(asr_ptr->last_chunk_was_final);
         const auto sent_chunks = asr_ptr->sent_chunks;
         ble_ptr->on_audio_frame("5A74", EmptyEndFrame(1, 2, 1760));
@@ -1331,6 +1352,45 @@ void TestCoordinatorKeepsPartialForManualConfirmationAfterAsrError() {
     assert(ui.paused_finals.back() == "already recognized");
 }
 
+void TestCoordinatorShakeDeletesLastPhraseWhileRecording() {
+    auto config = AppConfig::Defaults();
+    config.send_confirmation_ms = -1;
+    auto ble = std::make_unique<FakeBleCentral>();
+    auto* ble_ptr = ble.get();
+    auto asr = std::make_unique<FakeAsrClient>();
+    auto* asr_ptr = asr.get();
+    FakeUi ui;
+    FakeInputInjector input;
+    VoiceStickCoordinator coordinator(config, std::move(ble), std::move(asr), &ui, &input);
+    coordinator.Start();
+
+    ble_ptr->on_audio_frame("5A74", AudioStartFrame(1, 0, 1000));
+    ble_ptr->on_audio_frame("5A74", AudioDataFrame(1, 1, 1060));
+    ble_ptr->on_audio_frame("5A74", AudioDataFrame(1, 2, 1540));
+    assert(asr_ptr->started);
+    assert(!ble_ptr->started_imu.empty());
+    assert(ble_ptr->started_imu.back().rfind("5A74:accel:50:3000", 0) == 0);
+
+    asr_ptr->on_partial("第一句。第二句。");
+    assert(ui.partials.back() == "第一句。第二句。");
+    EmitShakeSamples(*ble_ptr, "5A74");
+    assert(ui.partials.back() == "第一句。");
+    assert(ui.paused_finals.empty());
+    assert(ble_ptr->stopped_imu.empty());
+
+    // The next cumulative ASR partial must not bring the deleted sentence back.
+    asr_ptr->on_partial("第一句。第二句。第三句。");
+    assert(ui.partials.back() == "第一句。第三句。");
+    // The detector ignores a second shake within 500 ms to avoid double-deleting.
+    std::this_thread::sleep_for(std::chrono::milliseconds(520));
+    EmitShakeSamples(*ble_ptr, "5A74");
+    assert(ui.partials.back() == "第一句。");
+
+    ble_ptr->on_audio_frame("5A74", EmptyEndFrame(1, 3, 1600));
+    asr_ptr->on_final({"第一句。第二句。第三句。"});
+    assert(ui.paused_finals.back() == "第一句。");
+}
+
 void TestCoordinatorCloudUpgradeRecoversDeviceAfterAsrError() {
     auto ble = std::make_unique<FakeBleCentral>();
     auto* ble_ptr = ble.get();
@@ -1377,6 +1437,7 @@ int main() {
     TestRapidTapControlQueue();
     TestLostAudioReplies();
     TestCoordinatorPrimaryPausesAndShakeDeletesLastPhrase();
+    TestCoordinatorShakeDeletesLastPhraseWhileRecording();
     TestCoordinatorCloudOutputWithManualAndImmediateConfirmation();
     TestCoordinatorOtherDeviceDuringRecordingGetsReady();
     TestCoordinatorSubtitleOutputSkipsPaste();

@@ -272,6 +272,9 @@ private:
     void HandleStreamClosed(const std::string& device_id, std::uint16_t stream_id, const std::string& reason);
     void StartShakeConfirmation(const std::string& device_id);
     void StopShakeConfirmation();
+    std::string UpdateLivePartial(const std::string& text);
+    std::string FinalLiveText(const std::string& text) const;
+    void ResetLivePartial();
     void HandleSubtitlePrimaryButtonDown(std::uint32_t session_id, const std::string& device_id,
                                          std::uint32_t start_timestamp_ms);
     void HandleSubtitleAudioFrame(const AudioStreamFrame& frame, std::uint32_t utterance_id, const std::string& device_id);
@@ -385,6 +388,10 @@ private:
     ShakeDetector shake_detector_;
     std::chrono::steady_clock::time_point shake_ignore_until_{};
     std::atomic_uint64_t shake_renew_generation_{0};
+    mutable std::mutex live_text_mutex_;
+    std::string live_partial_raw_;
+    std::string live_partial_display_;
+    int live_trim_count_ = 0;
     std::map<std::string, DeviceFirmwareInfo> firmware_info_by_device_id_;
     struct FirmwareFeed {
         std::optional<FirmwareManifest> manifest;

@@ -478,9 +478,10 @@ void VoiceStickCoordinator::CancelFirmwareUpdate() {
 void VoiceStickCoordinator::ConfigureAsrCallbacks() {
     asr_->on_partial = [this](std::string text) {
         if (session_state_ != SessionState::kRecording && !IsWaitingForFinalText()) return;
-        ui_->ShowPartial(text, active_device_id_);
+        const std::string display = UpdateLivePartial(text);
+        ui_->ShowPartial(display, active_device_id_);
         if (ShouldSendPartialToDevice()) {
-            SendUiStateForActiveDevice("thinking", text);
+            SendUiStateForActiveDevice("thinking", display);
         }
     };
     asr_->on_segment = [this](AsrSegment segment) {
@@ -679,12 +680,16 @@ void VoiceStickCoordinator::HandlePrimaryButtonDown(std::uint32_t session_id, co
         pasted_final_text_ = false;
         pending_paste_state_ = {};
         is_showing_asr_error_ = false;
+        ResetLivePartial();
         ogg_muxer_.Reset();
         debug_audio_recorder_.Start(device_id, session_id);
         SetSessionState(SessionState::kRecording, "primary_down");
     }
     ui_->ShowListening(OutputProfileForDevice(active_device_id_), active_device_id_);
     SendUiStateForActiveDevice("recording");
+    // Keep the IMU stream alive while the user is speaking so a shake can
+    // remove the current last phrase before the final transcript arrives.
+    StartShakeConfirmation(device_id);
 }
 
 void VoiceStickCoordinator::HandleCaptureStop(std::uint32_t session_id, const std::string& device_id,
@@ -777,13 +782,30 @@ void VoiceStickCoordinator::HandleAudioFrame(const AudioStreamFrame& frame, cons
 }
 
 void VoiceStickCoordinator::HandleImuFrame(const ImuStreamFrame& frame, const std::string& device_id) {
-    if (pending_paste_state_.kind != PendingPasteKind::kPaused || shake_device_id_ != device_id) return;
+    if (shake_device_id_ != device_id) return;
     const auto it = device_imu_caps_.find(device_id);
     if (it == device_imu_caps_.end() || it->second.accel_lsb_per_g == 0) return;
     const auto now = std::chrono::steady_clock::now();
     if (now < shake_ignore_until_) return;
-    if (shake_detector_.Sample(frame.ax, frame.ay, frame.az, it->second.accel_lsb_per_g,
-                               static_cast<std::int64_t>(frame.timestamp_ms) * 1000LL)) {
+
+    const bool paused = pending_paste_state_.kind == PendingPasteKind::kPaused;
+    const bool live = (session_state_ == SessionState::kRecording || session_state_ == SessionState::kFinalizing) &&
+                      active_device_id_ == device_id;
+    if (!paused && !live) return;
+    if (live) {
+        bool has_text = false;
+        {
+            std::lock_guard lock(live_text_mutex_);
+            has_text = !live_partial_display_.empty();
+        }
+        if (!has_text) return;
+    }
+    if (!shake_detector_.Sample(frame.ax, frame.ay, frame.az, it->second.accel_lsb_per_g,
+                                static_cast<std::int64_t>(frame.timestamp_ms) * 1000LL)) {
+        return;
+    }
+
+    if (paused) {
         // The edited draft is authoritative: keep user edits made in the
         // confirmation window, then remove only its last phrase.
         const auto edited = ui_->EditedConfirmationText();
@@ -795,7 +817,25 @@ void VoiceStickCoordinator::HandleImuFrame(const ImuStreamFrame& frame, const st
             shake_detector_.Reset();
             shake_ignore_until_ = now + std::chrono::milliseconds(500);
         }
+        return;
     }
+
+    std::string display;
+    {
+        std::lock_guard lock(live_text_mutex_);
+        display = live_partial_display_;
+        if (!TrimLastPhrase(display)) return;
+        live_partial_display_ = display;
+        ++live_trim_count_;
+    }
+    LogCoordinatorLine("shake trim live dev=VS-" + device_id + " remaining_bytes=" +
+                       std::to_string(display.size()));
+    ui_->ShowPartial(display, device_id);
+    if (ShouldSendPartialToDevice()) {
+        SendUiStateForActiveDevice("thinking", display);
+    }
+    shake_detector_.Reset();
+    shake_ignore_until_ = now + std::chrono::milliseconds(500);
 }
 
 void VoiceStickCoordinator::HandleStreamClosed(const std::string& device_id,
@@ -812,6 +852,47 @@ void VoiceStickCoordinator::HandleStreamClosed(const std::string& device_id,
     if (shake_device_id_ == device_id && reason != "ota") {
         StopShakeConfirmation();
     }
+}
+
+std::string VoiceStickCoordinator::UpdateLivePartial(const std::string& text) {
+    std::lock_guard lock(live_text_mutex_);
+    std::string display;
+    if (live_trim_count_ > 0 && !live_partial_raw_.empty() &&
+        text.rfind(live_partial_raw_, 0) == 0) {
+        // ASR partials are cumulative. Keep the user's deleted text out while
+        // appending only the newly recognized suffix.
+        display = live_partial_display_ + text.substr(live_partial_raw_.size());
+    } else {
+        display = text;
+        if (live_trim_count_ > 0) {
+            for (int i = 0; i < live_trim_count_; ++i) {
+                if (!TrimLastPhrase(display)) break;
+            }
+        }
+    }
+    live_partial_raw_ = text;
+    live_partial_display_ = display;
+    return display;
+}
+
+std::string VoiceStickCoordinator::FinalLiveText(const std::string& text) const {
+    std::lock_guard lock(live_text_mutex_);
+    if (live_trim_count_ == 0) return text;
+    if (!live_partial_raw_.empty() && text.rfind(live_partial_raw_, 0) == 0) {
+        return live_partial_display_ + text.substr(live_partial_raw_.size());
+    }
+    std::string result = text;
+    for (int i = 0; i < live_trim_count_; ++i) {
+        if (!TrimLastPhrase(result)) break;
+    }
+    return result;
+}
+
+void VoiceStickCoordinator::ResetLivePartial() {
+    std::lock_guard lock(live_text_mutex_);
+    live_partial_raw_.clear();
+    live_partial_display_.clear();
+    live_trim_count_ = 0;
 }
 
 void VoiceStickCoordinator::StartShakeConfirmation(const std::string& device_id) {
@@ -1103,7 +1184,7 @@ void VoiceStickCoordinator::CancelShortRecording() {
 void VoiceStickCoordinator::FinishWithFinalText(const AsrFinalResult& final_result) {
     if (pasted_final_text_) return;
     pasted_final_text_ = true;
-    const auto& text = final_result.text;
+    const std::string text = FinalLiveText(final_result.text);
     auto profile = OutputProfileForDevice(active_device_id_);
     if (final_result.handled_by_cloud) profile.transform = TextTransform::kOriginal;
     if (profile.target == OutputTarget::kSubtitle) {
@@ -1383,14 +1464,15 @@ void VoiceStickCoordinator::CancelAudioEndTimeout() {
 }
 
 void VoiceStickCoordinator::FinishWithAsrError(const std::string& message, const std::string& partial_text) {
+    const std::string final_partial = FinalLiveText(partial_text);
     FinishRecognitionCycle();
     asr_->Cancel();
     pending_paste_state_ = {};
     active_session_id_.reset();
     debug_audio_recorder_.Discard();
-    if (!partial_text.empty()) {
+    if (!final_partial.empty()) {
         ui_->SetStatus("Awaiting confirmation");
-        EnterPausedConfirmation(partial_text, "asr_error_with_partial");
+        EnterPausedConfirmation(final_partial, "asr_error_with_partial");
         return;
     }
     EnterError(message, "asr_error");
@@ -1558,6 +1640,7 @@ void VoiceStickCoordinator::FinishRecognitionCycle() {
     sent_final_audio_chunk_ = false;
     pasted_final_text_ = false;
     buffered_ogg_chunks_.clear();
+    ResetLivePartial();
 }
 
 void VoiceStickCoordinator::CheckFirmwareUpdates() {
