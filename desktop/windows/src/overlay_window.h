@@ -92,6 +92,7 @@ private:
     HFONT action_font_ = nullptr;
     HFONT status_font_ = nullptr;
     UINT confirmation_font_dpi_ = 0;
+    OverlaySize confirmation_font_size_ = OverlaySize::kStandard;
     bool confirmation_active_ = false;
     bool retrying_paste_ = false;
     bool show_shake_hint_ = false;

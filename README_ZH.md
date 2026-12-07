@@ -171,7 +171,7 @@ translation_target = "en"
 | `asr_hotwords` | 逗号分隔的热词，整理和翻译时也用作术语提示 |
 | `paired_device_ids`、`device_theme_colors`、`device_overlay_positions` | 配对设备 ID、各设备主题色与浮层位置 |
 | `auto_enter` | 粘贴后按回车 |
-| `overlay_size` | Windows 输入浮层大小：`small`、`standard`（默认）、`large`、`extra_large` |
+| `overlay_size` | Windows 输入浮层大小（整个浮层含文字和按钮一起缩放）：`small`、`standard`（默认）、`large`、`extra_large` |
 | `[output]`、`[device.<id>.output]` | 选择当前输入框或字幕，输出原文、整理稿（macOS）或译文，可按设备覆盖 |
 | `debug_audio_cache`、`debug_audio_dir` | 开启 Ogg Opus 调试录音缓存及设置保存目录 |
 

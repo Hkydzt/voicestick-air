@@ -288,7 +288,7 @@ Fields:
 | `device_theme_colors` | Optional per-device overlay colors, for example `C3D8:pink,09AF:green` |
 | `device_overlay_positions` | Optional per-device overlay positions, for example `C3D8:top_left,09AF:bottom_right` |
 | `auto_enter` | Whether to press Return after paste |
-| `overlay_size` | Windows overlay size: `small`, `standard`, `large`, or `extra_large` |
+| `overlay_size` | Windows overlay size (whole overlay, including text and buttons): `small`, `standard`, `large`, or `extra_large` |
 | `debug_audio_cache` | Whether to save debug Ogg Opus files |
 | `debug_audio_dir` | Debug audio output directory |
 | `[output].target` | `focused_app` or `subtitle` |

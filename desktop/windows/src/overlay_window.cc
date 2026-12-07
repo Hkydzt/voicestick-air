@@ -476,8 +476,9 @@ void OverlayWindow::SetConfirmationMode(bool active) {
 }
 
 void OverlayWindow::SetConfirmationFonts() {
-    if (confirmation_font_dpi_ == dpi_) return;
+    if (confirmation_font_dpi_ == dpi_ && confirmation_font_size_ == overlay_size_) return;
     confirmation_font_dpi_ = dpi_;
+    confirmation_font_size_ = overlay_size_;
     const auto set_font = [&](HFONT& font, int size, int weight, BYTE quality, HWND first, HWND second = nullptr) {
         const auto new_font = CreateFontW(-Dp(size), 0, 0, 0, weight, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
                                           0, 0, quality, 0, kOverlayFontFamily);
@@ -553,8 +554,9 @@ void OverlayWindow::LayoutConfirmationControls() {
     const int button_top = height - button_height - Dp(8);
     const int x = target_window_x_ + shadow - VisualOffsetX(width, body_width);
     const auto work_area = GetWorkAreaForWindow(parent_ ? parent_ : hwnd_);
-    const int y = std::max(static_cast<int>(work_area.top) + Dp(kPositionMargin),
-        std::min(target_window_y_ + shadow, static_cast<int>(work_area.bottom) - Dp(kPositionMargin) - height));
+    const int y = std::max(static_cast<int>(work_area.top) + ScalePx(kPositionMargin, dpi_),
+        std::min(target_window_y_ + shadow,
+                 static_cast<int>(work_area.bottom) - ScalePx(kPositionMargin, dpi_) - height));
     SetSurfaceBounds(x, y, width, height);
     MoveWindow(draft_edit_, text_left - editor_extra, control_top, editor_width,
                body_height - control_top - vertical_padding, TRUE);
@@ -701,7 +703,11 @@ void OverlayWindow::SetPosition(OverlayPosition position) {
 void OverlayWindow::SetSize(OverlaySize size) {
     if (overlay_size_ == size) return;
     overlay_size_ = size;
-    if (mode_ != Mode::kHidden) Reposition();
+    confirmation_font_dpi_ = 0;
+    if (mode_ != Mode::kHidden) {
+        largest_visible_height_ = 0;
+        Reposition();
+    }
 }
 
 void OverlayWindow::Hide(std::function<void()> on_hidden) {
@@ -795,10 +801,10 @@ void OverlayWindow::Reposition() {
 
     // Same layout algorithm for all modes, mirroring the macOS implementation.
     const int size_percent = OverlaySizeScalePercent(overlay_size_);
-    const int preferred_max_width = std::clamp(screen_w * 45 / 100, Dp(kMinWidthLimit), Dp(kMaxWidthLimit)) *
-                                    size_percent / 100;
+    const int preferred_max_width = std::clamp(screen_w * 45 / 100,
+        ScalePx(kMinWidthLimit, dpi_), ScalePx(kMaxWidthLimit, dpi_)) * size_percent / 100;
     const int available_max_width = std::max(side_chrome_width + 1,
-        std::min(preferred_max_width, screen_w - Dp(48) - shadow_padding * 2));
+        std::min(preferred_max_width, screen_w - ScalePx(48, dpi_) - shadow_padding * 2));
     const int max_text_width = std::max(1, available_max_width - side_chrome_width);
 
     const float text_font_size = DpF(kTextFontSize);
@@ -809,7 +815,7 @@ void OverlayWindow::Reposition() {
                                               false, text_line_height, text_baseline);
     const float measured_text_width = single_line_text.width;
     const bool can_confirm = mode_ == Mode::kCountdown || mode_ == Mode::kPaused;
-    const int min_content_width = Dp(kMinContentWidth) * size_percent / 100;
+    const int min_content_width = Dp(kMinContentWidth);
     const int min_width = can_confirm ? std::max(min_content_width, MinimumConfirmationWidth())
                                       : min_content_width;
     const int content_width = std::min(available_max_width,
@@ -825,7 +831,8 @@ void OverlayWindow::Reposition() {
     body_text_height_ = static_cast<int>(std::ceil(text_height));
     const int footer = can_confirm ? Dp(kPasteFailureFooterHeight) : 0;
     max_content_height_ = std::max(min_content_height,
-        screen_h - std::max(Dp(120), Dp(kPositionMargin * 2) + footer) - shadow_padding * 2);
+        screen_h - std::max(ScalePx(120, dpi_), ScalePx(kPositionMargin * 2, dpi_) + footer) -
+            shadow_padding * 2);
     const int desired_content_height = static_cast<int>(std::ceil(
         vertical_padding * 2 + std::max(text_height, static_cast<float>(indicator_size))));
 
@@ -837,9 +844,10 @@ void OverlayWindow::Reposition() {
     target_window_height_ = largest_visible_height_ + shadow_padding * 2;
     const POINT origin = TargetWindowOrigin(work_area, target_window_width_, target_window_height_);
     target_window_x_ = origin.x;
-    target_window_y_ = std::max(static_cast<int>(work_area.top) + Dp(kPositionMargin),
+    target_window_y_ = std::max(static_cast<int>(work_area.top) + ScalePx(kPositionMargin, dpi_),
         std::min(static_cast<int>(origin.y),
-                 static_cast<int>(work_area.bottom) - Dp(kPositionMargin) - target_window_height_ - footer));
+                 static_cast<int>(work_area.bottom) - ScalePx(kPositionMargin, dpi_) -
+                     target_window_height_ - footer));
 
     if (confirmation_active_) {
         LayoutConfirmationControls();
@@ -854,7 +862,7 @@ void OverlayWindow::Reposition() {
 }
 
 POINT OverlayWindow::TargetWindowOrigin(const RECT& work_area, int width, int height) const {
-    const int margin = Dp(kPositionMargin);
+    const int margin = ScalePx(kPositionMargin, dpi_);
     const int screen_w = work_area.right - work_area.left;
     const int screen_h = work_area.bottom - work_area.top;
     switch (position_) {
@@ -892,11 +900,11 @@ void OverlayWindow::RefreshDpi() {
 }
 
 int OverlayWindow::Dp(int px) const {
-    return voicestick::ScalePx(px, dpi_);
+    return voicestick::ScalePx(px * OverlaySizeScalePercent(overlay_size_) / 100, dpi_);
 }
 
 float OverlayWindow::DpF(int px) const {
-    return ScaleF(px, dpi_);
+    return ScaleF(px * OverlaySizeScalePercent(overlay_size_) / 100.0f, dpi_);
 }
 
 void OverlayWindow::SetSurfaceBounds(int x, int y, int width, int height) {
