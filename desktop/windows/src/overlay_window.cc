@@ -698,6 +698,12 @@ void OverlayWindow::SetPosition(OverlayPosition position) {
     if (mode_ != Mode::kHidden) Reposition();
 }
 
+void OverlayWindow::SetSize(OverlaySize size) {
+    if (overlay_size_ == size) return;
+    overlay_size_ = size;
+    if (mode_ != Mode::kHidden) Reposition();
+}
+
 void OverlayWindow::Hide(std::function<void()> on_hidden) {
     KillTimer(hwnd_, kAutoHideTimerId);
     KillTimer(hwnd_, kAnimationTimerId);
@@ -788,7 +794,9 @@ void OverlayWindow::Reposition() {
                                   content_spacing + horizontal_padding;
 
     // Same layout algorithm for all modes, mirroring the macOS implementation.
-    const int preferred_max_width = std::clamp(screen_w * 45 / 100, Dp(kMinWidthLimit), Dp(kMaxWidthLimit));
+    const int size_percent = OverlaySizeScalePercent(overlay_size_);
+    const int preferred_max_width = std::clamp(screen_w * 45 / 100, Dp(kMinWidthLimit), Dp(kMaxWidthLimit)) *
+                                    size_percent / 100;
     const int available_max_width = std::max(side_chrome_width + 1,
         std::min(preferred_max_width, screen_w - Dp(48) - shadow_padding * 2));
     const int max_text_width = std::max(1, available_max_width - side_chrome_width);
@@ -801,8 +809,9 @@ void OverlayWindow::Reposition() {
                                               false, text_line_height, text_baseline);
     const float measured_text_width = single_line_text.width;
     const bool can_confirm = mode_ == Mode::kCountdown || mode_ == Mode::kPaused;
-    const int min_width = can_confirm ? std::max(Dp(kMinContentWidth), MinimumConfirmationWidth())
-                                      : Dp(kMinContentWidth);
+    const int min_content_width = Dp(kMinContentWidth) * size_percent / 100;
+    const int min_width = can_confirm ? std::max(min_content_width, MinimumConfirmationWidth())
+                                      : min_content_width;
     const int content_width = std::min(available_max_width,
         std::max(min_width, static_cast<int>(measured_text_width) + side_chrome_width));
     const int text_width = content_width - side_chrome_width;

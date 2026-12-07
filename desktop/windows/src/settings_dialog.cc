@@ -241,6 +241,7 @@ INT_PTR SettingsDialog::HandleMessage(UINT message, WPARAM w_param, LPARAM l_par
         api_key_edit_ = nullptr;
         apply_trial_button_ = nullptr;
         hotwords_edit_ = nullptr;
+        overlay_size_combo_ = nullptr;
         debug_audio_check_ = nullptr;
         debug_dir_edit_ = nullptr;
         all_controls_.clear();
@@ -298,6 +299,7 @@ void SettingsDialog::DestroyControls() {
     api_key_edit_ = nullptr;
     apply_trial_button_ = nullptr;
     hotwords_edit_ = nullptr;
+    overlay_size_combo_ = nullptr;
     debug_audio_check_ = nullptr;
     debug_dir_edit_ = nullptr;
     if (ui_font_) {
@@ -354,6 +356,19 @@ void SettingsDialog::BuildControls() {
                                    ctrl_x, y, ctrl_w, Dp(16), instance_));
     y += Dp(26);
 
+    remember_label(CreateLabel(hwnd_, L"Input Box Size:", Dp(10), y + Dp(3), label_w,
+                               Dp(20), instance_));
+    overlay_size_combo_ = remember(CreateCombo(hwnd_, ctrl_x, y, ctrl_w, Dp(200),
+                                               kIdOverlaySizeCombo, instance_));
+    for (int index = 0; index <= static_cast<int>(OverlaySize::kExtraLarge); ++index) {
+        const auto size = static_cast<OverlaySize>(index);
+        const std::wstring label = Utf16(OverlaySizeDisplayName(size)) + L" (" +
+                                   std::to_wstring(OverlaySizeScalePercent(size)) + L"%)";
+        SendMessageW(overlay_size_combo_, CB_ADDSTRING, 0,
+                     reinterpret_cast<LPARAM>(label.c_str()));
+    }
+    y += row_h + Dp(10);
+
     remember_label(CreateLabel(hwnd_, L"Debug:", Dp(10), y + Dp(3), label_w,
                                Dp(20), instance_));
     debug_audio_check_ = remember(CreateButton(hwnd_, L"Save debug audio files", ctrl_x, y,
@@ -389,6 +404,8 @@ void SettingsDialog::LoadConfigIntoControls() {
 
     SetWindowTextW(hotwords_edit_, Utf16(JoinHotwords(config_.asr_hotwords)).c_str());
 
+    SendMessageW(overlay_size_combo_, CB_SETCURSEL, static_cast<WPARAM>(config_.overlay_size), 0);
+
     SendMessageW(debug_audio_check_, BM_SETCHECK, config_.debug_audio_cache ? BST_CHECKED : BST_UNCHECKED, 0);
     SetWindowTextW(debug_dir_edit_, config_.debug_audio_directory.c_str());
 
@@ -402,6 +419,11 @@ void SettingsDialog::SaveSettings() {
     updated.voicestick_api_key = config_.voicestick_api_key;
     updated.openai_api_key = config_.openai_api_key;
     updated.asr_hotwords = ParseHotwordList(Utf8(GetWindowText(hotwords_edit_)));
+
+    const auto overlay_size = SendMessageW(overlay_size_combo_, CB_GETCURSEL, 0, 0);
+    if (overlay_size >= 0 && overlay_size <= static_cast<LPARAM>(OverlaySize::kExtraLarge)) {
+        updated.overlay_size = static_cast<OverlaySize>(overlay_size);
+    }
 
     updated.debug_audio_cache = SendMessageW(debug_audio_check_, BM_GETCHECK, 0, 0) == BST_CHECKED;
 

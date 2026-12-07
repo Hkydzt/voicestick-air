@@ -37,6 +37,13 @@ enum class OverlayPosition {
     kBottomRight,
 };
 
+enum class OverlaySize {
+    kSmall,
+    kStandard,
+    kLarge,
+    kExtraLarge,
+};
+
 enum class OutputTarget {
     kFocusedApp,
     kSubtitle,
@@ -89,6 +96,7 @@ struct AppConfig {
     std::vector<PairedDeviceEntry> paired_devices;
     std::map<std::string, OverlayThemeColor> device_theme_colors;
     std::map<std::string, OverlayPosition> device_overlay_positions;
+    OverlaySize overlay_size = OverlaySize::kStandard;
     OutputProfile default_output_profile;
     std::map<std::string, OutputProfile> device_output_profiles;
     static constexpr int send_confirmation_options_ms[] = {0, 1000, 2000, 3000, 5000, 10000, 15000, -1};
@@ -126,6 +134,10 @@ std::string OverlayThemeColorDisplayName(OverlayThemeColor color);
 std::string OverlayPositionName(OverlayPosition position);
 OverlayPosition OverlayPositionFromName(std::string_view name);
 std::string OverlayPositionDisplayName(OverlayPosition position);
+std::string OverlaySizeName(OverlaySize size);
+OverlaySize OverlaySizeFromName(std::string_view name);
+std::string OverlaySizeDisplayName(OverlaySize size);
+int OverlaySizeScalePercent(OverlaySize size);
 std::string OutputTargetName(OutputTarget target);
 OutputTarget OutputTargetFromName(std::string_view name);
 std::string OutputTargetDisplayName(OutputTarget target);

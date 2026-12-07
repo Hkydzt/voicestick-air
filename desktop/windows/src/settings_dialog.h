@@ -44,6 +44,7 @@ private:
     HWND api_key_edit_ = nullptr;
     HWND apply_trial_button_ = nullptr;
     HWND hotwords_edit_ = nullptr;
+    HWND overlay_size_combo_ = nullptr;
     HWND debug_audio_check_ = nullptr;
     HWND debug_dir_edit_ = nullptr;
     HFONT ui_font_ = nullptr;
@@ -52,7 +53,7 @@ private:
     std::vector<HWND> label_controls_;
 
     static constexpr int kClientWidth = 640;
-    static constexpr int kClientHeight = 338;
+    static constexpr int kClientHeight = 376;
     static constexpr UINT kIdProviderCombo = 2001;
     static constexpr UINT kIdApiKeyEdit = 2002;
     static constexpr UINT kIdHotwordsEdit = 2004;
@@ -63,6 +64,7 @@ private:
     static constexpr UINT kIdCancel = 2012;
     static constexpr UINT kIdApplyTrialApiKey = 2013;
     static constexpr UINT kIdOpenConfigFolder = 2014;
+    static constexpr UINT kIdOverlaySizeCombo = 2015;
 };
 
 } // namespace voicestick

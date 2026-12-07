@@ -232,6 +232,7 @@ void ApplyConfigValue(AppConfig& config, const std::string& key, const std::stri
     if (key == "device_overlay_positions") {
         config.device_overlay_positions = ParseDeviceValueMap<OverlayPosition>(value, OverlayPositionFromName);
     }
+    if (key == "overlay_size") config.overlay_size = OverlaySizeFromName(value);
     if (key == "output_target") config.default_output_profile.target = OutputTargetFromName(value);
     if (key == "text_transform") config.default_output_profile.transform = TextTransformFromName(value);
     if (key == "translation_target" && !value.empty()) config.default_output_profile.translation_target = value;
@@ -302,6 +303,7 @@ AppConfig AppConfig::Load() {
         if (auto value = TomlString(table, "device_overlay_positions")) {
             config.device_overlay_positions = ParseDeviceValueMap<OverlayPosition>(*value, OverlayPositionFromName);
         }
+        if (auto value = TomlString(table, "overlay_size")) config.overlay_size = OverlaySizeFromName(*value);
         if (auto value = TomlString(table, "output_target")) {
             config.default_output_profile.target = OutputTargetFromName(*value);
         }
@@ -383,6 +385,7 @@ void AppConfig::Save() const {
         device_theme_colors, paired_device_ids, OverlayThemeColor::kWhite, OverlayThemeColorName)) << "\"\n";
     output << "device_overlay_positions = \"" << TomlEscape(FormatDeviceValueMap<OverlayPosition>(
         device_overlay_positions, paired_device_ids, OverlayPosition::kCenter, OverlayPositionName)) << "\"\n";
+    output << "overlay_size = \"" << OverlaySizeName(overlay_size) << "\"\n";
     output << "send_confirmation_ms = " << send_confirmation_ms << "\n";
     output << "auto_enter = " << (auto_enter ? "true" : "false") << "\n";
     output << "debug_audio_cache = " << (debug_audio_cache ? "true" : "false") << "\n";
@@ -584,6 +587,46 @@ std::string OverlayPositionDisplayName(OverlayPosition position) {
     case OverlayPosition::kCenter:
     default:
         return "Center";
+    }
+}
+
+std::string OverlaySizeName(OverlaySize size) {
+    switch (size) {
+    case OverlaySize::kSmall: return "small";
+    case OverlaySize::kLarge: return "large";
+    case OverlaySize::kExtraLarge: return "extra_large";
+    case OverlaySize::kStandard:
+    default:
+        return "standard";
+    }
+}
+
+OverlaySize OverlaySizeFromName(std::string_view name) {
+    if (name == "small") return OverlaySize::kSmall;
+    if (name == "large") return OverlaySize::kLarge;
+    if (name == "extra_large") return OverlaySize::kExtraLarge;
+    return OverlaySize::kStandard;
+}
+
+std::string OverlaySizeDisplayName(OverlaySize size) {
+    switch (size) {
+    case OverlaySize::kSmall: return "Small";
+    case OverlaySize::kLarge: return "Large";
+    case OverlaySize::kExtraLarge: return "Extra Large";
+    case OverlaySize::kStandard:
+    default:
+        return "Standard";
+    }
+}
+
+int OverlaySizeScalePercent(OverlaySize size) {
+    switch (size) {
+    case OverlaySize::kSmall: return 85;
+    case OverlaySize::kLarge: return 125;
+    case OverlaySize::kExtraLarge: return 150;
+    case OverlaySize::kStandard:
+    default:
+        return 100;
     }
 }
 

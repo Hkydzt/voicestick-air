@@ -645,6 +645,13 @@ void TestAppConfig() {
     assert(OverlayPositionFromName("top_right") == OverlayPosition::kTopRight);
     assert(OverlayPositionName(OverlayPosition::kBottomLeft) == "bottom_left");
     assert(OverlayPositionDisplayName(OverlayPosition::kCenter) == "Center");
+    assert(cloud.overlay_size == OverlaySize::kStandard);
+    assert(OverlaySizeFromName("large") == OverlaySize::kLarge);
+    assert(OverlaySizeName(OverlaySize::kExtraLarge) == "extra_large");
+    assert(OverlaySizeDisplayName(OverlaySize::kSmall) == "Small");
+    assert(OverlaySizeScalePercent(OverlaySize::kSmall) == 85);
+    assert(OverlaySizeScalePercent(OverlaySize::kLarge) == 125);
+    assert(OverlaySizeScalePercent(OverlaySize::kExtraLarge) == 150);
     cache.default_output_profile.target = OutputTarget::kSubtitle;
     cache.default_output_profile.transform = TextTransform::kOriginal;
     cache.device_output_profiles["5A74"] = OutputProfile{

@@ -1183,6 +1183,7 @@ void Win32App::ApplyOverlayStyle(const std::optional<std::string>& device_id) {
     }
     overlay_->SetThemeColor(color);
     overlay_->SetPosition(position);
+    overlay_->SetSize(config_.overlay_size);
 }
 
 void Win32App::RebuildTooltip() {
@@ -1258,6 +1259,7 @@ void Win32App::ShowSettings() {
         settings_dialog_->on_config_changed = [this](AppConfig new_config) {
             config_ = std::move(new_config);
             if (coordinator_) coordinator_->UpdateConfig(config_);
+            if (overlay_) overlay_->SetSize(config_.overlay_size);
             LogLine("Settings saved");
         };
     }
