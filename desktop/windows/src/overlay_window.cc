@@ -288,11 +288,11 @@ OverlayWindow::~OverlayWindow() {
 }
 
 void OverlayWindow::ShowListening(std::string output_mode) {
-    Show(Mode::kListening, "Listening...", output_mode);
+    Show(Mode::kListening, "正在聆听…", output_mode);
 }
 
 void OverlayWindow::ShowPartial(const std::string& text, std::string output_mode) {
-    Show(Mode::kListening, text.empty() ? "Listening..." : text, output_mode);
+    Show(Mode::kListening, text.empty() ? "正在聆听…" : text, output_mode);
 }
 
 void OverlayWindow::ShowFinalCountdown(const std::string& text, int duration_ms,
