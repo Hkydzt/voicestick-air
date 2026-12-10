@@ -10,6 +10,7 @@ idf_component_register(
         "fonts/ui_font_sans_9.c"
         "fonts/ui_font_serif_24_cjk.c"
         "fonts/ui_font_sans_10_cjk.c"
+        "fonts/ui_font_sans_12_cjk.c"
         "fonts/ui_font_sans_9_cjk.c"
     INCLUDE_DIRS "lcd_include"
     REQUIRES board_api esp_driver_spi esp_lcd

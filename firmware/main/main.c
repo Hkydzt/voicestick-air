@@ -170,7 +170,7 @@ static float s_att_filt_ay;
 static bool s_att_filt_init;
 static bool s_tilt_reset_req;
 static bool s_side_active;          /* side button currently held (tilt on) */
-static bool s_mouse_mode;           /* mouse-like focus mode (toggled by primary double-click) */
+static bool s_mouse_mode;           /* mouse-like focus mode (toggled by primary triple-click) */
 static bool s_mouse_ui_cal_done;
 static bool s_mouse_scroll_mode;   /* side held -> tilt = wheel scroll */
 static float s_am_wheel_accum;
@@ -1658,6 +1658,7 @@ static void queue_button_gesture(uint32_t button, uint8_t gesture)
 enum {
     BUTTON_GESTURE_SINGLE = 0,
     BUTTON_GESTURE_DOUBLE,
+    BUTTON_GESTURE_TRIPLE,
     BUTTON_GESTURE_LONG_START,
     BUTTON_GESTURE_LONG_UP,
 };
@@ -1667,6 +1668,7 @@ static const char *button_gesture_name(uint8_t g)
     switch (g) {
     case BUTTON_GESTURE_SINGLE: return "single";
     case BUTTON_GESTURE_DOUBLE: return "double";
+    case BUTTON_GESTURE_TRIPLE: return "triple";
     case BUTTON_GESTURE_LONG_START: return "long_start";
     case BUTTON_GESTURE_LONG_UP: return "long_up";
     default: return "single";
@@ -1682,6 +1684,11 @@ static void button_double_click_cb(void *h, void *usr)
 {
     (void)h;
     queue_button_gesture((uint32_t)(uintptr_t)usr, BUTTON_GESTURE_DOUBLE);
+}
+static void button_triple_click_cb(void *h, void *usr)
+{
+    (void)h;
+    queue_button_gesture((uint32_t)(uintptr_t)usr, BUTTON_GESTURE_TRIPLE);
 }
 static void button_long_start_cb(void *h, void *usr)
 {
@@ -1950,7 +1957,7 @@ static void handle_button_gesture(const app_event_t *event)
 
     /* Double-click the PRIMARY button to toggle the mouse-like focus mode.
      * This is reserved (not user-configurable). */
-    if (event->gesture == BUTTON_GESTURE_DOUBLE && is_primary) {
+    if (event->gesture == BUTTON_GESTURE_TRIPLE && is_primary) {
         s_mouse_mode = !s_mouse_mode;
         if (s_mouse_mode) {
             (void)voice_ble_request_game_interval();   /* 15 ms, latency 0 for mouse */
@@ -2535,6 +2542,13 @@ static esp_err_t init_buttons(void)
         }
         err = iot_button_register_cb(s_button_handles[i], BUTTON_DOUBLE_CLICK, NULL,
                                      button_double_click_cb, index);
+        if (err != ESP_OK) {
+            return err;
+        }
+        button_event_args_t multi_args = {0};
+        multi_args.multiple_clicks.clicks = 3;
+        err = iot_button_register_cb(s_button_handles[i], BUTTON_MULTIPLE_CLICK, &multi_args,
+                                     button_triple_click_cb, index);
         if (err != ESP_OK) {
             return err;
         }

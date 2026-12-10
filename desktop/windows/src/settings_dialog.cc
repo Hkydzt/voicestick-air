@@ -1055,12 +1055,12 @@ void ButtonGestureDialog::BuildControls() {
             make_fixed(primary_x, L"开始 / 停止录音（固定）");
             secondary_combos_[index] = make_combo(secondary_x, secondary_ids[index]);
         } else if (index == 1) {
-            /* Primary double-click is reserved: toggles the mouse-like focus mode. */
-            make_fixed(primary_x, L"鼠标模式切换（固定）");
+            /* Primary double-click is intentionally unused now. */
+            make_fixed(primary_x, L"未使用");
             secondary_combos_[index] = make_combo(secondary_x, secondary_ids[index]);
         } else if (index == 2) {
-            /* Triple-click detection is not implemented yet: read-only. */
-            make_fixed(primary_x, L"暂不支持");
+            /* Primary triple-click toggles the mouse-like focus mode. */
+            make_fixed(primary_x, L"鼠标模式切换（固定）");
             make_fixed(secondary_x, L"暂不支持");
         } else if (index == 3) {
             make_fixed(primary_x, L"取消 / 恢复上次输入（固定）");
@@ -1074,11 +1074,11 @@ void ButtonGestureDialog::BuildControls() {
 
     y += Dp(6);
     remember_label(CreateLeftLabel(hwnd_,
-        L"注：主键的“单击 / 双击 / 长按”由固件固定（录音开关、鼠标模式切换、取消/恢复），不可修改；",
+        L"注：主键的“单击 / 三击 / 长按”由固件固定（录音开关、鼠标模式切换、取消/恢复）；双击未使用；",
         Dp(20), y, Dp(kClientWidth - 40), Dp(18), instance_));
     y += Dp(20);
     remember_label(CreateLeftLabel(hwnd_,
-        L"其余按钮手势（侧键单击/双击/长按）可在此设置；三击暂不支持。",
+        L"其余按钮手势（侧键单击/双击/长按）可在此设置；侧键三击暂不支持。",
         Dp(20), y, Dp(kClientWidth - 40), Dp(18), instance_));
     y += Dp(24);
 
