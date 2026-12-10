@@ -1,0 +1,4 @@
+﻿version=0.6.44
+build_time=2026-12-10 14:04:30
+sha256=233437DF8A0078CA37913A6AC123563A0607374E1424ACDF835E54DB6F953AC6
+note=strict still-only calibration (0.5s stationary)

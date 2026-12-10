@@ -186,6 +186,8 @@ static int64_t s_am_prev_us;
 static int64_t s_am_window_start_us;
 static int s_am_cal_n;
 static am_vec3 s_am_cal_gyro_sum, s_am_cal_accel_sum;
+static am_vec3 s_am_cal_prev_accel;
+static bool s_am_cal_has_prev;
 static int64_t s_am_still_us;
 static float s_am_filt_yaw, s_am_filt_pitch;
 static float s_am_pend_x, s_am_pend_y;
@@ -1768,23 +1770,37 @@ static void am_reset(void) {
     s_am_pend_x = s_am_pend_y = 0.0f;
     s_am_cal_gyro_sum = am_make(0, 0, 0);
     s_am_cal_accel_sum = am_make(0, 0, 0);
+    s_am_cal_prev_accel = am_make(0, 0, 0);
+    s_am_cal_has_prev = false;
 }
 
-/* Fast, forgiving calibration: average ~0.4s of plausible samples, then
- * let the still-bias tracker refine the zero. Reject obvious motion spikes
- * instead of resetting the whole window (the strict version never completed
- * when the user moved a little, leaving the cursor dead). */
+/* Calibration MUST anchor to a truly still pose. We only accumulate gyro/accel
+ * while the device is stationary (low angular rate AND stable accel) and require
+ * ~0.5 s of such samples. Any motion discards the window and restarts, so a
+ * moving pose can never become the zero/bias baseline (which would cause drift). */
 static void am_calibrate(am_vec3 gyro, am_vec3 accel, int64_t now) {
-    if (s_am_cal_n == 0) { s_am_window_start_us = now; }
+    const float gn = am_len(gyro);
     const float an = am_len(accel);
-    if (an > 0.5f && an < 1.5f && am_len(gyro) < 20.0f) {
-        s_am_cal_gyro_sum = am_add(s_am_cal_gyro_sum, gyro);
-        s_am_cal_accel_sum = am_add(s_am_cal_accel_sum, accel);
-        s_am_cal_n++;
+    const bool accel_stable = !s_am_cal_has_prev ||
+                              am_len(am_sub(accel, s_am_cal_prev_accel)) < 0.04f;
+    s_am_cal_prev_accel = accel;
+    s_am_cal_has_prev = true;
+    const bool still = (gn < 1.8f) && (an > 0.85f && an < 1.15f) && accel_stable;
+    if (!still) {
+        /* Motion: discard the candidate window, wait for stillness again. */
+        s_am_cal_n = 0;
+        s_am_cal_gyro_sum = am_make(0, 0, 0);
+        s_am_cal_accel_sum = am_make(0, 0, 0);
+        s_am_window_start_us = now;
+        return;
     }
-    const bool enough = (s_am_cal_n >= 20);
-    const bool slow = (s_am_cal_n >= 8) && (now - s_am_window_start_us >= 800000);
-    if (!enough && !slow) return;
+    if (s_am_cal_n == 0) s_am_window_start_us = now;
+    s_am_cal_gyro_sum = am_add(s_am_cal_gyro_sum, gyro);
+    s_am_cal_accel_sum = am_add(s_am_cal_accel_sum, accel);
+    s_am_cal_n++;
+    const bool enough_samples = (s_am_cal_n >= 20);
+    const bool enough_time = (now - s_am_window_start_us >= 500000); /* 0.5 s still */
+    if (!enough_samples || !enough_time) return;
     const float inv = 1.0f / (float)s_am_cal_n;
     s_am_bias = am_make(s_am_cal_gyro_sum.x * inv, s_am_cal_gyro_sum.y * inv, s_am_cal_gyro_sum.z * inv);
     s_am_gravity = am_make(s_am_cal_accel_sum.x * inv, s_am_cal_accel_sum.y * inv, s_am_cal_accel_sum.z * inv);
