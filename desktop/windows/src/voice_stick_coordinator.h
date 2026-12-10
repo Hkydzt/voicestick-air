@@ -162,6 +162,7 @@ public:
     std::function<void(std::string)> on_mouse_up;
     std::function<void(std::string, int, int)> on_mouse_move;
     std::function<void(std::string, int)> on_mouse_wheel;
+    std::function<void(std::string)> on_mouse_double;
     std::function<void(std::string, int, double, int, std::string)> on_power_stats;
     std::function<void(std::string)> on_heartbeat;
     std::function<void(std::string, bool)> on_mouse_mode;

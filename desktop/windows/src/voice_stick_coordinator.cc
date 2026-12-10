@@ -294,6 +294,14 @@ void VoiceStickCoordinator::Start() {
         if (is_shutdown_) return;
         if (input_injector_) input_injector_->MouseButton(false);  // primary = left click
     };
+    ble_->on_mouse_double = [this](std::string) {
+        if (is_shutdown_) return;
+        if (input_injector_) {
+            input_injector_->MouseButton(false);
+            std::this_thread::sleep_for(std::chrono::milliseconds(40));
+            input_injector_->MouseButton(false);
+        }
+    };
     ble_->on_mouse_next = [this](std::string) {
         if (is_shutdown_) return;
         if (input_injector_) input_injector_->MouseButton(true);   // secondary = right click

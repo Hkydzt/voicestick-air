@@ -1877,6 +1877,8 @@ void BleCentralWin::HandleControlMessage(const std::string& device_id,
         if (on_mouse_down) on_mouse_down(device_id);
     } else if (ev.event == "mouse.up") {
         if (on_mouse_up) on_mouse_up(device_id);
+    } else if (ev.event == "mouse.double") {
+        if (on_mouse_double) on_mouse_double(device_id);
     } else if (ev.event == "mouse.wheel") {
         if (on_mouse_wheel) on_mouse_wheel(device_id, ev.wheel_delta);
     } else if (ev.event == "mouse.move") {

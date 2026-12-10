@@ -1066,8 +1066,8 @@ void ButtonGestureDialog::BuildControls() {
             make_fixed(primary_x, L"开始 / 停止录音（固定）");
             secondary_combos_[index] = make_combo(secondary_x, secondary_ids[index]);
         } else if (index == 1) {
-            /* Primary double-click is intentionally unused now. */
-            make_fixed(primary_x, L"未使用");
+            /* Primary double-click = left double-click while in mouse mode. */
+            make_fixed(primary_x, L"鼠标模式：左键双击（固定）");
             secondary_combos_[index] = make_combo(secondary_x, secondary_ids[index]);
         } else if (index == 2) {
             /* Primary triple-click toggles the mouse-like focus mode. */
@@ -1085,7 +1085,7 @@ void ButtonGestureDialog::BuildControls() {
 
     y += Dp(6);
     remember_label(CreateLeftLabel(hwnd_,
-        L"注：主键的“单击 / 三击 / 长按”由固件固定（录音开关、鼠标模式切换、取消/恢复）；双击未使用；",
+        L"注：主键单击/三击/长按固定（录音、鼠标模式切换、取消/恢复）；双击=鼠标左键双击（仅鼠标模式）；",
         Dp(20), y, Dp(kClientWidth - 40), Dp(18), instance_));
     y += Dp(20);
     remember_label(CreateLeftLabel(hwnd_,

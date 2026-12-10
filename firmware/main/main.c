@@ -2097,6 +2097,9 @@ static void handle_button_gesture(const app_event_t *event)
     if (s_mouse_mode) {
         if (event->gesture == BUTTON_GESTURE_SINGLE && is_primary) {
             (void)voice_ble_send_event("mouse.confirm", now_timestamp_ms(), "{}");
+        } else if (event->gesture == BUTTON_GESTURE_DOUBLE && is_primary) {
+            /* Primary double = left double-click. */
+            (void)voice_ble_send_event("mouse.double", now_timestamp_ms(), "{}");
         } else if (event->gesture == BUTTON_GESTURE_SINGLE && is_secondary) {
             (void)voice_ble_send_event("mouse.next", now_timestamp_ms(), "{}");
         } else if (event->gesture == BUTTON_GESTURE_DOUBLE && is_secondary) {
