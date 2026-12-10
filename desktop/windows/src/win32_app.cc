@@ -490,6 +490,13 @@ void Win32App::SetStatus(const std::string& status) {
     DispatchToUi([this, status] {
         status_ = status;
         RebuildTooltip();
+        /* Show a visible hint on the PC overlay while the user waits for
+         * recognition / polish, instead of leaving the listening bubble stale. */
+        if (overlay_) {
+            if (status == "处理中") overlay_->ShowPartial("正在转写…", "");
+            else if (status == "润色中") overlay_->ShowPartial("润色中…", "");
+            else if (status == "翻译中") overlay_->ShowPartial("翻译中…", "");
+        }
     });
 }
 
