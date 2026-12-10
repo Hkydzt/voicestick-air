@@ -362,6 +362,7 @@ void OverlayWindow::ShowPausedFinal(const std::string& text, bool supports_shake
     SetWindowTextW(send_button_, has_primary_button ? kSendTitle : L"发送");
     SetWindowTextW(cancel_button_, has_secondary_button ? kCancelSideTitle : L"取消");
     retrying_paste_ = false;
+    working_ = false;  /* leave polish spinner -> show completed check mark */
     mode_ = Mode::kPaused;
     text_ = text_wide;
     output_mode_.clear();
