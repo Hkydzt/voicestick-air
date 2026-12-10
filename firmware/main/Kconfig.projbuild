@@ -6,7 +6,20 @@ menu "Voice Stick"
         default 300
         help
             Deep sleep drops the BLE connection; the talk button or USB wakes
-            the device again.
+            the device again. While a host stays connected,
+            CONFIG_VOICE_STICK_CONNECTED_SLEEP_TIMEOUT_S applies instead
+            (0 keeps the link alive).
+
+    config VOICE_STICK_CONNECTED_SLEEP_TIMEOUT_S
+        int "Idle time on battery while a host is connected before deep sleep (seconds)"
+        range 0 86400
+        default 0
+        help
+            0 keeps the BLE connection alive while the device is idle on
+            battery; light sleep and the slow BLE connection interval keep
+            power low. Set a non-zero value to fall back to deep sleep even
+            while connected; this drops the BLE link and requires the talk
+            button or USB to wake the device again.
 
     config VOICE_STICK_DISCONNECTED_SLEEP_TIMEOUT_S
         int "Idle time on battery without a host before deep sleep (seconds)"

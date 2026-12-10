@@ -53,6 +53,7 @@ public:
                   int lease_ms) override;
     void RenewImu(const std::string& device_id, int lease_ms) override;
     void StopImu(const std::string& device_id) override;
+    void SetMouseNet(const std::string& device_id, const std::string& ip, int port) override;
     std::vector<std::string> ConnectedReadyDeviceIds() const override;
     void UpdateFirmware(ByteVector image,
                         const std::string& device_id,
@@ -62,6 +63,25 @@ public:
     bool IsConnected(const std::string& device_id) const override;
     void CancelPendingConnect(const std::string& device_id) override;
     void Shutdown() override;
+
+    void WifiScan(const std::string& device_id,
+                  std::function<void(bool, std::vector<WifiNetwork>, std::string)> completion) override;
+    void WifiConnect(const std::string& device_id,
+                     const std::string& ssid,
+                     const std::string& password,
+                     std::function<void(bool, std::string)> completion) override;
+    void WifiDisconnect(const std::string& device_id,
+                        std::function<void(bool, std::string)> completion) override;
+    void WifiStatus(const std::string& device_id,
+                    std::function<void(bool, WifiStatusInfo, std::string)> completion) override;
+    void SetWifiEventListener(
+        std::function<void(const std::string&, const WifiEvent&)> listener) override;
+    void UpdateFirmwareOverWifi(const std::string& device_id,
+                                const std::string& url,
+                                const std::string& sha256,
+                                std::uint32_t size,
+                                std::function<void(FirmwareUpdateProgress)> progress,
+                                std::function<void(bool, std::string)> completion) override;
 
 private:
     using RpcCallback = std::function<void(std::optional<ControlRpcResponse>)>;
@@ -119,6 +139,16 @@ private:
         std::atomic_bool finished{false};
     };
 
+    struct WifiFirmwareSession {
+        std::string device_id;
+        std::string url;
+        std::string sha256;
+        std::uint32_t size = 0;
+        std::function<void(FirmwareUpdateProgress)> progress;
+        std::function<void(bool, std::string)> completion;
+        std::atomic_bool finished{false};
+    };
+
     struct PendingConnection {
         std::string device_id;
         bool cancelled = false;
@@ -169,6 +199,9 @@ private:
     void FinishFirmwareUpdate(std::shared_ptr<FirmwareUpdateSession> update_session,
                               bool success,
                               const std::string& message);
+    void FinishWifiUpdate(const std::string& device_id,
+                          bool success,
+                          const std::string& message);
     void HandleDeviceDisconnected(const std::string& device_id, std::shared_ptr<DeviceSession> session);
     void CloseSession(std::shared_ptr<DeviceSession> session);
     void CloseSessions();
@@ -191,6 +224,8 @@ private:
     std::set<std::string> paired_device_ids_;
     std::map<std::string, std::shared_ptr<DeviceSession>> sessions_by_device_id_;
     std::shared_ptr<FirmwareUpdateSession> firmware_update_session_;
+    std::shared_ptr<WifiFirmwareSession> wifi_firmware_session_;
+    std::function<void(const std::string&, const WifiEvent&)> wifi_event_listener_;
     std::map<std::uint64_t, PendingConnection> pending_connections_;
     bool pairing_dialog_open_ = false;
     std::set<std::uint64_t> pairing_window_addresses_;

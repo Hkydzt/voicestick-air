@@ -42,6 +42,10 @@ static const char *TAG = "voice_ble";
 #define OTA_PROGRESS_NOTIFY_BYTES (32 * 1024)
 #define PAIRING_WINDOW_MS (60 * 1000)
 #define ADV_RETRY_DELAY_MS 1000
+#define FAST_RECONNECT_ADV_INTERVAL_MS 100
+#define FAST_RECONNECT_WINDOW_MS (25 * 1000)
+#define FAST_RECONNECT_WINDOW_US (FAST_RECONNECT_WINDOW_MS * 1000LL)
+#define RECONNECT_ADV_INTERVAL_MS 500
 #define CONTROL_REASM_TIMEOUT_US (2 * 1000000LL)
 #define IMU_MIN_FREE_MBUFS 16
 
@@ -90,8 +94,8 @@ static struct {
 /* The NimBLE host task owns pairing changes and bond storage. */
 static atomic_bool s_pairing_open;
 static bool s_has_owner;
-static bool s_first_advertisement = true;
-static atomic_bool s_pair_on_sync;
+static bool s_fast_reconnect_active;
+static int64_t s_fast_reconnect_until_us;
 static ble_addr_t s_owner;
 static nvs_handle_t s_owner_store;
 static const char *OWNER_KEY = "owner";
@@ -281,6 +285,25 @@ static void restart_advertising(void)
     ble_npl_callout_reset(&s_adv_retry_callout, 1);
 }
 
+static void begin_fast_reconnect_window(void)
+{
+    s_fast_reconnect_until_us = esp_timer_get_time() + FAST_RECONNECT_WINDOW_US;
+    s_fast_reconnect_active = true;
+    ESP_LOGI(TAG, "fast reconnect window started (%d ms)", FAST_RECONNECT_WINDOW_MS);
+}
+
+static bool fast_reconnect_active(void)
+{
+    if (!s_fast_reconnect_active) {
+        return false;
+    }
+    if (esp_timer_get_time() >= s_fast_reconnect_until_us) {
+        s_fast_reconnect_active = false;
+        return false;
+    }
+    return true;
+}
+
 static void open_pairing_event_cb(struct ble_npl_event *event)
 {
     (void)event;
@@ -328,6 +351,44 @@ static uint32_t read_le32(const uint8_t *data)
 static void ota_clear_state(void)
 {
     memset(&s_ota, 0, sizeof(s_ota));
+}
+
+/* Drop all connection-scoped state after a disconnect or a host reset. Returns
+ * true when a host was actually attached, so callers only notify once. */
+static bool clear_connection_state(void)
+{
+    const bool was_connected = s_connected;
+
+    if (s_ota.active) {
+        (void)esp_ota_abort(s_ota.handle);
+        ota_clear_state();
+        if (s_ota_cb) {
+            s_ota_cb(VOICE_BLE_OTA_EVENT_ABORT, 0, 0);
+        }
+    }
+
+    s_connected = false;
+    s_stream_tx_subscribed = false;
+    s_control_tx_subscribed = false;
+    s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
+    s_link_handle = BLE_HS_CONN_HANDLE_NONE;
+    ble_npl_callout_stop(&s_mtu_fallback);
+    s_itvl_target = CONN_ITVL_NONE;
+    s_itvl_update_pending = false;
+    s_itvl_update_in_flight = false;
+    s_fast_reconnect_active = false;
+    s_fast_reconnect_until_us = 0;
+    reset_rx_reasm();
+    if (s_control_tx_lock) {
+        xSemaphoreTake(s_control_tx_lock, portMAX_DELAY);
+        s_tx_msg_id = 0;
+        s_event_seq = 0;
+        xSemaphoreGive(s_control_tx_lock);
+    }
+    if (s_pairing_open) {
+        set_pairing_open(false);
+    }
+    return was_connected;
 }
 
 static esp_err_t ota_send_state_json(const char *json)
@@ -895,6 +956,8 @@ static void on_link_encrypted(uint16_t conn_handle, int status)
 
     s_conn_handle = conn_handle;
     s_connected = true;
+    s_fast_reconnect_active = false;
+    s_fast_reconnect_until_us = 0;
     set_pairing_open(false);
     ESP_LOGI(TAG, "authorized connection handle=%u interval=%u latency=%u",
              conn_handle, desc.conn_itvl, desc.conn_latency);
@@ -902,6 +965,13 @@ static void on_link_encrypted(uint16_t conn_handle, int status)
                                      BLE_HCI_SUGG_DEF_DATALEN_TX_TIME_MAX);
     if (dle_rc != 0) {
         ESP_LOGD(TAG, "data length update request failed rc=%d", dle_rc);
+    }
+    /* Prefer 2M PHY for lower-latency, higher-throughput notifications. */
+    int phy_rc = ble_gap_set_prefered_le_phy(conn_handle,
+                                             BLE_GAP_LE_PHY_2M_MASK,
+                                             BLE_GAP_LE_PHY_2M_MASK, 0);
+    if (phy_rc != 0) {
+        ESP_LOGD(TAG, "2M PHY request failed rc=%d", phy_rc);
     }
     // Give desktop GATT clients the first opportunity to exchange MTU.
     // A simultaneous local request can time out even after the peer negotiated.
@@ -932,6 +1002,10 @@ static int gap_event_cb(struct ble_gap_event *event, void *arg)
     switch (event->type) {
     case BLE_GAP_EVENT_ADV_COMPLETE:
         if (event->adv_complete.reason == BLE_HS_ETIMEOUT) {
+            if (s_fast_reconnect_active) {
+                s_fast_reconnect_active = false;
+                ESP_LOGI(TAG, "fast reconnect window ended");
+            }
             ble_npl_callout_reset(&s_adv_retry_callout, 1);
         }
         return 0;
@@ -976,31 +1050,13 @@ static int gap_event_cb(struct ble_gap_event *event, void *arg)
         if (event->disconnect.conn.conn_handle != s_link_handle) {
             return 0;
         }
-        const bool was_connected = s_connected;
         ESP_LOGI(TAG, "disconnected reason=%d", event->disconnect.reason);
         if (s_ota.active) {
-            (void)esp_ota_abort(s_ota.handle);
-            ota_clear_state();
-            if (s_ota_cb) {
-                s_ota_cb(VOICE_BLE_OTA_EVENT_ABORT, 0, 0);
-            }
             ESP_LOGI(TAG, "OTA aborted after disconnect");
         }
-        s_connected = false;
-        s_stream_tx_subscribed = false;
-        s_control_tx_subscribed = false;
-        s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
-        s_link_handle = BLE_HS_CONN_HANDLE_NONE;
-        ble_npl_callout_stop(&s_mtu_fallback);
-        s_itvl_target = CONN_ITVL_NONE;
-        s_itvl_update_pending = false;
-        s_itvl_update_in_flight = false;
-        reset_rx_reasm();
-        if (s_control_tx_lock) {
-            xSemaphoreTake(s_control_tx_lock, portMAX_DELAY);
-            s_tx_msg_id = 0;
-            s_event_seq = 0;
-            xSemaphoreGive(s_control_tx_lock);
+        const bool was_connected = clear_connection_state();
+        if (was_connected) {
+            begin_fast_reconnect_window();
         }
         start_advertising();
         if (was_connected && s_connection_cb) {
@@ -1087,12 +1143,22 @@ static void start_advertising(void)
     memset(&params, 0, sizeof(params));
     params.conn_mode = BLE_GAP_CONN_MODE_UND;
     params.disc_mode = BLE_GAP_DISC_MODE_GEN;
-    const unsigned interval_ms = s_pairing_open || s_first_advertisement ? 100 : 1800;
+    const bool fast_reconnect = fast_reconnect_active();
+    const unsigned interval_ms = (s_pairing_open || fast_reconnect)
+                                     ? FAST_RECONNECT_ADV_INTERVAL_MS
+                                     : RECONNECT_ADV_INTERVAL_MS;
     params.itvl_min = BLE_GAP_ADV_ITVL_MS(interval_ms);
     params.itvl_max = params.itvl_min;
-    /* The separate pairing timer also governs authorization during setup. */
-    const int32_t duration_ms = s_first_advertisement && !s_pairing_open
-                                    ? PAIRING_WINDOW_MS : BLE_HS_FOREVER;
+    /* The pairing timer governs authorization during setup; otherwise the
+     * advertisement runs until the fast reconnect window ends. */
+    int32_t duration_ms = BLE_HS_FOREVER;
+    if (!s_pairing_open && fast_reconnect) {
+        const int64_t remaining_us = s_fast_reconnect_until_us - esp_timer_get_time();
+        duration_ms = (int32_t)((remaining_us + 999) / 1000);
+        if (duration_ms < 1) {
+            duration_ms = 1;
+        }
+    }
 
     rc = ble_gap_adv_start(s_own_addr_type, NULL, duration_ms, &params, gap_event_cb, NULL);
     if (rc != 0) {
@@ -1103,9 +1169,9 @@ static void start_advertising(void)
         return;
     }
 
-    s_first_advertisement = false;
     ESP_LOGI(TAG, "advertising as %s for %s every %u ms", s_device_name,
-             s_pairing_open ? "pairing" : "reconnection", interval_ms);
+             s_pairing_open ? "pairing" : (fast_reconnect ? "fast reconnect" : "reconnection"),
+             interval_ms);
 }
 
 static void stop_advertising(void)
@@ -1131,16 +1197,22 @@ static void on_sync(void)
         return;
     }
 
-    const bool button = atomic_exchange(&s_pair_on_sync, false);
-    if (!s_has_owner || button) {
+    if (!s_has_owner) {
         set_pairing_open(true);
+    } else {
+        begin_fast_reconnect_window();
     }
     start_advertising();
 }
 
 static void on_reset(int reason)
 {
-    ESP_LOGE(TAG, "reset reason=%d", reason);
+    ESP_LOGE(TAG, "host reset reason=%d", reason);
+    const bool was_connected = clear_connection_state();
+    if (was_connected && s_connection_cb) {
+        s_connection_cb(false);
+    }
+    /* The host must sync again before advertising can restart; on_sync() does it. */
 }
 
 static void nimble_host_task(void *param)
@@ -1197,9 +1269,10 @@ static esp_err_t init_device_uuid(void)
 
 esp_err_t voice_ble_init(bool primary_wake)
 {
-    if (primary_wake) {
-        s_pair_on_sync = true;
-    }
+    /* A wake from deep sleep triggered by the primary button is a wake-up, not
+     * a pairing request. Bonded owners reconnect directly; an unowned device
+     * still opens the pairing window in on_sync(). */
+    (void)primary_wake;
     ESP_RETURN_ON_ERROR(init_device_identity(), TAG, "device identity init failed");
 
     s_control_tx_lock = xSemaphoreCreateMutex();
@@ -1288,10 +1361,12 @@ void voice_ble_set_pairing_callback(voice_ble_pairing_cb_t callback)
 
 void voice_ble_open_pairing(void)
 {
+    /* Presses that arrive before the host is synced (for example the button
+     * that woke us from deep sleep) must not turn into a pairing request. */
     if (!s_ble_initialized || !ble_hs_synced()) {
-        s_pair_on_sync = true;
+        return;
     }
-    if (s_ble_initialized && ble_hs_synced() && !voice_ble_has_active_link()) {
+    if (!voice_ble_has_active_link()) {
         ble_npl_eventq_put(nimble_port_get_dflt_eventq(), &s_open_pairing_event);
     }
 }
@@ -1460,6 +1535,26 @@ esp_err_t voice_ble_send_event(const char *event_name, uint64_t timestamp_ms, co
         return ESP_ERR_INVALID_SIZE;
     }
     return voice_ble_send_control_json(buf);
+}
+
+esp_err_t voice_ble_send_mouse_bin(uint8_t sub, int16_t a, int16_t b)
+{
+    if (!voice_ble_control_ready() || s_conn_handle == BLE_HS_CONN_HANDLE_NONE) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    uint8_t payload[5] = {
+        sub,
+        (uint8_t)((uint16_t)a & 0xFF), (uint8_t)(((uint16_t)a >> 8) & 0xFF),
+        (uint8_t)((uint16_t)b & 0xFF), (uint8_t)(((uint16_t)b >> 8) & 0xFF),
+    };
+    const uint8_t header[4] = {
+        VOICE_BLE_PROTOCOL_VERSION, 0x11, (uint8_t)sizeof(payload), 0,
+    };
+    xSemaphoreTake(s_control_tx_lock, portMAX_DELAY);
+    esp_err_t err = notify_with_retry(s_control_tx_attr_handle, header, sizeof(header),
+                                      payload, sizeof(payload));
+    xSemaphoreGive(s_control_tx_lock);
+    return err;
 }
 
 esp_err_t voice_ble_send_audio(uint16_t stream_id, uint32_t seq, uint32_t timestamp_ms,
@@ -1694,7 +1789,7 @@ esp_err_t voice_ble_request_fast_interval(void)
 esp_err_t voice_ble_request_game_interval(void)
 {
     struct ble_l2cap_sig_update_params params = {
-        .itvl_min = 12, .itvl_max = 12, /* 15 ms */
+        .itvl_min = 6, .itvl_max = 6, /* 7.5 ms (BLE minimum) for smooth mouse */
         .slave_latency = 0, .timeout_multiplier = 400,
     };
     return request_conn_params(CONN_ITVL_GAME, &params, "game");

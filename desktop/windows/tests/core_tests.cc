@@ -418,6 +418,57 @@ void TestBatteryAndControlEventsV2() {
     assert((ui.battery_status_by_device_id.at("C3D8") == DeviceBatteryStatus{0, false, false}));
 }
 
+void TestWifiControlMessagesV2() {
+    // wifi.changed event: connected.
+    auto changed = BleProtocol::ParseControlMessage(
+        R"({"event":"wifi.changed","data":{"state":"connected","ssid":"Office","ip":"192.168.1.5"}})");
+    assert(changed && changed->kind == ControlMessage::Kind::kEvent);
+    assert(changed->control_event.event == "wifi.changed");
+    assert(changed->control_event.state == "connected");
+    assert(changed->control_event.ssid == "Office");
+    assert(changed->control_event.ip == "192.168.1.5");
+
+    // wifi.changed event: failed with error_code.
+    changed = BleProtocol::ParseControlMessage(
+        R"({"event":"wifi.changed","data":{"state":"failed","error_code":"auth_failed"}})");
+    assert(changed && changed->control_event.state == "failed");
+    assert(changed->control_event.error_code == "auth_failed");
+
+    // wifi.changed without a state is invalid.
+    assert(!BleProtocol::ParseControlMessage(R"({"event":"wifi.changed","data":{}})"));
+
+    // ota.progress event.
+    auto progress = BleProtocol::ParseControlMessage(
+        R"({"event":"ota.progress","data":{"written":1024,"size":2048}})");
+    assert(progress && progress->kind == ControlMessage::Kind::kEvent);
+    assert(progress->control_event.written == 1024);
+    assert(progress->control_event.size == 2048);
+    assert(!BleProtocol::ParseControlMessage(R"({"event":"ota.progress","data":{"written":1024}})"));
+
+    // ota.done event.
+    auto done = BleProtocol::ParseControlMessage(
+        R"({"event":"ota.done","data":{"reboot_ms":1500}})");
+    assert(done && done->kind == ControlMessage::Kind::kEvent);
+    assert(done->control_event.reboot_ms == 1500);
+
+    // RPC result keeps the raw JSON for WiFi payloads.
+    auto scan = BleProtocol::ParseControlMessage(
+        R"({"id":7,"result":{"networks":[{"ssid":"Office","rssi":-46,"secure":true,"channel":6}]}})");
+    assert(scan && scan->kind == ControlMessage::Kind::kRpcResponse && !scan->rpc_response.is_error);
+    assert(scan->rpc_response.result_json.find("networks") != std::string::npos);
+    assert(scan->rpc_response.result_json.find("Office") != std::string::npos);
+
+    // Builder sanity checks.
+    const std::string connect = BleProtocol::RpcWifiConnect(3, "Office", "secret");
+    assert(connect.find("wifi.connect") != std::string::npos);
+    assert(connect.find("Office") != std::string::npos);
+    assert(connect.find("secret") != std::string::npos);
+    const std::string ota = BleProtocol::RpcWifiOtaStart(4, "http://192.168.1.2:8080/x.bin", "abcd", 4096);
+    assert(ota.find("wifi.ota.start") != std::string::npos);
+    assert(ota.find("192.168.1.2") != std::string::npos);
+    assert(ota.find("4096") != std::string::npos);
+}
+
 void TestStreamFramesAndShakeDetector() {
     ByteVector audio = {2, 0x01, 18, 0};
     AppendLe16(audio, 4);
@@ -642,14 +693,17 @@ void TestAppConfig() {
     assert(cache.paired_devices.front().firmware_version == "0.1.2");
     assert(OverlayThemeColorFromName("pink") == OverlayThemeColor::kPink);
     assert(OverlayThemeColorName(OverlayThemeColor::kGreen) == "green");
-    assert(OverlayThemeColorDisplayName(OverlayThemeColor::kYellow) == "Yellow");
+    assert(OverlayThemeColorDisplayName(OverlayThemeColor::kYellow) == "黄色");
     assert(OverlayPositionFromName("top_right") == OverlayPosition::kTopRight);
     assert(OverlayPositionName(OverlayPosition::kBottomLeft) == "bottom_left");
-    assert(OverlayPositionDisplayName(OverlayPosition::kCenter) == "Center");
+    assert(OverlayPositionDisplayName(OverlayPosition::kCenter) == "居中");
     assert(cloud.overlay_size == OverlaySize::kStandard);
+    assert(OverlaySizeFromName("tiny") == OverlaySize::kTiny);
     assert(OverlaySizeFromName("large") == OverlaySize::kLarge);
     assert(OverlaySizeName(OverlaySize::kExtraLarge) == "extra_large");
-    assert(OverlaySizeDisplayName(OverlaySize::kSmall) == "Small");
+    assert(OverlaySizeDisplayName(OverlaySize::kTiny) == "特小");
+    assert(OverlaySizeDisplayName(OverlaySize::kSmall) == "小");
+    assert(OverlaySizeScalePercent(OverlaySize::kTiny) == 70);
     assert(OverlaySizeScalePercent(OverlaySize::kSmall) == 85);
     assert(OverlaySizeScalePercent(OverlaySize::kLarge) == 125);
     assert(OverlaySizeScalePercent(OverlaySize::kExtraLarge) == 150);
@@ -876,7 +930,7 @@ void TestCoordinatorRecoversWhenAudioEndIsMissing() {
         assert(asr_ptr->started);
         assert(!asr_ptr->last_chunk_was_final);
         ble_ptr->on_button_event("5A74", "primary", mode == InteractionMode::kClickToTalk, 1700);
-        assert(ui.statuses.back() == "Processing");
+        assert(ui.statuses.back() == "处理中");
 
         for (int attempt = 0; attempt < 40 && !asr_ptr->last_chunk_was_final; ++attempt) {
             std::function<void()> action;
@@ -921,12 +975,8 @@ void TestCoordinatorSecondaryCancelsFinalizing() {
     ble_ptr->on_audio_frame("5A74", AudioDataFrame(1, 1));
     ble_ptr->on_audio_frame("5A74", EmptyEndFrame(1, 2, 600));
 
-    ble_ptr->on_button_event("5A74", "secondary", true, 1000);
-    ble_ptr->on_button_event("5A74", "secondary", false, 1100);
-    // A single click is only confirmed after the double-click window.
-    assert(!asr_ptr->cancelled);
-    std::this_thread::sleep_for(std::chrono::milliseconds(300));
-    coordinator.PollButtonGestures();
+    // Side button is repurposed; the primary long-press now cancels.
+    ble_ptr->on_button_gesture("5A74", "primary", "long_start");
 
     assert(asr_ptr->cancelled);
     assert(ui.hide_overlay_count == 1);
@@ -935,7 +985,7 @@ void TestCoordinatorSecondaryCancelsFinalizing() {
 
 void TestCoordinatorSecondaryDoubleClickAction() {
     auto config = AppConfig::Defaults();
-    config.button_gestures.secondary_double = ButtonAction::kToggleInteractionMode;
+    config.button_gestures.primary_double = ButtonAction::kToggleInteractionMode;
     auto ble = std::make_unique<FakeBleCentral>();
     auto* ble_ptr = ble.get();
     FakeUi ui;
@@ -947,14 +997,7 @@ void TestCoordinatorSecondaryDoubleClickAction() {
     };
     coordinator.Start();
 
-    ble_ptr->on_button_event("5A74", "secondary", true, 1000);
-    ble_ptr->on_button_event("5A74", "secondary", false, 1050);
-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
-    ble_ptr->on_button_event("5A74", "secondary", true, 1100);
-    ble_ptr->on_button_event("5A74", "secondary", false, 1150);
-    assert(actions.empty());
-    std::this_thread::sleep_for(std::chrono::milliseconds(300));
-    coordinator.PollButtonGestures();
+    ble_ptr->on_button_gesture("5A74", "primary", "double");
     assert(actions == std::vector<ButtonAction>{ButtonAction::kToggleInteractionMode});
 }
 
@@ -974,15 +1017,11 @@ void TestCoordinatorPrimaryLongPressOnlyInClickMode() {
         };
         coordinator.Start();
 
-        ble_ptr->on_button_event("5A74", "primary", true, 1000);
-        std::this_thread::sleep_for(std::chrono::milliseconds(850));
-        coordinator.PollButtonGestures();
-        if (mode == InteractionMode::kClickToTalk) {
-            assert(actions == std::vector<ButtonAction>{ButtonAction::kOpenSettings});
-        } else {
-            assert(actions.empty());
-        }
-        ble_ptr->on_button_event("5A74", "primary", false, 1900);
+        // Primary long is reserved for push-to-talk in firmware, so it must not
+        // trigger a configurable action regardless of interaction mode.
+        ble_ptr->on_button_gesture("5A74", "primary", "long_start");
+        assert(actions.empty());
+        ble_ptr->on_button_gesture("5A74", "primary", "long_up");
     }
 }
 
@@ -1053,7 +1092,7 @@ void TestCoordinatorPreservesRecordingAcrossDeviceDisconnect() {
         if (phase == Phase::kCountdown) {
             ui.final_countdown_completion();
         } else {
-            assert(ui.statuses.back() == "Processing");
+            assert(ui.statuses.back() == "处理中");
             asr_ptr->on_final({"preserved text", true});
             assert(ui.final_countdowns.empty());
         }
@@ -1113,10 +1152,12 @@ void TestCoordinatorPrimaryPausesAndShakeDeletesLastPhrase() {
     assert(ui.hide_overlay_count == 0);
     assert(ble_ptr->stopped_imu.empty());
 
-    // Never delete the only remaining sentence.
+    // The last remaining sentence can also be deleted: after the shake debounce,
+    // a further shake clears the draft and dismisses the confirmation to idle.
+    std::this_thread::sleep_for(std::chrono::milliseconds(520));
     EmitShakeSamples(*ble_ptr, "5A74");
     assert(ui.paused_finals.size() == 2);
-    assert(ui.paused_finals.back() == "第一句。");
+    assert(!ble_ptr->stopped_imu.empty());
 
     // Cancel still discards the whole draft and stops the IMU stream.
     coordinator.DismissPendingConfirmation();
@@ -1130,16 +1171,18 @@ void TestCoordinatorPrimaryPausesAndShakeDeletesLastPhrase() {
     input.paste_succeeds = false;
     coordinator.ConfirmPendingPaste();
     assert(ui.paused_finals.size() == 3);
-    assert(input.attempted_enter && !input.used_current_field);
+    // Manual confirm now pastes to the currently selected field and honours auto_enter.
+    assert(input.attempted_enter && input.used_current_field);
     assert(ui.concealed_confirmations == 1);
     assert(ui.paste_failures == 1);
     assert(input.pasted_text.empty());
 
     input.paste_succeeds = true;
-    ble_ptr->on_button_event("5A74", "primary", true, 3000);
+    ble_ptr->on_button_event("5A74", "primary", true, 3000);      // consumes the confirm press
+    ble_ptr->on_button_gesture("5A74", "primary", "single");       // firmware single click = paste
     assert(ble_ptr->confirmation_presses.size() == 2 && ble_ptr->confirmation_presses.back() == "5A74");
     assert(input.pasted_text == "edited");
-    assert(input.used_current_field && !input.pasted_enter);
+    assert(input.used_current_field && input.pasted_enter);
     assert(ui.concealed_confirmations == 2);
     assert(ui.hide_overlay_count == 2);
 }
@@ -1323,7 +1366,7 @@ void TestCoordinatorShortSubtitleEndReturnsReady() {
 
     assert(ui.hide_overlay_count > 0);
     assert(!ui.statuses.empty());
-    assert(ui.statuses.back() == "Ready");
+    assert(ui.statuses.back() == "就绪");
     assert(HasDisplayScene(*ble_ptr, "idle", "5A74"));
 }
 
@@ -1404,7 +1447,8 @@ void TestCoordinatorKeepsPartialForManualConfirmationAfterAsrError() {
     ble_ptr->on_connection_change({ConnectedDevice{"5A74", "VoiceStick"}});
     ble_ptr->AnnounceV2("5A74");
     assert(ble_ptr->sent_displays.back().scene == "confirmation");
-    ble_ptr->on_button_event("5A74", "primary", true, 3000);
+    ble_ptr->on_button_event("5A74", "primary", true, 3000);   // consume confirm press
+    ble_ptr->on_button_gesture("5A74", "primary", "single");    // short press = paste
     assert(input.pasted_text == "already recognized");
 
     ble_ptr->on_audio_frame("5A74", AudioStartFrame(1, 3));
@@ -1413,10 +1457,7 @@ void TestCoordinatorKeepsPartialForManualConfirmationAfterAsrError() {
     asr_ptr->on_error("ASR timeout", "discard this partial");
     assert(ui.paused_finals.back() == "discard this partial");
 
-    ble_ptr->on_button_event("5A74", "secondary", true, 4000);
-    ble_ptr->on_button_event("5A74", "secondary", false, 4100);
-    std::this_thread::sleep_for(std::chrono::milliseconds(300));
-    coordinator.PollButtonGestures();
+    ble_ptr->on_button_gesture("5A74", "primary", "long_start");
     assert(ble_ptr->sent_displays.back().scene == "idle");
     assert(input.pasted_text == "already recognized");
     assert(coordinator.RestoreLastInputConfirmation());
@@ -1490,6 +1531,7 @@ int main() {
     _set_error_mode(_OUT_TO_STDERR);
     TestDeviceIds();
     TestBatteryAndControlEventsV2();
+    TestWifiControlMessagesV2();
     TestStreamFramesAndShakeDetector();
     TestOggMuxer();
     RunButtonGestureDetectorTests();

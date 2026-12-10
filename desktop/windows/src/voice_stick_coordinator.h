@@ -6,8 +6,10 @@
 #include "debug_audio_recorder.h"
 #include "firmware_manifest.h"
 #include "llm_translation_client.h"
+#include "mouse_udp.h"
 #include "ogg_opus_muxer.h"
 #include "../../shared/shake_detector.h"
+#include "../../shared/tilt_detector.h"
 
 #include <atomic>
 #include <chrono>
@@ -42,6 +44,28 @@ struct FirmwareUpdateProgress {
     bool is_device_confirmed = false;
 };
 
+struct WifiNetwork {
+    std::string ssid;
+    int rssi = 0;
+    bool secure = false;
+    int channel = 0;
+};
+
+struct WifiStatusInfo {
+    bool wifi_ready = false;
+    bool connected = false;
+    std::string ssid;
+    std::string ip;
+    int rssi = 0;
+};
+
+struct WifiEvent {
+    std::string state;
+    std::string ssid;
+    std::string ip;
+    std::string error_code;
+};
+
 class BleCentral {
 public:
     virtual ~BleCentral() = default;
@@ -72,6 +96,7 @@ public:
                           int lease_ms) = 0;
     virtual void RenewImu(const std::string& device_id, int lease_ms) = 0;
     virtual void StopImu(const std::string& device_id) = 0;
+    virtual void SetMouseNet(const std::string& device_id, const std::string& ip, int port) {}
     virtual std::vector<std::string> ConnectedReadyDeviceIds() const = 0;
     virtual void UpdateFirmware(ByteVector image,
                                 const std::string& device_id,
@@ -79,6 +104,40 @@ public:
                                 std::function<void(bool, std::string)> completion) = 0;
     virtual void CancelFirmwareUpdate() = 0;
     virtual bool IsConnected(const std::string& device_id) const = 0;
+
+    // Wireless (WiFi) provisioning and WiFi-delivered firmware update. These
+    // have default implementations so simpler BleCentral implementations (and
+    // the test fake) keep compiling; real transports that support WiFi override
+    // them.
+    virtual void WifiScan(const std::string& device_id,
+                          std::function<void(bool, std::vector<WifiNetwork>, std::string)> completion) {
+        if (completion) completion(false, {}, "该设备不支持 WiFi 扫描。");
+    }
+    virtual void WifiConnect(const std::string& device_id,
+                             const std::string& ssid,
+                             const std::string& password,
+                             std::function<void(bool, std::string)> completion) {
+        if (completion) completion(false, "该设备不支持 WiFi 配网。");
+    }
+    virtual void WifiDisconnect(const std::string& device_id,
+                                std::function<void(bool, std::string)> completion) {
+        if (completion) completion(false, "该设备不支持 WiFi 操作。");
+    }
+    virtual void WifiStatus(const std::string& device_id,
+                            std::function<void(bool, WifiStatusInfo, std::string)> completion) {
+        if (completion) completion(false, WifiStatusInfo{}, "该设备不支持 WiFi 状态查询。");
+    }
+    virtual void SetWifiEventListener(
+        std::function<void(const std::string&, const WifiEvent&)> listener) {}
+    virtual void UpdateFirmwareOverWifi(const std::string& device_id,
+                                        const std::string& url,
+                                        const std::string& sha256,
+                                        std::uint32_t size,
+                                        std::function<void(FirmwareUpdateProgress)> progress,
+                                        std::function<void(bool, std::string)> completion) {
+        if (completion) completion(false, "该设备不支持 WiFi 固件更新。");
+    }
+
     virtual void CancelPendingConnect(const std::string& device_id) {}
     virtual void Shutdown() {}
 
@@ -90,6 +149,19 @@ public:
     std::function<void(std::string, LegacyDeviceInfo)> on_legacy_device_info;
     std::function<void(std::string, DeviceBatteryStatus)> on_battery_changed;
     std::function<void(std::string, std::string, bool, std::uint32_t)> on_button_event;
+    // device_id, button name ("primary"/"secondary"), gesture ("single"/"double"/"triple"/"long_start"/"long_up")
+    std::function<void(std::string, std::string, std::string)> on_button_gesture;
+    // device_id, tilt direction ("left"/"right"/"forward"/"back")
+    std::function<void(std::string, std::string)> on_tilt_gesture;
+    // Mouse-like focus mode events.
+    std::function<void(std::string)> on_mouse_next;
+    std::function<void(std::string)> on_mouse_prev;
+    std::function<void(std::string)> on_mouse_confirm;
+    std::function<void(std::string)> on_mouse_down;
+    std::function<void(std::string)> on_mouse_up;
+    std::function<void(std::string, int, int)> on_mouse_move;
+    std::function<void(std::string, int)> on_mouse_wheel;
+    std::function<void(std::string, bool)> on_mouse_mode;
     std::function<void(std::string)> on_input_gap;
     std::function<void(std::string, AudioStreamFrame)> on_audio_frame;
     std::function<void(std::string, ImuStreamFrame)> on_imu_frame;
@@ -154,6 +226,28 @@ public:
     virtual void CaptureConfirmationTarget() {}
     virtual void RememberTarget() {}
     virtual void RestoreTarget() {}
+    // Records the current external foreground window (for "paste to selected field").
+    virtual void NoteForeground() {}
+    // Focus the next editable input field in the foreground window (cycles).
+    virtual bool FocusNextInputField() { return false; }
+    // Quick Alt+Tab (single switch).
+    virtual void SwitchTask() {}
+    // Hold-Alt task switcher: Begin holds Alt (switcher stays open), End releases
+    // it to commit the selection.
+    virtual void TaskSwitchBegin() {}
+    virtual void TaskSwitchEnd() {}
+    // Move selection in the task switcher (bare Tab / Shift+Tab, Alt held).
+    virtual void TaskSwitchStep(bool forward) {}
+    // Switch directly to next/previous window (Alt+Tab / Alt+Shift+Tab).
+    virtual void TaskSwitchQuick(bool forward) {}
+    // Mouse-like mode: press Enter (confirm the focused element).
+    virtual void PressEnter() {}
+    // Air-mouse: relative pointer move + mouse buttons + wheel.
+    virtual void MouseMove(int dx, int dy) {}
+    virtual void MouseButton(bool right) {}
+    virtual void MouseWheel(int tips) {}
+    virtual void MouseLeftDown() {}
+    virtual void MouseLeftUp() {}
 };
 
 class VoiceStickCoordinator {
@@ -187,15 +281,31 @@ public:
     // Polls the per-device button gesture detectors. Call about every 25 ms
     // from the UI thread so pending clicks and long presses are emitted.
     void PollButtonGestures(std::uint64_t now_ms = 0);
+    // Records the last external foreground window so a manual paste can target
+    // the field the user just selected even while our overlay is focused.
+    void PollForeground();
     void ConfirmPendingPaste();
+    // Mirror edits made in the desktop confirmation back to the device screen.
+    void OnConfirmationDraftEdited(const std::string& text);
     void DismissPendingConfirmation();
     void CheckFirmwareUpdates();
     void CheckDeviceFirmwareUpdates(const std::string& device_id, std::function<void(DeviceFirmwareInfo)> completion);
     bool IsIdleForFirmwareReminder() const;
     void UpdateFirmwareFromLatest(const std::string& device_id,
                                   std::function<void(FirmwareUpdateProgress)> progress,
-                                  std::function<void(bool, std::string)> completion);
+                                  std::function<void(bool, std::string)> completion,
+                                  bool allow_same_or_older = false);
+    void UpdateFirmwareFromFile(const std::string& device_id,
+                                ByteVector image,
+                                std::function<void(FirmwareUpdateProgress)> progress,
+                                std::function<void(bool, std::string)> completion);
     void CancelFirmwareUpdate();
+    void UpdateFirmwareOverWifi(const std::string& device_id,
+                                const std::string& url,
+                                const std::string& sha256,
+                                std::uint32_t size,
+                                std::function<void(FirmwareUpdateProgress)> progress,
+                                std::function<void(bool, std::string)> completion);
 
     // Raised for actions the host application owns (open settings, toggle
     // interaction mode). Cancel/restore actions stay inside the coordinator.
@@ -269,8 +379,13 @@ private:
     bool CanUseDeviceInput(const std::string& device_id);
     void HandleButtonEvent(const std::string& device_id, const std::string& button,
                            bool is_down, std::uint32_t timestamp_ms);
+    void HandleButtonGesture(const std::string& device_id, const std::string& button,
+                             const std::string& gesture);
     void FeedButtonGesture(const std::string& device_id, ButtonId button, bool is_down);
     void DispatchButtonGesture(const std::string& device_id, const ButtonGestureEvent& event);
+    void ExecuteButtonAction(const std::string& device_id, ButtonAction action, ButtonGesture gesture);
+    void ExecuteTiltAction(const std::string& device_id, TiltDirection direction);
+    void HandleTiltGesture(const std::string& device_id, const std::string& direction);
     void HandleSecondaryButtonClick(const std::string& device_id);
     void HandlePrimaryButtonDown(std::uint32_t session_id, const std::string& device_id,
                                  std::uint32_t start_timestamp_ms);
@@ -279,7 +394,8 @@ private:
     void HandleAudioFrame(const AudioStreamFrame& frame, const std::string& device_id);
     void HandleImuFrame(const ImuStreamFrame& frame, const std::string& device_id);
     void HandleStreamClosed(const std::string& device_id, std::uint16_t stream_id, const std::string& reason);
-    void StartShakeConfirmation(const std::string& device_id);
+    void StartShakeConfirmation(const std::string& device_id, const char* axes = "accel",
+                                int rate_hz = 50);
     void StopShakeConfirmation();
     std::string UpdateLivePartial(const std::string& text);
     std::string FinalLiveText(const std::string& text) const;
@@ -395,13 +511,27 @@ private:
     std::uint32_t next_utterance_id_ = 1;
     std::map<std::string, DeviceImuCapabilities> device_imu_caps_;
     std::optional<std::string> shake_device_id_;
+    bool mouse_mode_ = false;
+    std::uint64_t mouse_move_log_ms_ = 0;
+    std::unique_ptr<MouseUdpServer> mouse_udp_;
+    std::uint64_t mouse_udp_log_ms_ = 0;
+    double mouse_acc_x_ = 0.0;
+    double mouse_acc_y_ = 0.0;
     ShakeDetector shake_detector_;
+    TiltDetector tilt_detector_;
     std::chrono::steady_clock::time_point shake_ignore_until_{};
     std::atomic_uint64_t shake_renew_generation_{0};
     mutable std::mutex live_text_mutex_;
     std::string live_partial_raw_;
     std::string live_partial_display_;
     int live_trim_count_ = 0;
+    // After a front-button paste/cancel confirmation, delay re-arming the mic
+    // briefly so the same press's firmware "single click" (talk toggle) lands
+    // while the audio stream is still closed and does not start a new recording.
+    std::uint64_t suppress_reopen_until_ms_ = 0;
+    bool task_switch_active_ = false;
+    std::uint64_t tilt_suppress_until_ms_ = 0;
+    std::uint64_t tilt_last_log_ms_ = 0;
     std::map<std::string, DeviceFirmwareInfo> firmware_info_by_device_id_;
     struct FirmwareFeed {
         std::optional<FirmwareManifest> manifest;

@@ -1,3 +1,4 @@
 dependencies:
   espressif/button: "^4.1.6"
   espressif/cjson: "^1.7.19"
+  espressif/esp_lvgl_port: "^2.4.0"

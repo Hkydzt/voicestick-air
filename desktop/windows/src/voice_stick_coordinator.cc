@@ -1,4 +1,8 @@
 #include "voice_stick_coordinator.h"
+#include "mouse_udp.h"
+
+#include <ctime>
+#include <fstream>
 
 #include "log.h"
 #include "version.h"
@@ -45,13 +49,13 @@ std::uint64_t SteadyNowMs() {
 
 std::string AsrStartFailureMessage(const AsrClient& asr) {
     const auto message = asr.LastStartError();
-    return message.empty() ? "Failed to start ASR" : message;
+    return message.empty() ? "语音识别启动失败" : message;
 }
 
-// Removes the last phrase from a draft without ever clearing the whole draft.
-// Chinese punctuation is the primary boundary for dictation; ASCII punctuation
-// and newlines are accepted as well. A draft with only one phrase is left
-// unchanged so repeated shakes cannot erase everything.
+// Removes the last phrase from a draft. Chinese punctuation is the primary
+// boundary for dictation; ASCII punctuation and newlines are accepted as well.
+// The last remaining phrase (no preceding boundary) is cleared as well, so the
+// draft can be shaken empty; an empty draft simply stops trimming.
 bool TrimLastPhrase(std::string& text) {
     const auto trim_right = [](std::string& value) {
         const auto pos = value.find_last_not_of(" \t\r\n");
@@ -93,7 +97,12 @@ bool TrimLastPhrase(std::string& text) {
             boundary_end = std::max(boundary_end, pos + boundary.size());
         }
     }
-    if (boundary_end == 0) return false;
+    if (boundary_end == 0) {
+        // The last phrase is also the first one (no preceding boundary): clear
+        // the whole draft so the first sentence can be deleted too.
+        text.clear();
+        return true;
+    }
 
     text.erase(boundary_end);
     trim_right(text);
@@ -170,7 +179,7 @@ void VoiceStickCoordinator::Start() {
         if (session_state_ == SessionState::kPausedConfirmation && active_device_id_) {
             if (ble_->IsConnected(*active_device_id_)) RefreshDeviceUiState(*active_device_id_);
         } else if (session_state_ == SessionState::kReady) {
-            ui_->SetStatus(paired_device_ids_.empty() ? "Pair a VoiceStick" : "Ready");
+            ui_->SetStatus(paired_device_ids_.empty() ? "请配对 VoiceStick" : "就绪");
         }
     };
     ble_->on_connection_error = [this](std::string device_id, std::string message) {
@@ -180,7 +189,7 @@ void VoiceStickCoordinator::Start() {
     ble_->on_scan_error = [this](std::string message) {
         if (is_shutdown_) return;
         LogCoordinatorLine("BLE scan error: " + message);
-        ui_->SetStatus("Turn on Bluetooth");
+        ui_->SetStatus("请打开蓝牙");
     };
     ble_->on_device_info = [this](std::string device_id, DeviceInfoResult info) {
         if (is_shutdown_) return;
@@ -201,6 +210,70 @@ void VoiceStickCoordinator::Start() {
     ble_->on_button_event = [this](std::string device_id, std::string button, bool is_down, std::uint32_t timestamp_ms) {
         if (is_shutdown_) return;
         HandleButtonEvent(device_id, button, is_down, timestamp_ms);
+    };
+    ble_->on_button_gesture = [this](std::string device_id, std::string button, std::string gesture) {
+        if (is_shutdown_) return;
+        HandleButtonGesture(device_id, button, gesture);
+    };
+    ble_->on_tilt_gesture = [this](std::string device_id, std::string direction) {
+        if (is_shutdown_) return;
+        HandleTiltGesture(device_id, direction);
+    };
+    ble_->on_mouse_confirm = [this](std::string) {
+        if (is_shutdown_) return;
+        if (input_injector_) input_injector_->MouseButton(false);  // primary = left click
+    };
+    ble_->on_mouse_next = [this](std::string) {
+        if (is_shutdown_) return;
+        if (input_injector_) input_injector_->MouseButton(true);   // secondary = right click
+    };
+    ble_->on_mouse_prev = [this](std::string) {
+        if (is_shutdown_) return;
+        if (input_injector_) input_injector_->MouseWheel(1);       // secondary double = wheel
+    };
+    ble_->on_mouse_wheel = [this](std::string, int delta) {
+        if (is_shutdown_) return;
+        if (input_injector_) input_injector_->MouseWheel(delta);
+    };
+    ble_->on_mouse_down = [this](std::string) {
+        if (is_shutdown_) return;
+        if (input_injector_) input_injector_->MouseLeftDown();
+    };
+    ble_->on_mouse_up = [this](std::string) {
+        if (is_shutdown_) return;
+        if (input_injector_) input_injector_->MouseLeftUp();
+    };
+    ble_->on_mouse_move = [this](std::string, int dx, int dy) {
+        if (is_shutdown_) return;
+        /* Apply user sensitivity (percent) with sub-pixel carry. */
+        const double sx = (config_.mouse_sensitivity_x_percent > 0
+                                ? config_.mouse_sensitivity_x_percent : 100) / 100.0;
+        const double sy = (config_.mouse_sensitivity_y_percent > 0
+                                ? config_.mouse_sensitivity_y_percent : 100) / 100.0;
+        mouse_acc_x_ += dx * sx;
+        mouse_acc_y_ += dy * sy;
+        const int ox = static_cast<int>(mouse_acc_x_);
+        const int oy = static_cast<int>(mouse_acc_y_);
+        mouse_acc_x_ -= ox;
+        mouse_acc_y_ -= oy;
+        if ((ox != 0 || oy != 0) && input_injector_) input_injector_->MouseMove(ox, oy);
+    };
+    ble_->on_mouse_mode = [this](std::string device_id, bool on) {
+        if (is_shutdown_) return;
+        mouse_mode_ = on;
+        if (on) {
+            StopShakeConfirmation();  /* drop any accel-only stream, force gyro */
+            StartShakeConfirmation(device_id, "accel_gyro", 200);
+            /* BLE transport only. */
+            if (mouse_udp_) mouse_udp_->Stop();
+            ble_->SetMouseNet(device_id, "", 0);
+        } else {
+            StopShakeConfirmation();
+            if (mouse_udp_) mouse_udp_->Stop();
+        }
+        mouse_acc_x_ = 0.0;
+        mouse_acc_y_ = 0.0;
+        LogCoordinatorLine(on ? "mouse mode ON" : "mouse mode OFF");
     };
     ble_->on_input_gap = [this](std::string device_id) {
         if (is_shutdown_) return;
@@ -236,6 +309,7 @@ void VoiceStickCoordinator::Shutdown() {
     ble_->on_legacy_device_info = nullptr;
     ble_->on_battery_changed = nullptr;
     ble_->on_button_event = nullptr;
+    ble_->on_button_gesture = nullptr;
     ble_->on_input_gap = nullptr;
     ble_->on_audio_frame = nullptr;
     ble_->on_imu_frame = nullptr;
@@ -301,6 +375,17 @@ void VoiceStickCoordinator::UpdateConfig(AppConfig config) {
         ble_->UpdatePairedDeviceIds(paired_device_ids_);
         CheckFirmwareUpdates();
     }
+    // Keep the IMU stream alive while tilt control is enabled (idle only), and
+    // release it when turned off, so toggling takes effect without a reconnect.
+    if (config_.tilt_gestures.enabled) {
+        if (session_state_ == SessionState::kReady) {
+            for (const auto& device_id : ble_->ConnectedReadyDeviceIds()) {
+                StartShakeConfirmation(device_id);
+            }
+        }
+    } else if (session_state_ == SessionState::kReady) {
+        StopShakeConfirmation();
+    }
 }
 
 void VoiceStickCoordinator::ReconnectPairedDevices() {
@@ -330,7 +415,7 @@ void VoiceStickCoordinator::ConfirmPairedDeviceIds(const std::vector<std::string
     paired_device_ids_ = device_ids;
     config_.paired_device_ids = device_ids;
     ui_->SetPairedDeviceIds(paired_device_ids_);
-    ui_->SetStatus(paired_device_ids_.empty() ? "Pair a VoiceStick" : "Ready");
+    ui_->SetStatus(paired_device_ids_.empty() ? "请配对 VoiceStick" : "就绪");
     std::string hardware;
     {
         std::lock_guard lock(firmware_mutex_);
@@ -377,7 +462,7 @@ void VoiceStickCoordinator::RemovePairedDevice(const std::string& device_id) {
     ui_->SetPairedDeviceIds(paired_device_ids_);
     ble_->UpdatePairedDeviceIds(paired_device_ids_);
     RefreshFirmwareAvailability();
-    ui_->SetStatus(paired_device_ids_.empty() ? "Pair a VoiceStick" : "Ready");
+    ui_->SetStatus(paired_device_ids_.empty() ? "请配对 VoiceStick" : "就绪");
 }
 
 bool VoiceStickCoordinator::RestoreLastInputConfirmation() {
@@ -389,10 +474,43 @@ bool VoiceStickCoordinator::IsIdleForFirmwareReminder() const {
            pending_paste_state_.IsIdle() && subtitle_cycles_.empty();
 }
 
+void VoiceStickCoordinator::UpdateFirmwareFromFile(
+    const std::string& device_id,
+    ByteVector image,
+    std::function<void(FirmwareUpdateProgress)> progress,
+    std::function<void(bool, std::string)> completion) {
+    if (!ble_->IsConnected(device_id)) {
+        completion(false, "请先连接设备再更新固件。");
+        return;
+    }
+    if (image.empty()) {
+        completion(false, "固件文件为空。");
+        return;
+    }
+    {
+        std::lock_guard lock(firmware_transfer_mutex_);
+        if (firmware_download_in_flight_) {
+            completion(false, "固件更新已在进行中。");
+            return;
+        }
+        firmware_download_in_flight_ = true;
+    }
+    LogCoordinatorLine("firmware local image bytes=" + std::to_string(image.size()));
+    auto finish = [this, completion = std::move(completion)](bool ok, std::string message) mutable {
+        {
+            std::lock_guard lock(firmware_transfer_mutex_);
+            firmware_download_in_flight_ = false;
+        }
+        completion(ok, std::move(message));
+    };
+    ble_->UpdateFirmware(std::move(image), device_id, std::move(progress), std::move(finish));
+}
+
 void VoiceStickCoordinator::UpdateFirmwareFromLatest(
     const std::string& device_id,
     std::function<void(FirmwareUpdateProgress)> progress,
-    std::function<void(bool, std::string)> completion) {
+    std::function<void(bool, std::string)> completion,
+    bool allow_same_or_older) {
     std::optional<FirmwareManifest> manifest;
     DeviceFirmwareInfo device_info;
     std::string validation_error;
@@ -408,19 +526,20 @@ void VoiceStickCoordinator::UpdateFirmwareFromLatest(
             }
         }
         if (!device_info.reported_on_connection) {
-            validation_error = "Connect the device and wait for it to report its firmware version.";
+            validation_error = "请连接设备并等待其上报固件版本。";
         } else if (!manifest) {
-            validation_error = "Firmware update manifest is not loaded yet.";
+            validation_error = "固件更新清单尚未加载。";
         } else if (!IsFirmwareManifestCompatible(device_info, *manifest) ||
-                   !FirmwareVersion::IsOlderThan(device_info.current_version, manifest->version)) {
-            validation_error = "No newer firmware is available for this device.";
+                   (!allow_same_or_older &&
+                    !FirmwareVersion::IsOlderThan(device_info.current_version, manifest->version))) {
+            validation_error = "此设备没有更新的固件。";
         } else if (device_info.requires_input_firmware && FirmwareVersion::IsOlderThan(
                        manifest->version, AppConfig::minimum_compatible_firmware_version)) {
-            validation_error = "A firmware update that supports this version of VoiceStick is not available yet.";
+            validation_error = "暂时没有支持此版本 VoiceStick 的固件更新。";
         } else if (manifest->CheckWindowsAppVersion(VOICESTICK_VERSION_STR) ==
                    FirmwareAppCompatibility::kAppUpdateRequired) {
-            validation_error = "Update VoiceStick to " + manifest->minimum_windows_app_version +
-                               " or later before updating firmware.";
+            validation_error = "请先将 VoiceStick 更新到 " + manifest->minimum_windows_app_version +
+                               " 或更高版本，再更新固件。";
         }
     }
     if (!validation_error.empty()) {
@@ -428,7 +547,7 @@ void VoiceStickCoordinator::UpdateFirmwareFromLatest(
         return;
     }
     if (!ble_->IsConnected(device_id)) {
-        completion(false, "Connect the device before updating firmware.");
+        completion(false, "请先连接设备再更新固件。");
         return;
     }
     bool already_downloading = false;
@@ -441,7 +560,7 @@ void VoiceStickCoordinator::UpdateFirmwareFromLatest(
         }
     }
     if (already_downloading) {
-        completion(false, "A firmware download is already running.");
+        completion(false, "固件下载已在进行中。");
         return;
     }
     if (firmware_download_thread_.joinable()) firmware_download_thread_.join();
@@ -466,11 +585,11 @@ void VoiceStickCoordinator::UpdateFirmwareFromLatest(
             firmware_download_in_flight_ = false;
             if (!alive->load()) return;
             if (firmware_download_cancelled_) {
-                error = "Firmware update cancelled.";
+                error = "固件更新已取消。";
             } else if (!image) {
-                if (error.empty()) error = "Failed to download firmware.";
+                if (error.empty()) error = "固件下载失败。";
             } else if (!same_device || !ble_->IsConnected(device_id)) {
-                error = "The device changed or disconnected while the firmware was downloading.";
+                error = "固件下载期间设备发生变化或断开连接。";
             } else {
                 ble_->UpdateFirmware(std::move(*image), device_id, std::move(progress), std::move(completion));
                 return;
@@ -478,6 +597,41 @@ void VoiceStickCoordinator::UpdateFirmwareFromLatest(
         }
         completion(false, std::move(error));
     });
+}
+
+void VoiceStickCoordinator::UpdateFirmwareOverWifi(
+    const std::string& device_id,
+    const std::string& url,
+    const std::string& sha256,
+    std::uint32_t size,
+    std::function<void(FirmwareUpdateProgress)> progress,
+    std::function<void(bool, std::string)> completion) {
+    if (!ble_->IsConnected(device_id)) {
+        completion(false, "请先连接设备再更新固件。");
+        return;
+    }
+    if (url.empty() || size == 0) {
+        completion(false, "WiFi 固件更新参数无效。");
+        return;
+    }
+    {
+        std::lock_guard lock(firmware_transfer_mutex_);
+        if (firmware_download_in_flight_) {
+            completion(false, "固件更新已在进行中。");
+            return;
+        }
+        firmware_download_in_flight_ = true;
+        firmware_download_cancelled_ = false;
+    }
+    LogCoordinatorLine("firmware wifi url=" + url + " size=" + std::to_string(size));
+    auto finish = [this, completion = std::move(completion)](bool ok, std::string message) mutable {
+        {
+            std::lock_guard lock(firmware_transfer_mutex_);
+            firmware_download_in_flight_ = false;
+        }
+        completion(ok, std::move(message));
+    };
+    ble_->UpdateFirmwareOverWifi(device_id, url, sha256, size, std::move(progress), std::move(finish));
 }
 
 void VoiceStickCoordinator::CancelFirmwareUpdate() {
@@ -614,6 +768,7 @@ void VoiceStickCoordinator::RestoreVoiceMode(const std::string& device_id) {
     }
     ble_->StartAudioIn(device_id, config_.interaction_mode);
     SendDisplayState("ready", "", device_id);
+    if (config_.tilt_gestures.enabled) StartShakeConfirmation(device_id);
 }
 
 bool VoiceStickCoordinator::CanUseDeviceInput(const std::string& device_id) {
@@ -629,11 +784,7 @@ void VoiceStickCoordinator::HandleButtonEvent(const std::string& device_id,
                                               std::uint32_t timestamp_ms) {
     if (!CanUseDeviceInput(device_id)) return;
     if (button == "primary") {
-        // In hold-to-talk mode the primary button is exclusively the record
-        // key; feeding it to the gesture layer would compete with recording.
-        if (config_.interaction_mode == InteractionMode::kClickToTalk) {
-            FeedButtonGesture(device_id, ButtonId::kPrimary, is_down);
-        }
+        // Press-type is detected in firmware; no client-side gesture timing.
         if (is_down) {
             if (HandleFrontButtonDuringPendingPaste(device_id)) return;
             if (session_state_ != SessionState::kReady && !active_capture_utterance_.contains(device_id)) {
@@ -647,8 +798,73 @@ void VoiceStickCoordinator::HandleButtonEvent(const std::string& device_id,
             HandleCaptureStop(capture->second, device_id, is_down ? "button_toggle" : "button_up", timestamp_ms);
         }
     } else if (button == "secondary") {
-        FeedButtonGesture(device_id, ButtonId::kSecondary, is_down);
+        // Secondary button gestures now arrive from firmware via on_button_gesture.
     }
+}
+
+void VoiceStickCoordinator::HandleButtonGesture(const std::string& device_id,
+                                                const std::string& button,
+                                                const std::string& gesture) {
+    if (is_shutdown_) return;
+    // Pressing/handling the device tilts it; ignore tilt for a short window and
+    // re-arm the tilt detector so button actions are not disturbed.
+    tilt_suppress_until_ms_ = SteadyNowMs() + 900;
+    tilt_detector_.Reset();
+    if (gesture == "long_up") {
+        if (task_switch_active_) {
+            if (input_injector_) input_injector_->TaskSwitchEnd();
+            task_switch_active_ = false;
+        }
+        return;
+    }
+    std::optional<ButtonId> id;
+    if (button == "primary") {
+        id = ButtonId::kPrimary;
+    } else if (button == "secondary") {
+        id = ButtonId::kSecondary;
+    }
+    if (!id) return;
+
+    std::optional<ButtonGesture> g;
+    if (gesture == "single") {
+        g = ButtonGesture::kSingleClick;
+    } else if (gesture == "double") {
+        g = ButtonGesture::kDoubleClick;
+    } else if (gesture == "triple") {
+        g = ButtonGesture::kTripleClick;
+    } else if (gesture == "long_start" || gesture == "long") {
+        g = ButtonGesture::kLongPress;
+    } else {
+        return;  // long_up and unknown gestures are ignored
+    }
+
+    if (*id == ButtonId::kPrimary) {
+        const bool pending = !pending_paste_state_.IsIdle();
+        if (*g == ButtonGesture::kSingleClick) {
+            if (pending) {
+                /* Short press on the confirmation = paste / send. */
+                suppress_reopen_until_ms_ = SteadyNowMs() + 700;
+                ConfirmPendingPaste();
+            }
+            return;  // otherwise the recording toggle is driven by firmware
+        }
+        if (*g == ButtonGesture::kLongPress) {
+            if (pending) {
+                /* Long press on the confirmation = cancel (never send). */
+                suppress_reopen_until_ms_ = SteadyNowMs() + 700;
+                DismissPendingConfirmation();
+            } else {
+                // Idle: cancel current input / restore last input.
+                HandleSecondaryButtonClick(device_id);
+            }
+            return;
+        }
+    }
+
+    ButtonGestureEvent event;
+    event.button = *id;
+    event.gesture = *g;
+    DispatchButtonGesture(device_id, event);
 }
 
 void VoiceStickCoordinator::FeedButtonGesture(const std::string& device_id, ButtonId button, bool is_down) {
@@ -688,6 +904,11 @@ void VoiceStickCoordinator::DispatchButtonGesture(const std::string& device_id,
     if (action == ButtonAction::kNone) return;
     LogCoordinatorLine("button gesture " + std::string(ButtonGestureName(event.gesture)) + " -> " +
                        ButtonActionName(action));
+    ExecuteButtonAction(device_id, action, event.gesture);
+}
+
+void VoiceStickCoordinator::ExecuteButtonAction(const std::string& device_id, ButtonAction action,
+                                                ButtonGesture gesture) {
     switch (action) {
     case ButtonAction::kCancelRestore:
         HandleSecondaryButtonClick(device_id);
@@ -699,9 +920,62 @@ void VoiceStickCoordinator::DispatchButtonGesture(const std::string& device_id,
     case ButtonAction::kToggleInteractionMode:
         if (on_button_gesture_action) on_button_gesture_action(action, device_id);
         break;
+    case ButtonAction::kFocusNextInput:
+        if (input_injector_) input_injector_->FocusNextInputField();
+        break;
+    case ButtonAction::kSwitchTask:
+        if (input_injector_) {
+            if (gesture == ButtonGesture::kLongPress) {
+                input_injector_->TaskSwitchBegin();  // hold: switcher stays until release
+                task_switch_active_ = true;
+            } else {
+                input_injector_->SwitchTask();       // quick switch for click gestures
+            }
+        }
+        break;
+    case ButtonAction::kTaskNext:
+        /* Always a bare Tab: moves to the next focusable item / tab in the app,
+         * or the next entry when an Alt-held task switcher is open. */
+        if (input_injector_) input_injector_->TaskSwitchStep(true);
+        break;
+    case ButtonAction::kTaskPrev:
+        /* Always a bare Shift+Tab. */
+        if (input_injector_) input_injector_->TaskSwitchStep(false);
+        break;
     case ButtonAction::kNone:
         break;
     }
+}
+
+void VoiceStickCoordinator::ExecuteTiltAction(const std::string& device_id, TiltDirection direction) {
+    ButtonAction action = ButtonAction::kNone;
+    switch (direction) {
+    case TiltDirection::kLeft: action = config_.tilt_gestures.left; break;
+    case TiltDirection::kRight: action = config_.tilt_gestures.right; break;
+    case TiltDirection::kForward: action = config_.tilt_gestures.forward; break;
+    case TiltDirection::kBack: action = config_.tilt_gestures.back; break;
+    }
+    if (action == ButtonAction::kNone) return;
+    LogCoordinatorLine("tilt -> " + std::string(ButtonActionName(action)));
+    ExecuteButtonAction(device_id, action, ButtonGesture::kSingleClick);
+}
+
+void VoiceStickCoordinator::HandleTiltGesture(const std::string& device_id, const std::string& direction) {
+    if (!config_.tilt_gestures.enabled) return;
+    if (session_state_ != SessionState::kReady) return;
+    std::optional<TiltDirection> d;
+    if (direction == "left") {
+        d = TiltDirection::kLeft;
+    } else if (direction == "right") {
+        d = TiltDirection::kRight;
+    } else if (direction == "forward") {
+        d = TiltDirection::kForward;
+    } else if (direction == "back") {
+        d = TiltDirection::kBack;
+    } else {
+        return;
+    }
+    ExecuteTiltAction(device_id, *d);
 }
 
 void VoiceStickCoordinator::HandleSecondaryButtonClick(const std::string& device_id) {
@@ -847,9 +1121,31 @@ void VoiceStickCoordinator::HandleAudioFrame(const AudioStreamFrame& frame, cons
 }
 
 void VoiceStickCoordinator::HandleImuFrame(const ImuStreamFrame& frame, const std::string& device_id) {
+    if (mouse_mode_) {
+        return;  /* IMU drives the air-mouse on the device, not shake */
+    }
     if (shake_device_id_ != device_id) return;
     const auto it = device_imu_caps_.find(device_id);
     if (it == device_imu_caps_.end() || it->second.accel_lsb_per_g == 0) return;
+
+    // Tilt ("attitude") control: only while idle/ready; independent of the
+    // shake-to-delete detection below.
+    // Tilt gestures are detected in firmware and arrive via on_tilt_gesture.
+    // Here we only mirror the raw accel to the terminal monitor (~10 Hz).
+    if (config_.tilt_gestures.enabled && session_state_ == SessionState::kReady) {
+        const float lsb = it->second.accel_lsb_per_g > 0
+                              ? static_cast<float>(it->second.accel_lsb_per_g)
+                              : 8192.0f;
+        const std::uint64_t now_ms = SteadyNowMs();
+        if (now_ms - tilt_last_log_ms_ >= 100) {
+            tilt_last_log_ms_ = now_ms;
+            char raw[96];
+            std::snprintf(raw, sizeof(raw), "TILTRAW ax=%.2f ay=%.2f az=%.2f",
+                          frame.ax / lsb, frame.ay / lsb, frame.az / lsb);
+            LogCoordinatorLine(raw);
+        }
+    }
+
     const auto now = std::chrono::steady_clock::now();
     if (now < shake_ignore_until_) return;
 
@@ -876,11 +1172,16 @@ void VoiceStickCoordinator::HandleImuFrame(const ImuStreamFrame& frame, const st
         const auto edited = ui_->EditedConfirmationText();
         std::string text = edited.value_or(pending_paste_state_.text);
         if (TrimLastPhrase(text)) {
-            LogCoordinatorLine("shake trim dev=VS-" + device_id + " remaining_bytes=" +
-                               std::to_string(text.size()));
-            EnterPausedConfirmation(text, "shake_trim");
             shake_detector_.Reset();
             shake_ignore_until_ = now + std::chrono::milliseconds(500);
+            if (text.empty()) {
+                LogCoordinatorLine("shake trim cleared draft; dismissing confirmation");
+                DismissPendingConfirmation();
+            } else {
+                LogCoordinatorLine("shake trim dev=VS-" + device_id + " remaining_bytes=" +
+                                   std::to_string(text.size()));
+                EnterPausedConfirmation(text, "shake_trim");
+            }
         }
         return;
     }
@@ -960,16 +1261,18 @@ void VoiceStickCoordinator::ResetLivePartial() {
     live_trim_count_ = 0;
 }
 
-void VoiceStickCoordinator::StartShakeConfirmation(const std::string& device_id) {
+void VoiceStickCoordinator::StartShakeConfirmation(const std::string& device_id,
+                                                     const char* axes, int rate_hz) {
     const auto it = device_imu_caps_.find(device_id);
     if (it == device_imu_caps_.end() || it->second.accel_lsb_per_g == 0) return;
     if (shake_device_id_ == device_id) return;
     StopShakeConfirmation();
     shake_device_id_ = device_id;
     shake_detector_.Reset();
+    tilt_detector_.ResetBaseline();
     shake_ignore_until_ = {};
     const auto generation = shake_renew_generation_.fetch_add(1) + 1;
-    ble_->StartImu(device_id, "accel", 50, 3000);
+    ble_->StartImu(device_id, axes, rate_hz, 3000);
     std::thread([this, alive = alive_, generation, device_id] {
         while (alive->load() && shake_renew_generation_.load() == generation) {
             std::this_thread::sleep_for(std::chrono::milliseconds(800));
@@ -1010,7 +1313,7 @@ void VoiceStickCoordinator::HandleSubtitlePrimaryButtonDown(std::uint32_t sessio
         }
     }
     if (!asr_factory_) {
-        ui_->ShowError("Subtitle ASR is not available", device_id, [this, device_id] {
+        ui_->ShowError("字幕语音识别不可用", device_id, [this, device_id] {
             SendDisplayState("ready", "", device_id);
         });
         return;
@@ -1074,7 +1377,7 @@ void VoiceStickCoordinator::BeginWaitingForSubtitleAudioEnd(SubtitleCycle* cycle
     LogCoordinatorLine("waiting for subtitle audio END VS-" + cycle->device_id +
                        (reason.empty() ? std::string() : " reason=" + std::string(reason)));
     if (config_.interaction_mode != InteractionMode::kHoldToTalk) {
-        ui_->SetStatus("Processing");
+        ui_->SetStatus("处理中");
         SendDisplayState("thinking", "", cycle->device_id);
     }
     ScheduleSubtitleAudioEndTimeout(cycle->device_id, cycle->session_id);
@@ -1115,7 +1418,7 @@ void VoiceStickCoordinator::FinishSubtitleAudioInput(SubtitleCycle* cycle) {
         ClearActiveSubtitleSession(cycle->device_id, cycle->session_id);
         SendDisplayState("ready", "", cycle->device_id);
     } else {
-        ui_->SetStatus("Processing");
+        ui_->SetStatus("处理中");
         SendDisplayState("thinking", "", cycle->device_id);
     }
 }
@@ -1132,7 +1435,7 @@ void VoiceStickCoordinator::SendSubtitleFinalOggChunkIfNeeded(const std::string&
         return;
     }
     if (cycle->received_audio_frames == 0) {
-        FinishSubtitleCycleWithError(device_id, session_id, "No audio frames from device");
+        FinishSubtitleCycleWithError(device_id, session_id, "未收到设备的音频数据");
         return;
     }
     auto final_chunk = cycle->ogg_muxer.Finish();
@@ -1157,7 +1460,7 @@ void VoiceStickCoordinator::SendOrBufferSubtitleOggChunk(SubtitleCycle* cycle,
     const auto device_id = cycle->device_id;
     const auto session_id = cycle->session_id;
     if (can_start_asr && !StartSubtitleAsrAndFlushBufferedChunks(cycle, is_last)) {
-        std::string message = "Failed to start ASR";
+        std::string message = "语音识别启动失败";
         if (auto* current_cycle = FindSubtitleCycle(device_id, session_id); current_cycle && current_cycle->asr) {
             message = AsrStartFailureMessage(*current_cycle->asr);
         }
@@ -1200,7 +1503,7 @@ void VoiceStickCoordinator::SendFinalOggChunkIfNeeded(double recording_duration_
     }
     if (received_audio_frames_ == 0) {
         active_session_id_.reset();
-        FinishWithAsrError("No audio frames from device");
+        FinishWithAsrError("未收到设备的音频数据");
         return;
     }
     auto final_chunk = ogg_muxer_.Finish();
@@ -1246,10 +1549,31 @@ void VoiceStickCoordinator::CancelShortRecording() {
     EnterReady("short_recording");
 }
 
+static void AppendHistoryLine(const std::string& device_id, const std::string& text) {
+    if (text.empty()) return;
+    try {
+        std::error_code ec;
+        const auto dir = AppConfig::ConfigDirectory();
+        std::filesystem::create_directories(dir, ec);
+        std::ofstream out(dir / L"history.tsv", std::ios::app | std::ios::binary);
+        if (!out) return;
+        std::time_t t = std::time(nullptr);
+        std::tm tmv{};
+        localtime_s(&tmv, &t);
+        char ts[32] = {0};
+        std::strftime(ts, sizeof(ts), "%Y-%m-%d %H:%M:%S", &tmv);
+        std::string clean = text;
+        for (char& c : clean) { if (c == '\t' || c == '\n' || c == '\r') c = ' '; }
+        out << ts << '\t' << device_id << '\t' << clean << '\n';
+    } catch (...) {
+    }
+}
+
 void VoiceStickCoordinator::FinishWithFinalText(const AsrFinalResult& final_result) {
     if (pasted_final_text_) return;
     pasted_final_text_ = true;
     const std::string text = FinalLiveText(final_result.text);
+    AppendHistoryLine(active_device_id_.value_or(""), text);
     auto profile = OutputProfileForDevice(active_device_id_);
     if (final_result.handled_by_cloud) profile.transform = TextTransform::kOriginal;
     if (profile.target == OutputTarget::kSubtitle) {
@@ -1270,7 +1594,7 @@ void VoiceStickCoordinator::FinishWithFinalText(const AsrFinalResult& final_resu
     }
     if (profile.transform != TextTransform::kOriginal) {
         if (profile.transform == TextTransform::kRefine) ui_->ShowPartial(text, active_device_id_);
-        ui_->SetStatus(profile.transform == TextTransform::kRefine ? "Refining" : "Translating");
+        ui_->SetStatus(profile.transform == TextTransform::kRefine ? "润色中" : "翻译中");
         const auto generation = ++text_transform_generation_;
         TransformText(text, profile, [this, generation](bool ok, std::string result) {
             if (generation != text_transform_generation_) return;
@@ -1355,7 +1679,7 @@ void VoiceStickCoordinator::CancelSubtitleCycle(const std::string& device_id, st
     ClearActiveSubtitleSession(device_id, session_id);
     if (!HasActiveSubtitleSession(device_id)) {
         ui_->HideOverlay();
-        ui_->SetStatus("Ready");
+        ui_->SetStatus("就绪");
         SendDisplayState("ready", "", device_id);
     }
     subtitle_cycles_.erase(it);
@@ -1372,7 +1696,7 @@ void VoiceStickCoordinator::FinishSubtitleCycle(const std::string& device_id,
     if (hide_overlay) ui_->HideOverlay();
     ClearActiveSubtitleSession(device_id, session_id);
     if (!HasActiveSubtitleSession(device_id)) {
-        ui_->SetStatus("Ready");
+        ui_->SetStatus("就绪");
         SendDisplayState("ready", "", device_id);
     }
     subtitle_cycles_.erase(it);
@@ -1469,6 +1793,21 @@ void VoiceStickCoordinator::ShowSubtitleText(const std::string& text,
     });
 }
 
+static bool RefineResultSuspicious(const std::string& out, const std::string& src) {
+    if (out.empty()) return true;
+    static const char* kBanned[] = {
+        "请把", "请提供", "请粘贴", "粘贴过来", "我会", "抱歉", "无法", "作为一个",
+        "原始转录", "您提供", "please provide", "please paste", "I can", "I'm sorry",
+        "As an AI", "as an AI", "I cannot", "I am unable"};
+    for (const char* b : kBanned) {
+        if (out.find(b) != std::string::npos) return true;
+    }
+    /* A short utterance should not balloon into a long explanation. */
+    if (src.size() < 24 && out.size() > src.size() * 3 + 60) return true;
+    if (out.size() > src.size() * 6 + 200) return true;
+    return false;
+}
+
 void VoiceStickCoordinator::TransformText(const std::string& text,
                                           const OutputProfile& profile,
                                           std::function<void(bool, std::string)> completion) {
@@ -1480,9 +1819,13 @@ void VoiceStickCoordinator::TransformText(const std::string& text,
                           [alive = alive_, post_to_ui = post_to_ui_, transform = profile.transform,
                            original = text, completion = std::move(completion)](bool ok, std::string result) mutable {
         if (!alive->load()) return;
-        if (!ok && transform == TextTransform::kRefine) {
-            ok = true;
-            result = std::move(original);
+        if (transform == TextTransform::kRefine) {
+            if (!ok || RefineResultSuspicious(result, original)) {
+                /* Never let polish surface a chat-style reply: fall back to the
+                 * exact transcript when the model misbehaves or fails. */
+                ok = true;
+                result = original;
+            }
         }
         auto deliver = [alive, ok, result = std::move(result), completion = std::move(completion)]() mutable {
             if (alive->load()) completion(ok, std::move(result));
@@ -1536,7 +1879,7 @@ void VoiceStickCoordinator::FinishWithAsrError(const std::string& message, const
     active_session_id_.reset();
     debug_audio_recorder_.Discard();
     if (!final_partial.empty()) {
-        ui_->SetStatus("Awaiting confirmation");
+        ui_->SetStatus("等待确认");
         EnterPausedConfirmation(final_partial, "asr_error_with_partial");
         return;
     }
@@ -1549,6 +1892,10 @@ void VoiceStickCoordinator::RecoverFromAsrError(bool hide_overlay) {
     EnterReady("error_recovered", hide_overlay);
 }
 
+void VoiceStickCoordinator::PollForeground() {
+    if (input_injector_) input_injector_->NoteForeground();
+}
+
 void VoiceStickCoordinator::ConfirmPendingPaste() {
     if (pending_paste_state_.kind != PendingPasteKind::kPaused || sending_confirmation_) return;
     const auto edited = ui_->EditedConfirmationText();
@@ -1557,7 +1904,7 @@ void VoiceStickCoordinator::ConfirmPendingPaste() {
     const auto confirmation_id = pending_paste_state_.confirmation_id;
     const bool use_current_field = pending_paste_state_.use_current_field;
     sending_confirmation_ = true;
-    const bool pasted = input_injector_->PasteConfirmation(text, config_.auto_enter && !use_current_field,
+    const bool pasted = input_injector_->PasteConfirmation(text, config_.auto_enter,
         use_current_field, [this] { ui_->ConcealConfirmation(); });
     sending_confirmation_ = false;
     if (pending_paste_state_.confirmation_id != confirmation_id) return;
@@ -1567,6 +1914,13 @@ void VoiceStickCoordinator::ConfirmPendingPaste() {
         pending_paste_state_.text = text;
         ShowConfirmationPasteFailure();
     }
+}
+
+void VoiceStickCoordinator::OnConfirmationDraftEdited(const std::string& text) {
+    if (pending_paste_state_.kind != PendingPasteKind::kPaused || !active_device_id_) return;
+    if (text == pending_paste_state_.text) return;
+    pending_paste_state_.text = text;
+    SendDisplayState("pending_confirmation", text, *active_device_id_);
 }
 
 void VoiceStickCoordinator::DismissPendingConfirmation() {
@@ -1621,11 +1975,14 @@ bool VoiceStickCoordinator::HandleFrontButtonDuringPendingPaste(const std::strin
     if (pending_paste_state_.IsIdle()) return false;
     if (active_device_id_ != device_id) return true;
     ble_->ConsumeConfirmationPress(device_id);
+    suppress_reopen_until_ms_ = SteadyNowMs() + 700;
     if (pending_paste_state_.kind == PendingPasteKind::kWaitingToPaste) {
+        /* Pause the auto countdown on press. */
         EnterPausedConfirmation(pending_paste_state_.text, "pause_pending_paste");
-        return true;
     }
-    ConfirmPendingPaste();
+    /* Do NOT confirm here: for an (already) paused confirmation the button
+     * gesture decides -- short press pastes, long press cancels (see
+     * HandleButtonGesture). This stops a long-press from sending the message. */
     return true;
 }
 
@@ -1726,12 +2083,12 @@ void VoiceStickCoordinator::CheckDeviceFirmwareUpdates(const std::string& device
         }
     }
     if (info.current_version.empty() || info.hardware.empty()) {
-        info.error_message = "Connect to the device and wait for its firmware version to appear.";
+        info.error_message = "请连接设备并等待固件版本上报。";
         completion(std::move(info));
         return;
     }
     if (FirmwareManifestClient::ManifestUrlForHardware(info.hardware).empty()) {
-        info.error_message = "There is no firmware update feed for this device model.";
+        info.error_message = "此设备型号没有固件更新源。";
         completion(std::move(info));
         return;
     }
@@ -1767,7 +2124,7 @@ void VoiceStickCoordinator::CheckFirmwareFeed(std::string_view hardware, bool fo
         auto manifest = FirmwareManifestClient(url).FetchManifestSync(error);
         if (manifest && !IsFirmwareHardwareCompatible(hardware, {}, manifest->hardware)) {
             manifest.reset();
-            error = "Firmware manifest does not match the expected device model.";
+            error = "固件清单与预期的设备型号不匹配。";
         }
         if (!alive->load()) return;
         const bool compatible = manifest &&
@@ -1848,10 +2205,25 @@ void VoiceStickCoordinator::EnterReady(std::string_view reason, bool hide_overla
     StopShakeConfirmation();
     const auto previous_device = active_device_id_;
     SetSessionState(SessionState::kReady, reason);
-    ui_->SetStatus("Ready");
+    ui_->SetStatus("就绪");
     if (previous_device) {
-        ble_->StartAudioIn(*previous_device, config_.interaction_mode);
+        const std::uint64_t now = SteadyNowMs();
+        if (suppress_reopen_until_ms_ > now) {
+            const std::uint64_t delay = suppress_reopen_until_ms_ - now;
+            const std::string dev = *previous_device;
+            const InteractionMode mode = config_.interaction_mode;
+            std::thread([this, alive = alive_, dev, mode, delay] {
+                std::this_thread::sleep_for(std::chrono::milliseconds(delay));
+                if (!alive->load()) return;
+                auto reopen = [this, dev, mode] { ble_->StartAudioIn(dev, mode); };
+                if (post_to_ui_) post_to_ui_(std::move(reopen));
+                else reopen();
+            }).detach();
+        } else {
+            ble_->StartAudioIn(*previous_device, config_.interaction_mode);
+        }
     }
+    if (config_.tilt_gestures.enabled && previous_device) StartShakeConfirmation(*previous_device);
     SendDisplayState("ready", "", previous_device);
     if (hide_overlay) ui_->HideOverlay();
     active_device_id_.reset();
@@ -1859,7 +2231,7 @@ void VoiceStickCoordinator::EnterReady(std::string_view reason, bool hide_overla
 
 void VoiceStickCoordinator::EnterFinalizing(std::string_view reason) {
     SetSessionState(SessionState::kFinalizing, reason);
-    ui_->SetStatus("Processing");
+    ui_->SetStatus("处理中");
     SendUiStateForActiveDevice("thinking");
 }
 
@@ -1890,9 +2262,9 @@ void VoiceStickCoordinator::EnterPendingConfirmation(const std::string& text, st
 }
 
 void VoiceStickCoordinator::EnterPausedConfirmation(const std::string& text, std::string_view reason) {
-    pending_paste_state_ = {PendingPasteKind::kPaused, text, NewConfirmationId()};
+    pending_paste_state_ = {PendingPasteKind::kPaused, text, NewConfirmationId(), true};
     SetSessionState(SessionState::kPausedConfirmation, reason);
-    ui_->SetStatus("Awaiting confirmation");
+    ui_->SetStatus("等待确认");
     ui_->ShowPausedFinal(text, active_device_id_);
     if (active_device_id_) {
         ble_->StopAudioIn(*active_device_id_);
@@ -1945,7 +2317,7 @@ void VoiceStickCoordinator::SendDisplayState(const std::string& state,
         ble_->SetDisplay("busy", text, device_id);
     } else if (state == "pending_confirmation") {
         if (device_id) ble_->SetVoiceWindow(*device_id, true);
-        ble_->SetDisplay("confirmation", "Press to send", device_id);
+        ble_->SetDisplay("confirmation", text.empty() ? "Press to send" : text, device_id);
     } else if (state == "error") {
         ble_->SetDisplay("error", text, device_id);
     } else {
@@ -1982,7 +2354,10 @@ AsrSessionOptions VoiceStickCoordinator::SessionOptions(const OutputProfile& pro
     options.hotwords = config_.asr_hotwords;
     options.show_utterances = ShouldUseDefiniteSegments(profile);
     options.result_type = options.show_utterances ? AsrResultType::kSingle : AsrResultType::kFull;
-    if (config_.asr_provider == AsrProvider::kVoiceStickCloud && profile.transform != TextTransform::kOriginal) {
+    if (config_.asr_provider == AsrProvider::kVoiceStickCloud &&
+        profile.transform == TextTransform::kTranslate) {
+        /* Cloud does translation, but "polish" is done locally with our own
+         * strict prompt so it never turns into a chat reply. */
         options.cloud_text_profile = profile;
     }
     return options;

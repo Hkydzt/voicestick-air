@@ -40,6 +40,7 @@ enum class OverlayPosition {
 };
 
 enum class OverlaySize {
+    kTiny,
     kSmall,
     kStandard,
     kLarge,
@@ -100,11 +101,15 @@ struct AppConfig {
     std::map<std::string, OverlayPosition> device_overlay_positions;
     OverlaySize overlay_size = OverlaySize::kStandard;
     ButtonGestureConfig button_gestures;
+    TiltGestureConfig tilt_gestures;
     OutputProfile default_output_profile;
     std::map<std::string, OutputProfile> device_output_profiles;
     static constexpr int send_confirmation_options_ms[] = {0, 1000, 2000, 3000, 5000, 10000, 15000, -1};
     int send_confirmation_ms = 1000;
     bool auto_enter = true;
+    int mouse_sensitivity_x_percent = 150;  /* horizontal air-mouse gain % */
+    int mouse_sensitivity_y_percent = 150;  /* vertical air-mouse gain % */
+    bool mouse_use_wifi = false;            /* false=BLE (default), true=WiFi UDP */
     bool debug_audio_cache = false;
     std::filesystem::path debug_audio_directory;
 

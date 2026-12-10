@@ -8,16 +8,33 @@
 #include <wrl/client.h>
 
 #include <string>
+#include <atomic>
+#include <mutex>
+#include <thread>
 
 namespace voicestick {
 
 class InputInjectorWin : public InputInjector {
 public:
+    ~InputInjectorWin() override;
     bool Paste(const std::string& text, bool press_enter) override;
     bool PasteConfirmation(const std::string& text, bool press_enter, bool use_current_field,
                            const std::function<void()>& conceal) override;
+    bool FocusNextInputField() override;
+    void SwitchTask() override;
+    void TaskSwitchBegin() override;
+    void TaskSwitchEnd() override;
+    void TaskSwitchStep(bool forward) override;
+    void TaskSwitchQuick(bool forward) override;
+    void PressEnter() override;
+    void MouseMove(int dx, int dy) override;
+    void MouseButton(bool right) override;
+    void MouseWheel(int tips) override;
+    void MouseLeftDown() override;
+    void MouseLeftUp() override;
     void CaptureForegroundTarget();
     void CaptureConfirmationTarget() override;
+    void NoteForeground() override;
     void RememberTarget() override { last_target_ = target_; }
     void RestoreTarget() override { target_ = last_target_; }
     void SetClipboardOwner(HWND owner) { clipboard_owner_ = owner; }
@@ -33,6 +50,7 @@ private:
     };
 
     IUIAutomation* Automation();
+    void MousePumpLoop();
     Target ForegroundTarget();
     bool IsTargetFocused(const Target& target);
     bool RestoreFocus(const Target& target);
@@ -40,8 +58,20 @@ private:
     static std::wstring Utf16FromUtf8(const std::string& text);
     Target target_;
     Target last_target_;
+    Target last_external_;
     Microsoft::WRL::ComPtr<IUIAutomation2> automation_;
     HWND clipboard_owner_ = nullptr;
+    /* 4ms smoothing pump: spread each received delta into small continuous moves
+     * so the pointer glides instead of jumping in bursts. */
+    std::thread mouse_pump_;
+    std::atomic_bool mouse_pump_run_{false};
+    bool mouse_pump_started_ = false;
+    std::mutex mouse_mutex_;
+    double mouse_pend_x_ = 0.0;
+    double mouse_pend_y_ = 0.0;
+    double mouse_vel_x_ = 0.0;   /* px per ms (EMA) */
+    double mouse_vel_y_ = 0.0;
+    unsigned long long mouse_last_ms_ = 0;
 };
 
 } // namespace voicestick

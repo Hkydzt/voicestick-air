@@ -319,6 +319,10 @@ std::optional<ControlMessage> BleProtocol::ParseControlMessage(std::string_view 
             msg.rpc_response.stream_id = ble_json::Unsigned<std::uint16_t>(result, "stream_id");
             msg.rpc_response.buttons_mask = ble_json::Unsigned<std::uint32_t>(result, "buttons_mask");
             msg.rpc_response.device_info = ParseDeviceInfoResult(result);
+            if (char* raw = cJSON_PrintUnformatted(result)) {
+                msg.rpc_response.result_json = raw;
+                cJSON_free(raw);
+            }
             return msg;
         }
         return std::nullopt;
@@ -339,6 +343,49 @@ std::optional<ControlMessage> BleProtocol::ParseControlMessage(std::string_view 
             if (!stream_id) return std::nullopt;
             msg.control_event.stream_id = stream_id;
             msg.control_event.reason = ble_json::String(data, "reason");
+        } else if (event_name == "wifi.changed") {
+            if (!data) return std::nullopt;
+            msg.control_event.state = ble_json::String(data, "state");
+            msg.control_event.ssid = ble_json::String(data, "ssid");
+            msg.control_event.ip = ble_json::String(data, "ip");
+            msg.control_event.error_code = ble_json::String(data, "error_code");
+            if (msg.control_event.state.empty()) return std::nullopt;
+        } else if (event_name == "ota.progress") {
+            if (!data) return std::nullopt;
+            msg.control_event.written = ble_json::Unsigned<std::uint32_t>(data, "written");
+            msg.control_event.size = ble_json::Unsigned<std::uint32_t>(data, "size");
+            if (!msg.control_event.written || !msg.control_event.size) return std::nullopt;
+        } else if (event_name == "ota.done") {
+            if (data) {
+                msg.control_event.reboot_ms = ble_json::Unsigned<std::uint32_t>(data, "reboot_ms");
+            }
+        } else if (event_name == "ota.error") {
+            if (data) {
+                msg.control_event.error_code = ble_json::String(data, "code");
+            }
+        } else if (event_name == "button.gesture") {
+            if (!data) return std::nullopt;
+            msg.control_event.button = ble_json::String(data, "button");
+            msg.control_event.gesture = ble_json::String(data, "gesture");
+            if (msg.control_event.button.empty() || msg.control_event.gesture.empty()) {
+                return std::nullopt;
+            }
+        } else if (event_name == "tilt.gesture") {
+            if (!data) return std::nullopt;
+            msg.control_event.gesture = ble_json::String(data, "gesture");
+            if (msg.control_event.gesture.empty()) {
+                return std::nullopt;
+            }
+        } else if (event_name == "mouse.move") {
+            if (!data) return std::nullopt;
+            const cJSON* dxj = cJSON_GetObjectItemCaseSensitive(data, "dx");
+            const cJSON* dyj = cJSON_GetObjectItemCaseSensitive(data, "dy");
+            msg.control_event.move_dx = cJSON_IsNumber(dxj) ? dxj->valueint : 0;
+            msg.control_event.move_dy = cJSON_IsNumber(dyj) ? dyj->valueint : 0;
+        } else if (event_name == "mouse.wheel") {
+            if (!data) return std::nullopt;
+            const cJSON* dj = cJSON_GetObjectItemCaseSensitive(data, "delta");
+            msg.control_event.wheel_delta = cJSON_IsNumber(dj) ? dj->valueint : 0;
         }
         return msg;
     }
@@ -453,6 +500,12 @@ std::string BleProtocol::RpcStreamStop(std::uint32_t id, std::uint16_t stream_id
            std::to_string(stream_id) + "}}";
 }
 
+std::string BleProtocol::RpcMouseNet(std::uint32_t id, std::string_view ip, int port) {
+    return "{\"id\":" + std::to_string(id) +
+           ",\"method\":\"mouse.net\",\"params\":{\"ip\":\"" + std::string(ip) +
+           "\",\"port\":" + std::to_string(port) + "}}";
+}
+
 std::string BleProtocol::RpcNopWindow(std::uint32_t id, unsigned interval_ms, unsigned lease_ms) {
     std::string params = "\"lease_ms\":" + std::to_string(lease_ms);
     if (lease_ms) params += ",\"interval_ms\":" + std::to_string(interval_ms);
@@ -486,6 +539,30 @@ std::string BleProtocol::RpcDisplaySet(std::uint32_t id, std::string_view scene,
     return "{\"id\":" + std::to_string(id) +
            ",\"method\":\"display.set\",\"params\":{\"scene\":\"" +
            JsonEscape(scene) + "\",\"text\":\"" + JsonEscape(text) + "\"}}";
+}
+
+std::string BleProtocol::RpcWifiStatus(std::uint32_t id) {
+    return "{\"id\":" + std::to_string(id) + ",\"method\":\"wifi.status\"}";
+}
+
+std::string BleProtocol::RpcWifiScan(std::uint32_t id) {
+    return "{\"id\":" + std::to_string(id) + ",\"method\":\"wifi.scan\"}";
+}
+
+std::string BleProtocol::RpcWifiConnect(std::uint32_t id, std::string_view ssid, std::string_view password) {
+    return "{\"id\":" + std::to_string(id) + ",\"method\":\"wifi.connect\",\"params\":{\"ssid\":\"" +
+           JsonEscape(ssid) + "\",\"password\":\"" + JsonEscape(password) + "\"}}";
+}
+
+std::string BleProtocol::RpcWifiDisconnect(std::uint32_t id) {
+    return "{\"id\":" + std::to_string(id) + ",\"method\":\"wifi.disconnect\",\"params\":{}}";
+}
+
+std::string BleProtocol::RpcWifiOtaStart(std::uint32_t id, std::string_view url,
+                                         std::string_view sha256, std::uint32_t size) {
+    return "{\"id\":" + std::to_string(id) + ",\"method\":\"wifi.ota.start\",\"params\":{\"url\":\"" +
+           JsonEscape(url) + "\",\"sha256\":\"" + JsonEscape(sha256) + "\",\"size\":" +
+           std::to_string(size) + "}}";
 }
 
 ByteVector BleProtocol::LegacyGetDeviceInfoPayload() {

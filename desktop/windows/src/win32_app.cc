@@ -2,11 +2,15 @@
 
 #include "asr_client_win.h"
 #include "ble_central_win.h"
+#include "http_server.h"
 #include "log.h"
 #include "resource.h"
 #include "version.h"
+#include "wifi_dialog.h"
 
+#include <CommDlg.h>
 #include <Shellapi.h>
+#include <bcrypt.h>
 #include <winsparkle.h>
 #include <winrt/base.h>
 
@@ -33,8 +37,6 @@ constexpr UINT kMenuSettings = 1002;
 constexpr UINT kMenuQuit = 1005;
 constexpr UINT kMenuPairScan = 1006;
 constexpr UINT kMenuCheckAppUpdates = 1008;
-constexpr UINT kMenuHoldToTalk = 1009;
-constexpr UINT kMenuClickToTalk = 1010;
 constexpr UINT kMenuAutoEnter = 1011;
 constexpr UINT kMenuOutputFocusedApp = 1012;
 constexpr UINT kMenuOutputSubtitle = 1013;
@@ -51,6 +53,12 @@ constexpr UINT kMenuTranslationBase = 3400;
 constexpr UINT kMenuTranslationEnd = 5799;
 constexpr UINT kMenuCheckFirmwareBase = 5800;
 constexpr UINT kMenuCheckFirmwareEnd = 5899;
+constexpr UINT kMenuLocalFirmwareUpdateBase = 5900;
+constexpr UINT kMenuLocalFirmwareUpdateEnd = 5999;
+constexpr UINT kMenuWifiSetupBase = 6000;
+constexpr UINT kMenuWifiSetupEnd = 6099;
+constexpr UINT kMenuWifiFirmwareUpdateBase = 6100;
+constexpr UINT kMenuWifiFirmwareUpdateEnd = 6199;
 constexpr UINT kMenuOptionsPerDevice = 6;
 constexpr UINT kMenuTranslationsPerDevice = 24;
 
@@ -75,9 +83,9 @@ void LogLine(std::string_view message) {
 std::wstring BatteryStatusText(const DeviceBatteryStatus& status) {
     auto text = std::to_wstring(status.percent) + L"%";
     if (status.charging) {
-        text += L" (Charging)";
+        text += L"（充电中）";
     } else if (status.usb_powered) {
-        text += L" (USB power)";
+        text += L"（USB 供电）";
     }
     return text;
 }
@@ -91,6 +99,198 @@ std::wstring Utf16FromUtf8(std::string_view text) {
     return wide;
 }
 
+std::string Utf8FromWide(std::wstring_view text) {
+    if (text.empty()) return {};
+    const int length = WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()),
+                                           nullptr, 0, nullptr, nullptr);
+    if (length <= 0) return {};
+    std::string utf8(static_cast<std::size_t>(length), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()),
+                        utf8.data(), length, nullptr, nullptr);
+    return utf8;
+}
+
+std::wstring FileNameFromPath(std::wstring_view path) {
+    const auto slash = path.find_last_of(L"\\/");
+    return std::wstring(path.substr(slash == std::wstring_view::npos ? 0 : slash + 1));
+}
+
+// Streaming SHA-256 of a firmware image, returned as lowercase hex (empty on error).
+std::string Sha256Hex(const std::vector<std::uint8_t>& data) {
+    std::string result;
+    BCRYPT_ALG_HANDLE algorithm = nullptr;
+    BCRYPT_HASH_HANDLE hash = nullptr;
+    std::vector<std::uint8_t> object_buffer;
+    std::vector<std::uint8_t> digest;
+    DWORD object_length = 0;
+    DWORD hash_length = 0;
+    DWORD produced = 0;
+    if (BCryptOpenAlgorithmProvider(&algorithm, BCRYPT_SHA256_ALGORITHM, nullptr, 0) != 0) {
+        return result;
+    }
+    bool ok = false;
+    do {
+        if (BCryptGetProperty(algorithm, BCRYPT_OBJECT_LENGTH,
+                              reinterpret_cast<PUCHAR>(&object_length), sizeof(object_length),
+                              &produced, 0) != 0) {
+            break;
+        }
+        if (BCryptGetProperty(algorithm, BCRYPT_HASH_LENGTH,
+                              reinterpret_cast<PUCHAR>(&hash_length), sizeof(hash_length),
+                              &produced, 0) != 0) {
+            break;
+        }
+        object_buffer.resize(object_length);
+        digest.resize(hash_length);
+        if (BCryptCreateHash(algorithm, &hash, object_buffer.data(),
+                             static_cast<ULONG>(object_buffer.size()), nullptr, 0, 0) != 0) {
+            break;
+        }
+        if (!data.empty() &&
+            BCryptHashData(hash, const_cast<PUCHAR>(data.data()),
+                           static_cast<ULONG>(data.size()), 0) != 0) {
+            break;
+        }
+        if (BCryptFinishHash(hash, digest.data(), static_cast<ULONG>(digest.size()), 0) != 0) {
+            break;
+        }
+        ok = true;
+    } while (false);
+    if (hash) BCryptDestroyHash(hash);
+    if (algorithm) BCryptCloseAlgorithmProvider(algorithm, 0);
+    if (ok) {
+        static const char kHex[] = "0123456789abcdef";
+        result.reserve(digest.size() * 2);
+        for (const auto byte : digest) {
+            result.push_back(kHex[(byte >> 4) & 0xF]);
+            result.push_back(kHex[byte & 0xF]);
+        }
+    }
+    return result;
+}
+
+// Writes the firmware bytes to a unique temp file and returns its path.
+bool WriteTempFirmware(const std::vector<std::uint8_t>& data, std::wstring* path_out) {
+    wchar_t temp_dir[MAX_PATH] = {0};
+    if (GetTempPathW(MAX_PATH, temp_dir) == 0) return false;
+    wchar_t temp_file[MAX_PATH] = {0};
+    if (GetTempFileNameW(temp_dir, L"vsf", 0, temp_file) == 0) return false;
+    HANDLE handle = CreateFileW(temp_file, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
+                                FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (handle == INVALID_HANDLE_VALUE) return false;
+    DWORD written = 0;
+    const BOOL ok = WriteFile(handle, data.data(), static_cast<DWORD>(data.size()), &written, nullptr);
+    CloseHandle(handle);
+    if (!ok || written != data.size()) {
+        DeleteFileW(temp_file);
+        return false;
+    }
+    *path_out = temp_file;
+    return true;
+}
+
+struct LocalFirmwareImage {
+    ByteVector bytes;
+    std::string project;
+    std::string version;
+    std::uint16_t chip_id = 0;
+};
+
+std::uint16_t ReadLe16(const ByteVector& bytes, std::size_t offset) {
+    return static_cast<std::uint16_t>(bytes[offset]) |
+           (static_cast<std::uint16_t>(bytes[offset + 1]) << 8);
+}
+
+std::uint32_t ReadLe32(const ByteVector& bytes, std::size_t offset) {
+    return static_cast<std::uint32_t>(bytes[offset]) |
+           (static_cast<std::uint32_t>(bytes[offset + 1]) << 8) |
+           (static_cast<std::uint32_t>(bytes[offset + 2]) << 16) |
+           (static_cast<std::uint32_t>(bytes[offset + 3]) << 24);
+}
+
+std::string ReadDescriptorText(const ByteVector& bytes, std::size_t offset, std::size_t length) {
+    std::string text;
+    text.reserve(length);
+    for (std::size_t i = 0; i < length && offset + i < bytes.size(); ++i) {
+        const char ch = static_cast<char>(bytes[offset + i]);
+        if (ch == '\0') break;
+        text.push_back(ch);
+    }
+    return text;
+}
+
+bool ReadLocalFirmwareImage(const std::wstring& path, LocalFirmwareImage& image, std::string& error) {
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+                              OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        error = "无法打开所选固件文件。";
+        return false;
+    }
+    LARGE_INTEGER size{};
+    if (!GetFileSizeEx(file, &size) || size.QuadPart <= 0 ||
+        size.QuadPart > static_cast<LONGLONG>(3 * 1024 * 1024)) {
+        CloseHandle(file);
+        error = "固件文件大小无效（需不超过 3 MiB）。";
+        return false;
+    }
+    image.bytes.resize(static_cast<std::size_t>(size.QuadPart));
+    DWORD read = 0;
+    const BOOL read_ok = ReadFile(file, image.bytes.data(), static_cast<DWORD>(image.bytes.size()), &read, nullptr);
+    CloseHandle(file);
+    if (!read_ok || read != image.bytes.size()) {
+        error = "读取固件文件失败。";
+        return false;
+    }
+    if (image.bytes.size() < 0x100 || image.bytes[0] != 0xE9) {
+        error = "所选文件不是 ESP32 应用固件（.bin）。";
+        return false;
+    }
+    if (ReadLe32(image.bytes, 0x20) != 0xABCD5432) {
+        error = "所选文件缺少 ESP32 应用描述，可能不是可用的固件镜像。";
+        return false;
+    }
+    image.project = ReadDescriptorText(image.bytes, 0x50, 32);
+    image.version = ReadDescriptorText(image.bytes, 0x30, 32);
+    image.chip_id = ReadLe16(image.bytes, 0x0C);
+    if (image.project.rfind("voice_stick", 0) != 0) {
+        error = "所选固件不是 VoiceStick 固件（项目名: " + image.project + "）。";
+        return false;
+    }
+    return true;
+}
+
+std::optional<std::wstring> ChooseLocalFirmwareFile(HWND owner) {
+    std::vector<wchar_t> path(32768, L'\0');
+    OPENFILENAMEW dialog{};
+    dialog.lStructSize = sizeof(dialog);
+    dialog.hwndOwner = owner;
+    dialog.lpstrFilter = L"VoiceStick 固件 (*.bin)\0*.bin\0所有文件 (*.*)\0*.*\0";
+    dialog.lpstrFile = path.data();
+    dialog.nMaxFile = static_cast<DWORD>(path.size());
+    dialog.lpstrTitle = L"选择 VoiceStick 固件文件";
+    dialog.lpstrDefExt = L"bin";
+    dialog.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_HIDEREADONLY;
+    if (!GetOpenFileNameW(&dialog)) return std::nullopt;
+    return std::wstring(path.data());
+}
+
+std::uint16_t ExpectedChipIdForHardware(const std::string& hardware) {
+    if (hardware == "voicestick_c3") return 5;  // ESP32-C3
+    if (hardware == "stick_s3" || hardware == "m5stack_stick_s3" ||
+        hardware == "magiclick_2p5" || hardware == "voicestick_sf32") {
+        return 9;  // ESP32-S3
+    }
+    return 0;
+}
+
+std::wstring ChipName(std::uint16_t chip_id) {
+    switch (chip_id) {
+    case 5: return L"ESP32-C3";
+    case 9: return L"ESP32-S3";
+    default: return L"芯片编号 " + std::to_wstring(chip_id);
+    }
+}
+
 std::wstring FirmwareIdentityText(const std::string& hardware, const std::string& version) {
     if (!hardware.empty() && !version.empty()) {
         return Utf16FromUtf8(hardware + " " + version);
@@ -99,9 +299,9 @@ std::wstring FirmwareIdentityText(const std::string& hardware, const std::string
         return Utf16FromUtf8(hardware);
     }
     if (!version.empty()) {
-        return L"Firmware " + Utf16FromUtf8(version);
+        return L"固件 " + Utf16FromUtf8(version);
     }
-    return L"Firmware Unknown";
+    return L"固件未知";
 }
 
 constexpr OverlayThemeColor kOverlayThemeColors[] = {
@@ -127,26 +327,26 @@ struct TranslationTarget {
 };
 
 constexpr TranslationTarget kTranslationTargets[] = {
-    {"en", L"English"},
-    {"zh-Hans", L"Chinese (Simplified)"},
-    {"zh-Hant", L"Chinese (Traditional)"},
-    {"ja", L"Japanese"},
-    {"ko", L"Korean"},
-    {"ru", L"Russian"},
-    {"fr", L"French"},
-    {"de", L"German"},
-    {"es", L"Spanish"},
-    {"it", L"Italian"},
-    {"pt", L"Portuguese"},
-    {"nl", L"Dutch"},
-    {"sv", L"Swedish"},
-    {"pl", L"Polish"},
-    {"tr", L"Turkish"},
-    {"ar", L"Arabic"},
-    {"hi", L"Hindi"},
-    {"id", L"Indonesian"},
-    {"vi", L"Vietnamese"},
-    {"th", L"Thai"},
+    {"en", L"英语"},
+    {"zh-Hans", L"简体中文"},
+    {"zh-Hant", L"繁体中文"},
+    {"ja", L"日语"},
+    {"ko", L"韩语"},
+    {"ru", L"俄语"},
+    {"fr", L"法语"},
+    {"de", L"德语"},
+    {"es", L"西班牙语"},
+    {"it", L"意大利语"},
+    {"pt", L"葡萄牙语"},
+    {"nl", L"荷兰语"},
+    {"sv", L"瑞典语"},
+    {"pl", L"波兰语"},
+    {"tr", L"土耳其语"},
+    {"ar", L"阿拉伯语"},
+    {"hi", L"印地语"},
+    {"id", L"印度尼西亚语"},
+    {"vi", L"越南语"},
+    {"th", L"泰语"},
 };
 
 std::string OverlayOutputMode(const OutputProfile& profile) {
@@ -372,12 +572,12 @@ void Win32App::HandlePairingCompleted(const std::string& device_id, std::optiona
         if (coordinator_) coordinator_->ConfirmPairedDeviceIds(config_.paired_device_ids, device_id);
         LogLine("Confirmed paired device VS-" + device_id);
     }
-    std::string detail = "VS-" + device_id + " paired";
+    std::string detail = "VS-" + device_id + " 已配对";
     if (info && !info->hardware.empty()) detail += " (" + info->hardware + ")";
     if (info && !info->firmware_version.empty()) {
-        detail += ", firmware " + info->firmware_version;
+        detail += "，固件 " + info->firmware_version;
     }
-    ShowNotification("VoiceStick paired", detail);
+    ShowNotification("VoiceStick 已配对", detail);
     RebuildTooltip();
 }
 
@@ -452,9 +652,9 @@ void Win32App::CheckFirmwareReminders() {
 const wchar_t* Win32App::FirmwareUpdateUnavailableReason(const std::string& device_id,
                                                           const DeviceFirmwareInfo& info) const {
     const auto connected = std::ranges::find(connected_devices_, device_id, &ConnectedDevice::id);
-    if (connected == connected_devices_.end()) return L"Connect this device to install the update.";
-    if (!info.reported_on_connection) return L"Wait for the device to report its firmware version.";
-    if (!connected->supports_firmware_update) return L"This Bluetooth connection does not support firmware updates.";
+    if (connected == connected_devices_.end()) return L"请连接此设备以安装更新。";
+    if (!info.reported_on_connection) return L"请等待设备上报固件版本。";
+    if (!connected->supports_firmware_update) return L"当前蓝牙连接不支持固件更新。";
     return nullptr;
 }
 
@@ -469,8 +669,8 @@ void Win32App::ShowFirmwareUpdatePrompt(std::string device_id, DeviceFirmwareInf
     const bool offer_web_flasher = info.requires_input_firmware && info.update_available && unavailable;
     const bool offer_app_update = info.requires_input_firmware && !info.required_app_version.empty();
     auto message = L"VS-" + Utf16(device_id);
-    message += info.current_version.empty() ? L" needs a firmware update.\n\n"
-                                            : L" is running firmware " + Utf16(info.current_version) + L".\n\n";
+    message += info.current_version.empty() ? L" 需要更新固件。\n\n"
+                                            : L" 当前运行固件 " + Utf16(info.current_version) + L"。\n\n";
     if (info.requires_input_firmware) {
         if (info.reported_on_connection &&
             std::ranges::find(connected_devices_, device_id, &ConnectedDevice::id) != connected_devices_.end()) {
@@ -479,35 +679,35 @@ void Win32App::ShowFirmwareUpdatePrompt(std::string device_id, DeviceFirmwareInf
         if (info.update_available && (info.reported_on_connection || !info.device_uuid.empty())) {
             RecordFirmwareReminder(info.device_uuid.empty() ? device_id : info.device_uuid, info.latest_version);
         }
-        message += L"Update the device firmware to use voice input with this version of VoiceStick.\n\n";
+        message += L"请更新设备固件，以便在此版本的 VoiceStick 中使用语音输入。\n\n";
         LogLine("Firmware update required for VS-" + device_id);
     }
 
     if (can_install) {
-        message += L"Update to " + Utf16(info.latest_version) + L"?";
+        message += L"更新到 " + Utf16(info.latest_version) + L"？";
     } else if (offer_web_flasher) {
-        message += L"Firmware " + Utf16(info.latest_version) + L" is available. " + unavailable +
-                   L"\n\nOpen the VoiceStick web flasher to update over USB?";
+        message += L"固件 " + Utf16(info.latest_version) + L" 可用。" + unavailable +
+                   L"\n\n要打开 VoiceStick 网页烧录器并通过 USB 更新吗？";
     } else if (offer_app_update) {
-        message += L"Update VoiceStick to " + Utf16(info.required_app_version) +
-                   L" or later before updating the device firmware.\n\nCheck for app updates now?";
+        message += L"请先将 VoiceStick 更新到 " + Utf16(info.required_app_version) +
+                   L" 或更高版本，再更新设备固件。\n\n现在检查应用更新吗？";
     } else if (info.is_checking) {
-        message += L"Checking for compatible firmware. Use Check for Firmware Updates in the device menu to see the result.";
+        message += L"正在检查兼容固件。可在设备菜单中点击“检查固件更新…”查看结果。";
     } else if (!info.error_message.empty()) {
-        message += L"Could not check for compatible firmware. " + Utf16(info.error_message) +
-                   L"\n\nTo retry, select Check for Firmware Updates in the device menu.";
+        message += L"无法检查兼容固件。" + Utf16(info.error_message) +
+                   L"\n\n要重试，请在设备菜单中点击“检查固件更新…”。";
     } else if (info.requires_input_firmware) {
-        message += L"No compatible firmware is available from the update server yet. "
-                   L"Use Check for Firmware Updates in the device menu to check again later.";
+        message += L"更新服务器暂时没有兼容固件。"
+                   L"请稍后在设备菜单中点击“检查固件更新…”重试。";
     } else if (unavailable) {
-        message += L"Firmware " + Utf16(info.latest_version) + L" is available. " + unavailable;
+        message += L"固件 " + Utf16(info.latest_version) + L" 可用。" + unavailable;
     }
 
     const bool can_take_action = can_install || offer_web_flasher || offer_app_update;
     is_showing_firmware_prompt_ = true;
     const int result = MessageBoxW(
         hwnd_, message.c_str(),
-        info.requires_input_firmware ? L"Firmware update required" : L"Firmware update available",
+        info.requires_input_firmware ? L"需要更新固件" : L"有可用的固件更新",
         MB_ICONINFORMATION | MB_SETFOREGROUND | (can_take_action ? (MB_YESNO | MB_DEFBUTTON2) : MB_OK));
     is_showing_firmware_prompt_ = false;
     if (result != IDYES || is_shutting_down_) return;
@@ -515,8 +715,8 @@ void Win32App::ShowFirmwareUpdatePrompt(std::string device_id, DeviceFirmwareInf
         StartFirmwareUpdate(device_id, info.latest_version);
     } else if (offer_web_flasher) {
         if (reinterpret_cast<INT_PTR>(ShellExecuteW(hwnd_, L"open", kWebFlasherUrl, nullptr, nullptr, SW_SHOWNORMAL)) <= 32) {
-            const auto error = std::wstring(L"Could not open the VoiceStick web flasher.\n\n") + kWebFlasherUrl;
-            MessageBoxW(hwnd_, error.c_str(), L"Firmware update required", MB_ICONWARNING | MB_OK | MB_SETFOREGROUND);
+            const auto error = std::wstring(L"无法打开 VoiceStick 网页烧录器。\n\n") + kWebFlasherUrl;
+            MessageBoxW(hwnd_, error.c_str(), L"需要更新固件", MB_ICONWARNING | MB_OK | MB_SETFOREGROUND);
         }
     } else if (offer_app_update) {
         win_sparkle_check_update_with_ui();
@@ -525,11 +725,11 @@ void Win32App::ShowFirmwareUpdatePrompt(std::string device_id, DeviceFirmwareInf
 
 void Win32App::ShowAppUpdateRequiredForFirmware(const std::string& minimum_version) {
     if (is_shutting_down_ || is_showing_firmware_prompt_) return;
-    const auto message = L"You are running VoiceStick " + Utf16(VOICESTICK_VERSION_STR) +
-                         L". Update to " + Utf16(minimum_version) +
-                         L" or later before updating the firmware.\n\nCheck for app updates now?";
+    const auto message = L"当前运行的 VoiceStick 版本为 " + Utf16(VOICESTICK_VERSION_STR) +
+                         L"，请更新到 " + Utf16(minimum_version) +
+                         L" 或更高版本后再更新固件。\n\n现在检查应用更新吗？";
     is_showing_firmware_prompt_ = true;
-    const int result = MessageBoxW(hwnd_, message.c_str(), L"Update VoiceStick First",
+    const int result = MessageBoxW(hwnd_, message.c_str(), L"请先更新 VoiceStick",
                                    MB_ICONINFORMATION | MB_YESNO | MB_DEFBUTTON2 | MB_SETFOREGROUND);
     is_showing_firmware_prompt_ = false;
     if (result == IDYES && !is_shutting_down_) win_sparkle_check_update_with_ui();
@@ -622,9 +822,9 @@ void Win32App::ShowCloudUpgrade(const std::string& message,
     DispatchToUi([this, message, url, device_id] {
         ApplyOverlayStyle(device_id);
         auto show_dialog = [this, message, url] {
-            const auto text = Utf16(message + "\n\nOpen the VoiceStick Cloud page?");
+            const auto text = Utf16(message + "\n\n要打开 VoiceStick Cloud 页面吗？");
             const int result = MessageBoxW(hwnd_, text.c_str(),
-                                           L"VoiceStick Cloud needs attention",
+                                           L"VoiceStick Cloud 需要处理",
                                            MB_ICONINFORMATION | MB_YESNO | MB_DEFBUTTON1);
             if (result == IDYES) {
                 const auto wide_url = Utf16(url);
@@ -705,7 +905,10 @@ LRESULT Win32App::HandleMessage(UINT message, WPARAM w_param, LPARAM l_param) {
             return 0;
         }
         if (w_param == kButtonGestureTimer) {
-            if (coordinator_) coordinator_->PollButtonGestures();
+            if (coordinator_) {
+                coordinator_->PollButtonGestures();
+                coordinator_->PollForeground();
+            }
             return 0;
         }
         break;
@@ -719,14 +922,6 @@ LRESULT Win32App::HandleMessage(UINT message, WPARAM w_param, LPARAM l_param) {
             return 0;
         case kMenuCheckAppUpdates:
             win_sparkle_check_update_with_ui();
-            return 0;
-        case kMenuHoldToTalk:
-            config_.interaction_mode = InteractionMode::kHoldToTalk;
-            SaveInputOptions();
-            return 0;
-        case kMenuClickToTalk:
-            config_.interaction_mode = InteractionMode::kClickToTalk;
-            SaveInputOptions();
             return 0;
         case kMenuAutoEnter:
             config_.auto_enter = !config_.auto_enter;
@@ -759,7 +954,7 @@ LRESULT Win32App::HandleMessage(UINT message, WPARAM w_param, LPARAM l_param) {
                     if (coordinator_) coordinator_->SetSendConfirmationDuration(duration);
                 } catch (const std::exception& error) {
                     LogLine(std::string("Confirmation setting save failed: ") + error.what());
-                    SetStatus("Input save failed");
+                    SetStatus("输入设置保存失败");
                 }
             } else if (cmd >= kMenuForgetBase && cmd <= kMenuForgetEnd) {
                 std::size_t index = cmd - kMenuForgetBase;
@@ -777,7 +972,7 @@ LRESULT Win32App::HandleMessage(UINT message, WPARAM w_param, LPARAM l_param) {
                         LogLine("Forgot device VS-" + device_id);
                     } catch (const std::exception& error) {
                         LogLine(std::string("Device removal failed: ") + error.what());
-                        SetStatus("Device removal failed");
+                        SetStatus("移除设备失败");
                     }
                 }
             } else if (cmd >= kMenuUpdateFirmwareBase && cmd <= kMenuUpdateFirmwareEnd) {
@@ -793,6 +988,21 @@ LRESULT Win32App::HandleMessage(UINT message, WPARAM w_param, LPARAM l_param) {
                 const std::size_t index = cmd - kMenuCheckFirmwareBase;
                 if (index < paired_device_ids_.size()) {
                     CheckDeviceFirmwareUpdates(paired_device_ids_[index]);
+                }
+            } else if (cmd >= kMenuLocalFirmwareUpdateBase && cmd <= kMenuLocalFirmwareUpdateEnd) {
+                const std::size_t index = cmd - kMenuLocalFirmwareUpdateBase;
+                if (index < paired_device_ids_.size()) {
+                    StartFirmwareUpdateFromFile(paired_device_ids_[index]);
+                }
+            } else if (cmd >= kMenuWifiSetupBase && cmd <= kMenuWifiSetupEnd) {
+                const std::size_t index = cmd - kMenuWifiSetupBase;
+                if (index < paired_device_ids_.size()) {
+                    ShowWifiDialog(paired_device_ids_[index]);
+                }
+            } else if (cmd >= kMenuWifiFirmwareUpdateBase && cmd <= kMenuWifiFirmwareUpdateEnd) {
+                const std::size_t index = cmd - kMenuWifiFirmwareUpdateBase;
+                if (index < paired_device_ids_.size()) {
+                    StartWifiFirmwareUpdate(paired_device_ids_[index]);
                 }
             } else if (cmd >= kMenuThemeColorBase && cmd <= kMenuThemeColorEnd) {
                 const std::size_t offset = cmd - kMenuThemeColorBase;
@@ -842,6 +1052,11 @@ LRESULT Win32App::HandleMessage(UINT message, WPARAM w_param, LPARAM l_param) {
         KillTimer(hwnd_, kButtonGestureTimer);
         updater_window.store(nullptr);
         pair_device_dialog_.reset();
+        if (wifi_dialog_) wifi_dialog_.reset();
+        if (http_server_) {
+            http_server_->Stop();
+            http_server_.reset();
+        }
         ble_central_ = nullptr;
         coordinator_.reset();
         PostQuitMessage(0);
@@ -900,6 +1115,9 @@ bool Win32App::CreateWindowInternal() {
     overlay_->on_cancel_confirmation = [this] {
         if (coordinator_) coordinator_->DismissPendingConfirmation();
     };
+    overlay_->on_draft_edited = [this](std::string text) {
+        if (coordinator_) coordinator_->OnConfirmationDraftEdited(std::move(text));
+    };
     LogLine("Creating subtitle window object");
     subtitles_ = std::make_unique<SubtitleWindow>(instance_, hwnd_);
     return true;
@@ -918,7 +1136,7 @@ void Win32App::AddTrayIcon() {
         LR_DEFAULTCOLOR | LR_SHARED));
     if (!data.hIcon) data.hIcon = LoadIconW(instance_, MAKEINTRESOURCEW(IDI_VOICESTICK_APP));
     if (!data.hIcon) data.hIcon = LoadIcon(nullptr, IDI_APPLICATION);
-    wcscpy_s(data.szTip, L"VoiceStick - Not connected");
+    wcscpy_s(data.szTip, L"VoiceStick - 未连接");
     if (!Shell_NotifyIconW(NIM_ADD, &data)) {
         LogLine("Shell_NotifyIcon NIM_ADD failed: " + std::to_string(GetLastError()));
         return;
@@ -942,12 +1160,12 @@ void Win32App::RemoveTrayIcon() {
 
 void Win32App::ShowTrayMenu() {
     HMENU menu = CreatePopupMenu();
-    if (has_recoverable_input_) AppendMenuW(menu, MF_STRING, kMenuRestore, L"Restore Last Input");
-    AppendMenuW(menu, MF_STRING, kMenuPairScan, L"Pair Device...");
+    if (has_recoverable_input_) AppendMenuW(menu, MF_STRING, kMenuRestore, L"恢复上次输入");
+    AppendMenuW(menu, MF_STRING, kMenuPairScan, L"配对设备…");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
 
     if (paired_device_ids_.empty() && connected_devices_.empty()) {
-        AppendMenuW(menu, MF_STRING | MF_DISABLED, 0, L"No paired VoiceStick devices");
+        AppendMenuW(menu, MF_STRING | MF_DISABLED, 0, L"没有已配对的 VoiceStick 设备");
     }
 
     auto find_connected = [&](const std::string& id) -> const ConnectedDevice* {
@@ -967,12 +1185,12 @@ void Win32App::ShowTrayMenu() {
         HMENU submenu = CreatePopupMenu();
 
         // Status
-        const wchar_t* status_text = connected ? L"Connected" :
-            (reconnecting_devices_.contains(id) ? L"Reconnecting..." : L"Scanning...");
+        const wchar_t* status_text = connected ? L"已连接" :
+            (reconnecting_devices_.contains(id) ? L"正在重新连接…" : L"正在扫描…");
         AppendMenuW(submenu, MF_STRING | MF_DISABLED, 0, status_text);
         if (const auto battery = battery_status_by_device_id_.find(id);
             connected && battery != battery_status_by_device_id_.end()) {
-            const auto text = L"Battery " + BatteryStatusText(battery->second);
+            const auto text = L"电量 " + BatteryStatusText(battery->second);
             AppendMenuW(submenu, MF_STRING | MF_DISABLED, 0, text.c_str());
         }
 
@@ -1002,7 +1220,7 @@ void Win32App::ShowTrayMenu() {
                 kMenuThemeColorBase + static_cast<UINT>(i * kMenuOptionsPerDevice + color_index),
                 Utf16(OverlayThemeColorDisplayName(color)).c_str());
         }
-        AppendMenuW(submenu, MF_POPUP, reinterpret_cast<UINT_PTR>(theme_menu), L"Theme Color");
+        AppendMenuW(submenu, MF_POPUP, reinterpret_cast<UINT_PTR>(theme_menu), L"主题颜色");
 
         HMENU position_menu = CreatePopupMenu();
         const auto position_it = config_.device_overlay_positions.find(id);
@@ -1019,7 +1237,7 @@ void Win32App::ShowTrayMenu() {
                 kMenuOverlayPositionBase + static_cast<UINT>(i * kMenuOptionsPerDevice + position_index),
                 Utf16(OverlayPositionDisplayName(position)).c_str());
         }
-        AppendMenuW(submenu, MF_POPUP, reinterpret_cast<UINT_PTR>(position_menu), L"Overlay Position");
+        AppendMenuW(submenu, MF_POPUP, reinterpret_cast<UINT_PTR>(position_menu), L"浮窗位置");
 
         HMENU translation_menu = CreatePopupMenu();
         const auto current_profile = config_.OutputProfileForDevice(id);
@@ -1027,102 +1245,104 @@ void Win32App::ShowTrayMenu() {
             translation_menu,
             MF_STRING | (current_profile.transform == TextTransform::kOriginal ? MF_CHECKED : 0),
             kMenuTranslationBase + static_cast<UINT>(i * kMenuTranslationsPerDevice),
-            L"Original");
+            L"原文");
         AppendMenuW(translation_menu,
                     MF_STRING | (current_profile.transform == TextTransform::kRefine ? MF_CHECKED : 0),
                     kMenuTranslationBase + static_cast<UINT>((i + 1) * kMenuTranslationsPerDevice - 1),
-                    L"Refine");
+                    L"润色");
         AppendMenuW(translation_menu, MF_SEPARATOR, 0, nullptr);
         for (std::size_t target_index = 0; target_index < std::size(kTranslationTargets); ++target_index) {
             const auto& target = kTranslationTargets[target_index];
             const auto checked = current_profile.transform == TextTransform::kTranslate &&
                                  current_profile.translation_target == target.code;
-            auto title = std::wstring(L"Translate to ") + target.name;
+            auto title = std::wstring(L"翻译为 ") + target.name;
             AppendMenuW(
                 translation_menu,
                 MF_STRING | (checked ? MF_CHECKED : 0),
                 kMenuTranslationBase + static_cast<UINT>(i * kMenuTranslationsPerDevice + target_index + 1),
                 title.c_str());
         }
-        AppendMenuW(submenu, MF_POPUP, reinterpret_cast<UINT_PTR>(translation_menu), L"Text Output");
+        AppendMenuW(submenu, MF_POPUP, reinterpret_cast<UINT_PTR>(translation_menu), L"文字输出");
 
         AppendMenuW(submenu, MF_SEPARATOR, 0, nullptr);
         const auto identity_text = FirmwareIdentityText(hardware, firmware_version);
         AppendMenuW(submenu, MF_STRING | MF_DISABLED, 0, identity_text.c_str());
         const auto* firmware = firmware_it == firmware_info_map_.end() ? nullptr : &firmware_it->second;
         if (firmware && firmware->requires_input_firmware) {
-            AppendMenuW(submenu, MF_STRING | MF_DISABLED, 0, L"Firmware Update Required for Voice Input");
+            AppendMenuW(submenu, MF_STRING | MF_DISABLED, 0, L"语音输入需要更新固件");
         }
         if (manual_firmware_check_device_ == id || (firmware && firmware->is_checking)) {
-            AppendMenuW(submenu, MF_STRING | MF_DISABLED, 0, L"Checking for Firmware Updates...");
+            AppendMenuW(submenu, MF_STRING | MF_DISABLED, 0, L"正在检查固件更新…");
         } else if (firmware && firmware->update_available) {
-            const auto update_action = L"Update to " + Utf16(firmware->latest_version) + L"...";
+            const auto update_action = L"更新到 " + Utf16(firmware->latest_version) + L"…";
             AppendMenuW(submenu, MF_STRING, kMenuUpdateFirmwareBase + static_cast<UINT>(i), update_action.c_str());
         } else {
             AppendMenuW(submenu, manual_firmware_check_device_ ? (MF_STRING | MF_DISABLED) : MF_STRING,
-                        kMenuCheckFirmwareBase + static_cast<UINT>(i), L"Check for Firmware Updates...");
+                        kMenuCheckFirmwareBase + static_cast<UINT>(i), L"检查固件更新…");
             if (firmware && !firmware->required_app_version.empty()) {
-                AppendMenuW(submenu, MF_STRING | MF_DISABLED, 0, L"Update VoiceStick First");
+                AppendMenuW(submenu, MF_STRING | MF_DISABLED, 0, L"请先更新 VoiceStick");
             } else if (firmware && !firmware->error_message.empty()) {
-                AppendMenuW(submenu, MF_STRING | MF_DISABLED, 0, L"Firmware Check Failed");
+                AppendMenuW(submenu, MF_STRING | MF_DISABLED, 0, L"固件检查失败");
             }
+        }
+        const bool local_update_available = connected && connected->supports_firmware_update;
+        AppendMenuW(submenu,
+                    MF_STRING | (local_update_available ? 0 : MF_DISABLED),
+                    kMenuLocalFirmwareUpdateBase + static_cast<UINT>(i),
+                    L"从本地固件文件更新…");
+        AppendMenuW(submenu, connected ? MF_STRING : (MF_STRING | MF_DISABLED),
+                    kMenuWifiSetupBase + static_cast<UINT>(i), L"WiFi 配网…");
+        if (local_update_available) {
+            AppendMenuW(submenu, MF_STRING,
+                        kMenuWifiFirmwareUpdateBase + static_cast<UINT>(i),
+                        L"通过 WiFi 更新固件…");
         }
 
         AppendMenuW(submenu, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(submenu, MF_STRING, kMenuForgetBase + static_cast<UINT>(i),
-                    L"Forget This Device");
+                    L"忘记此设备");
 
         AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(submenu), Utf16(title).c_str());
     }
 
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    HMENU interaction_menu = CreatePopupMenu();
-    AppendMenuW(interaction_menu,
-                MF_STRING | (config_.interaction_mode == InteractionMode::kHoldToTalk ? MF_CHECKED : 0),
-                kMenuHoldToTalk,
-                L"Hold to Talk");
-    AppendMenuW(interaction_menu,
-                MF_STRING | (config_.interaction_mode == InteractionMode::kClickToTalk ? MF_CHECKED : 0),
-                kMenuClickToTalk,
-                L"Click to Talk");
-    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(interaction_menu), L"Interaction");
 
     HMENU output_menu = CreatePopupMenu();
     AppendMenuW(output_menu,
                 MF_STRING | (config_.default_output_profile.target == OutputTarget::kFocusedApp ? MF_CHECKED : 0),
                 kMenuOutputFocusedApp,
-                L"Focused App");
+                L"当前应用");
     AppendMenuW(output_menu,
                 MF_STRING | (config_.default_output_profile.target == OutputTarget::kSubtitle ? MF_CHECKED : 0),
                 kMenuOutputSubtitle,
-                L"Subtitle");
-    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(output_menu), L"Output");
+                L"字幕");
+    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(output_menu), L"输出方式");
 
     HMENU confirmation_menu = CreatePopupMenu();
     for (UINT index = 0; index < std::size(AppConfig::send_confirmation_options_ms); ++index) {
         const int duration = AppConfig::send_confirmation_options_ms[index];
         std::wstring label;
         if (duration == 0) {
-            label = L"Immediately";
+            label = L"立即";
         } else if (duration < 0) {
-            label = L"Manual";
+            label = L"手动";
         } else {
-            label = std::to_wstring(duration / 1000) + (duration == 1000 ? L" second" : L" seconds");
+            label = std::to_wstring(duration / 1000) + L" 秒";
         }
         AppendMenuW(confirmation_menu, MF_STRING | (duration == config_.send_confirmation_ms ? MF_CHECKED : 0),
                     kMenuConfirmationBase + index, label.c_str());
     }
-    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(confirmation_menu), L"Send Confirmation");
+    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(confirmation_menu), L"发送确认");
 
     AppendMenuW(menu,
                 MF_STRING | (config_.auto_enter ? MF_CHECKED : 0),
                 kMenuAutoEnter,
-                L"Press Return After Paste");
+                L"粘贴后按回车");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING, kMenuSettings, L"Settings...");
-    AppendMenuW(menu, MF_STRING, kMenuCheckAppUpdates, L"Check for App Updates...");
+    AppendMenuW(menu, MF_STRING, kMenuSettings, L"设置…");
+    AppendMenuW(menu, MF_STRING, kMenuCheckAppUpdates, L"检查应用更新…");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING, kMenuQuit, L"Quit");
+    AppendMenuW(menu, MF_STRING, kMenuQuit, L"退出");
     POINT point{};
     GetCursorPos(&point);
     SetForegroundWindow(hwnd_);
@@ -1139,7 +1359,7 @@ void Win32App::SaveInputOptions() {
         LogLine("Input options saved");
     } catch (const std::exception& error) {
         LogLine(std::string("Input options save failed: ") + error.what());
-        SetStatus("Input save failed");
+        SetStatus("输入设置保存失败");
     }
 }
 
@@ -1155,7 +1375,7 @@ void Win32App::SaveDeviceThemeColor(const std::string& device_id, OverlayThemeCo
         LogLine("Theme color saved VS-" + device_id + "=" + OverlayThemeColorName(color));
     } catch (const std::exception& error) {
         LogLine(std::string("Theme color save failed: ") + error.what());
-        SetStatus("Theme save failed");
+        SetStatus("主题颜色保存失败");
     }
 }
 
@@ -1171,7 +1391,7 @@ void Win32App::SaveDeviceOverlayPosition(const std::string& device_id, OverlayPo
         LogLine("Overlay position saved VS-" + device_id + "=" + OverlayPositionName(position));
     } catch (const std::exception& error) {
         LogLine(std::string("Overlay position save failed: ") + error.what());
-        SetStatus("Position save failed");
+        SetStatus("浮窗位置保存失败");
     }
 }
 
@@ -1192,7 +1412,7 @@ void Win32App::SaveDeviceOutputProfile(const std::string& device_id, OutputProfi
                 TextTransformName(profile.transform) + ":" + profile.translation_target);
     } catch (const std::exception& error) {
         LogLine(std::string("Output profile save failed: ") + error.what());
-        SetStatus("Output save failed");
+        SetStatus("输出设置保存失败");
     }
 }
 
@@ -1222,7 +1442,7 @@ void Win32App::RebuildTooltip() {
     data.uID = kTrayIconId;
     data.uFlags = NIF_TIP | NIF_SHOWTIP;
     auto tip = Utf16(std::string("VoiceStick - ") +
-                     (connected_devices_.empty() ? "Not connected" : "Connected"));
+                     (connected_devices_.empty() ? "未连接" : "已连接"));
     if (connected_devices_.size() == 1) {
         const auto battery = battery_status_by_device_id_.find(connected_devices_.front().id);
         if (battery != battery_status_by_device_id_.end()) tip += L" - " + BatteryStatusText(battery->second);
@@ -1320,13 +1540,13 @@ void Win32App::CheckDeviceFirmwareUpdates(std::string device_id) {
                 std::wstring message;
                 UINT icon = MB_ICONINFORMATION;
                 if (!result.error_message.empty()) {
-                    title = L"Firmware update check failed";
+                    title = L"固件更新检查失败";
                     message = Utf16(result.error_message);
                     icon = MB_ICONWARNING;
                 } else {
-                    message = L"VS-" + Utf16(device_id) + L" is running firmware " + Utf16(result.current_version) +
-                              L". The latest firmware is " + Utf16(result.latest_version) + L".";
-                    title = L"No newer firmware available";
+                    message = L"VS-" + Utf16(device_id) + L" 当前运行固件 " + Utf16(result.current_version) +
+                              L"，最新固件为 " + Utf16(result.latest_version) + L"。";
+                    title = L"没有更新的固件";
                 }
                 MessageBoxW(hwnd_, message.c_str(), title, MB_OK | icon | MB_SETFOREGROUND);
             }
@@ -1349,20 +1569,34 @@ void Win32App::StartFirmwareUpdate(const std::string& device_id, std::string_vie
         ShowAppUpdateRequiredForFirmware(firmware.required_app_version);
         return;
     }
-    if (!firmware.update_available || firmware.is_checking || !firmware.error_message.empty()) return;
+    if (firmware.is_checking || !firmware.error_message.empty()) return;
+    bool allow_same_or_older = false;
+    if (!firmware.update_available) {
+        /* No newer version on the server. Offer a forced re-flash (same version or
+         * downgrade) — useful during development / recovery. */
+        const std::wstring q =
+            L"设备当前固件 " + Utf16(firmware.current_version) + L"，服务器版本 " +
+            Utf16(firmware.latest_version) + L"，没有可用的更新。\n\n"
+            L"是否强制从服务器重新刷写同版本/降级固件？\n（仅建议开发或自救时使用）";
+        if (MessageBoxW(hwnd_, q.c_str(), L"强制更新固件",
+                        MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2 | MB_SETFOREGROUND) != IDYES) {
+            return;
+        }
+        allow_same_or_older = true;
+    }
     if (const auto* unavailable = FirmwareUpdateUnavailableReason(device_id, firmware)) {
-        MessageBoxW(hwnd_, unavailable, L"Firmware update unavailable", MB_OK | MB_ICONINFORMATION);
+        MessageBoxW(hwnd_, unavailable, L"无法进行固件更新", MB_OK | MB_ICONINFORMATION);
         return;
     }
     firmware_update_dialog_ = std::make_unique<FirmwareUpdateDialog>(
-        instance_, hwnd_, firmware.latest_version);
+        instance_, hwnd_, "正在下载 OTA 固件 " + firmware.latest_version + "…");
     firmware_update_dialog_->on_cancel = [this] {
         if (coordinator_) coordinator_->CancelFirmwareUpdate();
     };
     firmware_update_dialog_->on_open_web_flasher = [this] {
         if (reinterpret_cast<INT_PTR>(ShellExecuteW(hwnd_, L"open", kWebFlasherUrl, nullptr, nullptr, SW_SHOWNORMAL)) <= 32) {
-            const auto error = std::wstring(L"Could not open the VoiceStick web flasher.\n\n") + kWebFlasherUrl;
-            MessageBoxW(hwnd_, error.c_str(), L"Firmware update failed", MB_ICONWARNING | MB_OK | MB_SETFOREGROUND);
+            const auto error = std::wstring(L"无法打开 VoiceStick 网页烧录器。\n\n") + kWebFlasherUrl;
+            MessageBoxW(hwnd_, error.c_str(), L"固件更新失败", MB_ICONWARNING | MB_OK | MB_SETFOREGROUND);
         }
     };
     firmware_update_dialog_->Show();
@@ -1377,8 +1611,236 @@ void Win32App::StartFirmwareUpdate(const std::string& device_id, std::string_vie
             DispatchToUi([this, success, message] {
                 if (firmware_update_dialog_) firmware_update_dialog_->Finish(success, message);
                 if (success) {
-                    ShowNotification("VoiceStick firmware updated",
-                                     "The device is rebooting into the new firmware.");
+                    ShowNotification("VoiceStick 固件已更新",
+                                     "设备正在重启并进入新固件。");
+                }
+            });
+        },
+        allow_same_or_older);
+}
+
+void Win32App::StartFirmwareUpdateFromFile(const std::string& device_id) {
+    if (!coordinator_ || is_shutting_down_) return;
+    if (firmware_update_dialog_ && IsWindowVisible(firmware_update_dialog_->hwnd())) {
+        firmware_update_dialog_->Show();
+        return;
+    }
+    const auto connected = std::ranges::find(connected_devices_, device_id, &ConnectedDevice::id);
+    if (connected == connected_devices_.end()) {
+        MessageBoxW(hwnd_, L"请先连接此设备，再从本地固件文件更新。", L"无法更新固件",
+                    MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND);
+        return;
+    }
+    if (!connected->supports_firmware_update) {
+        MessageBoxW(hwnd_, L"当前蓝牙连接不支持固件更新。", L"无法更新固件",
+                    MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND);
+        return;
+    }
+    const auto path = ChooseLocalFirmwareFile(hwnd_);
+    if (!path) return;
+    LocalFirmwareImage image;
+    std::string error;
+    if (!ReadLocalFirmwareImage(*path, image, error)) {
+        const auto detail = Utf16(error);
+        MessageBoxW(hwnd_, detail.c_str(), L"无法读取固件文件",
+                    MB_OK | MB_ICONWARNING | MB_SETFOREGROUND);
+        return;
+    }
+    const auto info_it = device_info_map_.find(device_id);
+    const std::string hardware =
+        info_it != device_info_map_.end() ? info_it->second.hardware : std::string{};
+    const std::uint16_t expected_chip = ExpectedChipIdForHardware(hardware);
+    if (expected_chip != 0 && image.chip_id != expected_chip) {
+        const auto message = L"所选固件是 " + ChipName(image.chip_id) +
+                             L" 镜像，当前设备是 " + ChipName(expected_chip) +
+                             L"。\n\n请选择与设备型号匹配的固件，不能跨芯片型号烧录。";
+        MessageBoxW(hwnd_, message.c_str(), L"固件型号不匹配",
+                    MB_OK | MB_ICONWARNING | MB_SETFOREGROUND);
+        return;
+    }
+    const auto file_name = Utf8FromWide(FileNameFromPath(*path));
+    std::wstring message = L"将从本地文件向 VS-" + Utf16(device_id) + L" 写入固件";
+    if (!image.version.empty()) message += L" " + Utf16(image.version);
+    message += L"（" + std::to_wstring(image.bytes.size() / 1024) + L" KiB）。\n\n"
+               L"请确认该固件与当前设备型号匹配，StickS3 与 Magiclick 2P5 的固件不能混用。\n\n"
+               L"更新期间请保持设备连接和供电，不要关闭 VoiceStick 或本应用。\n\n继续吗？";
+    if (MessageBoxW(hwnd_, message.c_str(), L"从本地固件更新",
+                    MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2 | MB_SETFOREGROUND) != IDYES) {
+        return;
+    }
+
+    firmware_update_dialog_ = std::make_unique<FirmwareUpdateDialog>(
+        instance_, hwnd_, "正在读取本地固件 " + file_name + "…");
+    firmware_update_dialog_->on_cancel = [this] {
+        if (coordinator_) coordinator_->CancelFirmwareUpdate();
+    };
+    firmware_update_dialog_->on_open_web_flasher = [this] {
+        if (reinterpret_cast<INT_PTR>(ShellExecuteW(hwnd_, L"open", kWebFlasherUrl, nullptr, nullptr, SW_SHOWNORMAL)) <= 32) {
+            const auto error = std::wstring(L"无法打开 VoiceStick 网页烧录器。\n\n") + kWebFlasherUrl;
+            MessageBoxW(hwnd_, error.c_str(), L"固件更新失败", MB_ICONWARNING | MB_OK | MB_SETFOREGROUND);
+        }
+    };
+    firmware_update_dialog_->Show();
+    coordinator_->UpdateFirmwareFromFile(
+        device_id,
+        std::move(image.bytes),
+        [this](FirmwareUpdateProgress progress) {
+            DispatchToUi([this, progress] {
+                if (firmware_update_dialog_) firmware_update_dialog_->UpdateProgress(progress);
+            });
+        },
+        [this](bool success, std::string message) {
+            DispatchToUi([this, success, message] {
+                if (firmware_update_dialog_) firmware_update_dialog_->Finish(success, message);
+                if (success) {
+                    ShowNotification("VoiceStick 固件已更新",
+                                     "设备正在重启并进入新固件。");
+                }
+            });
+        });
+}
+
+void Win32App::ShowWifiDialog(const std::string& device_id) {
+    if (!ble_central_) return;
+    if (wifi_dialog_) {
+        if (wifi_dialog_->hwnd()) {
+            wifi_dialog_->Show();
+            return;
+        }
+        wifi_dialog_.reset();
+    }
+    auto dialog = std::make_shared<WifiDialog>(instance_, hwnd_, ble_central_, device_id);
+    std::weak_ptr<WifiDialog> weak = dialog;
+    wifi_dialog_ = dialog;
+    dialog->on_close = [this, weak] {
+        PostToUi([this, weak] {
+            auto current = weak.lock();
+            if (current && wifi_dialog_.get() == current.get()) {
+                wifi_dialog_.reset();
+            }
+        });
+    };
+    dialog->Show();
+}
+
+void Win32App::StartWifiFirmwareUpdate(const std::string& device_id) {
+    if (!coordinator_ || is_shutting_down_) return;
+    if (firmware_update_dialog_ && IsWindowVisible(firmware_update_dialog_->hwnd())) {
+        firmware_update_dialog_->Show();
+        return;
+    }
+    const auto connected = std::ranges::find(connected_devices_, device_id, &ConnectedDevice::id);
+    if (connected == connected_devices_.end()) {
+        MessageBoxW(hwnd_, L"请先连接此设备，再通过 WiFi 更新固件。", L"无法更新固件",
+                    MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND);
+        return;
+    }
+    if (!connected->supports_firmware_update) {
+        MessageBoxW(hwnd_, L"当前连接不支持固件更新。", L"无法更新固件",
+                    MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND);
+        return;
+    }
+    const auto path = ChooseLocalFirmwareFile(hwnd_);
+    if (!path) return;
+    LocalFirmwareImage image;
+    std::string error;
+    if (!ReadLocalFirmwareImage(*path, image, error)) {
+        const auto detail = Utf16(error);
+        MessageBoxW(hwnd_, detail.c_str(), L"无法读取固件文件",
+                    MB_OK | MB_ICONWARNING | MB_SETFOREGROUND);
+        return;
+    }
+    const auto info_it = device_info_map_.find(device_id);
+    const std::string hardware =
+        info_it != device_info_map_.end() ? info_it->second.hardware : std::string{};
+    const std::uint16_t expected_chip = ExpectedChipIdForHardware(hardware);
+    if (expected_chip != 0 && image.chip_id != expected_chip) {
+        const auto message = L"所选固件是 " + ChipName(image.chip_id) +
+                             L" 镜像，当前设备是 " + ChipName(expected_chip) +
+                             L"。\n\n请选择与设备型号匹配的固件，不能跨芯片型号烧录。";
+        MessageBoxW(hwnd_, message.c_str(), L"固件型号不匹配",
+                    MB_OK | MB_ICONWARNING | MB_SETFOREGROUND);
+        return;
+    }
+    const std::string sha256 = Sha256Hex(image.bytes);
+    if (sha256.empty()) {
+        MessageBoxW(hwnd_, L"无法计算固件的 SHA-256 校验值。", L"无法通过 WiFi 更新固件",
+                    MB_OK | MB_ICONWARNING | MB_SETFOREGROUND);
+        return;
+    }
+    std::wstring temp_path;
+    if (!WriteTempFirmware(image.bytes, &temp_path)) {
+        MessageBoxW(hwnd_, L"无法写入临时固件文件。", L"无法通过 WiFi 更新固件",
+                    MB_OK | MB_ICONWARNING | MB_SETFOREGROUND);
+        return;
+    }
+    if (http_server_) {
+        http_server_->Stop();
+        http_server_.reset();
+    }
+    auto server = std::make_unique<LocalHttpServer>();
+    std::string url;
+    std::string start_error;
+    const bool started = server->Start(temp_path, &url, &start_error);
+    // The server holds the image in memory; the temp file is no longer needed.
+    DeleteFileW(temp_path.c_str());
+    if (!started) {
+        const auto detail = Utf16(start_error.empty() ? "无法启动本地 HTTP 文件服务。" : start_error);
+        MessageBoxW(hwnd_, detail.c_str(), L"无法通过 WiFi 更新固件",
+                    MB_OK | MB_ICONWARNING | MB_SETFOREGROUND);
+        return;
+    }
+    http_server_ = std::move(server);
+
+    std::wstring message = L"将通过 WiFi 向 VS-" + Utf16(device_id) + L" 写入固件";
+    if (!image.version.empty()) message += L" " + Utf16(image.version);
+    message += L"（" + std::to_wstring(image.bytes.size() / 1024) + L" KiB）。\n\n"
+               L"设备需要与电脑连接同一个局域网。如果 Windows 防火墙弹出提示，请允许访问“专用网络”。\n\n"
+               L"更新期间请保持设备供电，不要关闭 VoiceStick 或本应用。\n\n继续吗？";
+    if (MessageBoxW(hwnd_, message.c_str(), L"通过 WiFi 更新固件",
+                    MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2 | MB_SETFOREGROUND) != IDYES) {
+        http_server_->Stop();
+        http_server_.reset();
+        return;
+    }
+
+    const std::uint32_t image_size = static_cast<std::uint32_t>(image.bytes.size());
+    firmware_update_dialog_ = std::make_unique<FirmwareUpdateDialog>(
+        instance_, hwnd_, "正在通过 WiFi 准备更新…");
+    firmware_update_dialog_->SetTransportLabel(L"WiFi");
+    firmware_update_dialog_->on_cancel = [this] {
+        if (coordinator_) coordinator_->CancelFirmwareUpdate();
+    };
+    firmware_update_dialog_->on_open_web_flasher = [this] {
+        if (reinterpret_cast<INT_PTR>(ShellExecuteW(hwnd_, L"open", kWebFlasherUrl, nullptr, nullptr, SW_SHOWNORMAL)) <= 32) {
+            const auto open_error = std::wstring(L"无法打开 VoiceStick 网页烧录器。\n\n") + kWebFlasherUrl;
+            MessageBoxW(hwnd_, open_error.c_str(), L"固件更新失败", MB_ICONWARNING | MB_OK | MB_SETFOREGROUND);
+        }
+    };
+    firmware_update_dialog_->Show();
+    /* A WiFi update runs on the device after the RPC starts and cannot be
+       cancelled mid-transfer, so do not offer a cancel button that would lie. */
+    firmware_update_dialog_->SetCancelEnabled(false);
+    coordinator_->UpdateFirmwareOverWifi(
+        device_id,
+        url,
+        sha256,
+        image_size,
+        [this](FirmwareUpdateProgress progress) {
+            DispatchToUi([this, progress] {
+                if (firmware_update_dialog_) firmware_update_dialog_->UpdateProgress(progress);
+            });
+        },
+        [this](bool success, std::string message) {
+            DispatchToUi([this, success, message] {
+                if (http_server_) {
+                    http_server_->Stop();
+                    http_server_.reset();
+                }
+                if (firmware_update_dialog_) firmware_update_dialog_->Finish(success, message);
+                if (success) {
+                    ShowNotification("VoiceStick 固件已更新",
+                                     "设备正在重启并进入新固件。");
                 }
             });
         });

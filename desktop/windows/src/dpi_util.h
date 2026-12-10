@@ -43,11 +43,17 @@ inline RECT GetWorkAreaForWindow(HWND hwnd) {
 inline HFONT CreateUiFont(UINT dpi) {
     NONCLIENTMETRICSW metrics{};
     metrics.cbSize = sizeof(metrics);
+    // The UI is localized to Simplified Chinese; keep the system size and weight
+    // but use a font that covers the Chinese glyphs consistently on Windows 10/11.
+    auto make_font = [](NONCLIENTMETRICSW& m) -> HFONT {
+        lstrcpynW(m.lfMessageFont.lfFaceName, L"Microsoft YaHei UI", LF_FACESIZE);
+        return CreateFontIndirectW(&m.lfMessageFont);
+    };
     if (SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(metrics), &metrics, 0, dpi)) {
-        return CreateFontIndirectW(&metrics.lfMessageFont);
+        return make_font(metrics);
     }
     if (SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(metrics), &metrics, 0)) {
-        return CreateFontIndirectW(&metrics.lfMessageFont);
+        return make_font(metrics);
     }
     return reinterpret_cast<HFONT>(GetStockObject(DEFAULT_GUI_FONT));
 }

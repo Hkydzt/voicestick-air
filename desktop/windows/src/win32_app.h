@@ -7,8 +7,10 @@
 #include "overlay_window.h"
 #include "pair_device_dialog.h"
 #include "settings_dialog.h"
+#include "http_server.h"
 #include "subtitle_window.h"
 #include "voice_stick_coordinator.h"
+#include "wifi_dialog.h"
 
 #include <Windows.h>
 
@@ -75,6 +77,9 @@ private:
     void SaveDeviceOutputProfile(const std::string& device_id, OutputProfile profile);
     void ApplyOverlayStyle(const std::optional<std::string>& device_id);
     void StartFirmwareUpdate(const std::string& device_id, std::string_view expected_version);
+    void StartFirmwareUpdateFromFile(const std::string& device_id);
+    void ShowWifiDialog(const std::string& device_id);
+    void StartWifiFirmwareUpdate(const std::string& device_id);
     void CheckDeviceFirmwareUpdates(std::string device_id);
     void CheckFirmwareReminders();
     bool RecordFirmwareReminder(const std::string& device_key, const std::string& version);
@@ -101,6 +106,8 @@ private:
     std::shared_ptr<PairDeviceDialog> pair_device_dialog_;
     std::unique_ptr<SettingsDialog> settings_dialog_;
     std::unique_ptr<FirmwareUpdateDialog> firmware_update_dialog_;
+    std::shared_ptr<WifiDialog> wifi_dialog_;
+    std::unique_ptr<LocalHttpServer> http_server_;
     std::unique_ptr<OverlayWindow> overlay_;
     std::unique_ptr<SubtitleWindow> subtitles_;
     class BleCentralWin* ble_central_ = nullptr;

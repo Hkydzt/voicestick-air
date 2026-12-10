@@ -1,5 +1,6 @@
 #include "ble_central_win.h"
 
+#include "../../shared/ble_json.h"
 #include "app_config.h"
 #include "ble_protocol.h"
 #include "log.h"
@@ -15,6 +16,7 @@
 #include <chrono>
 #include <optional>
 #include <random>
+#include <thread>
 #include <utility>
 
 namespace voicestick {
@@ -170,10 +172,10 @@ std::optional<bool> AdvertisesPairingWindow(const BluetoothLEAdvertisementReceiv
 }
 
 std::string ScanStartFailureMessage(const winrt::hresult_error& error) {
-    std::string message = "Bluetooth LE scan failed (HRESULT=" + FormatHresult(error.code()) + ")";
+    std::string message = "蓝牙低功耗扫描失败（HRESULT=" + FormatHresult(error.code()) + "）";
     const auto detail = winrt::to_string(error.message());
     if (!detail.empty()) message += ": " + detail;
-    message += ". Turn on Bluetooth in Windows Settings, then restart VoiceStick or update paired devices.";
+    message += "。请在 Windows 设置中打开蓝牙，然后重启 VoiceStick 或更新已配对设备。";
     return message;
 }
 
@@ -360,7 +362,7 @@ void BleCentralWin::UpdatePairedDeviceIds(const std::vector<std::string>& ids) {
     PublishConnections();
     LogBleLine("paired device list updated; restarting scan");
     if (removed_update) {
-        FinishFirmwareUpdate(removed_update, false, "Device was removed during firmware update.");
+        FinishFirmwareUpdate(removed_update, false, "固件更新期间设备被移除。");
     } else {
         StartScan();
     }
@@ -563,6 +565,23 @@ void BleCentralWin::SendAudioRequest(const std::string& id, std::shared_ptr<Devi
         });
 }
 
+void BleCentralWin::SetMouseNet(const std::string& device_id, const std::string& ip, int port) {
+    std::shared_ptr<DeviceSession> session;
+    {
+        std::lock_guard lock(mutex_);
+        auto it = sessions_by_device_id_.find(device_id);
+        if (it == sessions_by_device_id_.end() || !it->second->ready || !it->second->initialized) return;
+        session = it->second;
+    }
+    SendRpc(device_id, session, [ip, port](std::uint32_t rpc_id) {
+        return BleProtocol::RpcMouseNet(rpc_id, ip, port);
+    }, [device_id](std::optional<ControlRpcResponse> resp) {
+        if (!resp) LogBleLine("mouse.net failed VS-" + device_id + " timeout");
+        else if (resp->is_error) LogBleLine("mouse.net failed VS-" + device_id + " code=" + resp->error_code);
+        else LogBleLine("mouse.net ok VS-" + device_id);
+    });
+}
+
 void BleCentralWin::StartImu(const std::string& device_id,
                              const std::string& axes,
                              int rate_hz,
@@ -666,21 +685,21 @@ void BleCentralWin::UpdateFirmware(ByteVector image,
     {
         std::lock_guard lock(mutex_);
         if (firmware_update_session_) {
-            completion(false, "A firmware update is already running.");
+            completion(false, "已有固件更新正在进行。");
             return;
         }
         auto it = sessions_by_device_id_.find(device_id);
         if (shutting_down_ || it == sessions_by_device_id_.end() || !it->second->ready) {
-            completion(false, "No VoiceStick is connected.");
+            completion(false, "没有已连接的 VoiceStick。");
             return;
         }
         session = it->second;
         if (!session->ota_rx_characteristic || !session->ota_state_characteristic) {
-            completion(false, "The connected firmware does not expose BLE OTA.");
+            completion(false, "当前固件不支持蓝牙 OTA 更新。");
             return;
         }
         if (image.size() > 3 * 1024 * 1024) {
-            completion(false, "Firmware image is larger than the OTA partition.");
+            completion(false, "固件镜像超过 OTA 分区容量。");
             return;
         }
         update_session = std::make_shared<FirmwareUpdateSession>();
@@ -721,7 +740,7 @@ void BleCentralWin::CancelFirmwareUpdate() {
                     ? GattWriteOption::WriteWithResponse : GattWriteOption::WriteWithoutResponse);
         } catch (...) {}
     }
-    FinishFirmwareUpdate(update_session, false, "Firmware update cancelled.");
+    FinishFirmwareUpdate(update_session, false, "固件更新已取消。");
 }
 
 void BleCentralWin::CancelPendingConnect(const std::string& device_id) {
@@ -767,7 +786,7 @@ void BleCentralWin::StartScan() {
         PublishConnections();
         if (on_scan_error) on_scan_error(message);
     } catch (...) {
-        const std::string message = "Bluetooth LE scan failed with an unknown error.";
+        const std::string message = "蓝牙低功耗扫描失败，未知错误。";
         LogBleLine("scan start failed: unknown error");
         PublishConnections();
         if (on_scan_error) on_scan_error(message);
@@ -1086,7 +1105,7 @@ winrt::fire_and_forget BleCentralWin::ConnectDeviceAsync(std::uint64_t bluetooth
 
         session->ble_device = co_await open_device(address_type);
         if (!session->ble_device) {
-            fail("Windows could not open the BLE device. Make sure the device is advertising and try again.");
+            fail("Windows 无法打开此蓝牙设备。请确认设备正在广播后重试。");
             co_return;
         }
         LogBleLine("BluetoothLEDevice opened VS-" + device_id +
@@ -1216,7 +1235,7 @@ winrt::fire_and_forget BleCentralWin::ConnectDeviceAsync(std::uint64_t bluetooth
                     co_await WaitMs(kDeviceReopenDelay);
                     session->ble_device = co_await open_device(address_type);
                     if (!session->ble_device) {
-                        fail("Windows could not reopen the BLE device after a transient failure.");
+                        fail("蓝牙连接短暂失败后，Windows 无法重新打开此设备。");
                         co_return;
                     }
                     attach_device_handlers(session);
@@ -1231,14 +1250,12 @@ winrt::fire_and_forget BleCentralWin::ConnectDeviceAsync(std::uint64_t bluetooth
                     continue;
                 }
 
-                std::string hint = " (HRESULT=" + FormatHresult(throw_hresult) + ")";
+                std::string hint = "（HRESULT=" + FormatHresult(throw_hresult) + "）";
                 if (throw_hresult == kErrorBadCommand) {
-                    hint += ". Toggle Bluetooth off and back on from the Windows "
-                            "Action Center to flush the OS GATT cache, then retry. "
-                            "If the device is listed in \"Bluetooth & devices\" "
-                            "settings, remove it first.";
+                    hint += "。请在 Windows 操作中心关闭再打开蓝牙以刷新系统 GATT 缓存，然后重试。"
+                            "如果设备已列在“蓝牙和其他设备”设置中，请先将其移除。";
                 }
-                fail("Windows BLE refused the connection" + hint);
+                fail("Windows 蓝牙拒绝连接" + hint);
                 co_return;
             }
 
@@ -1264,7 +1281,7 @@ winrt::fire_and_forget BleCentralWin::ConnectDeviceAsync(std::uint64_t bluetooth
             }
 
             if (attempt == kServiceDiscoveryAttempts) {
-                fail("VoiceStick service discovery failed after retries (status=" +
+                fail("VoiceStick 服务发现多次重试后失败（状态=" +
                      GattStatusName(status) + ", services=" + std::to_string(count) +
                      "). Toggle Bluetooth off and back on, then try pairing again.");
                 co_return;
@@ -1332,7 +1349,7 @@ winrt::fire_and_forget BleCentralWin::ConnectDeviceAsync(std::uint64_t bluetooth
                    (cache_mode == BluetoothCacheMode::Cached ? "cached" : "uncached") +
                    " status=" + discovery_status);
         if (!characteristics || characteristics.Status() != GattCommunicationStatus::Success) {
-            fail("VoiceStick GATT characteristic discovery failed: " + discovery_status);
+            fail("VoiceStick GATT 特征发现失败：" + discovery_status);
             co_return;
         }
 
@@ -1368,10 +1385,8 @@ winrt::fire_and_forget BleCentralWin::ConnectDeviceAsync(std::uint64_t bluetooth
             }
             if (!authorized_link) {
                 fail(pairing
-                         ? "VS-" + device_id + " did not authorize this PC. Press the main voice "
-                           "button while the device is disconnected, then pair again."
-                         : "Could not verify Bluetooth authorization for VS-" + device_id +
-                           ". VoiceStick will retry the connection.");
+                         ? "VS-" + device_id + " 未授权此电脑。请在设备断开时按主语音键，然后重新配对。"
+                         : "无法验证 VS-" + device_id + " 的蓝牙授权。VoiceStick 将重试连接。");
                 co_return;
             }
         }
@@ -1379,7 +1394,7 @@ winrt::fire_and_forget BleCentralWin::ConnectDeviceAsync(std::uint64_t bluetooth
         // Windows can complete bonding when the encrypted characteristic is
         // read, even after the explicit pairing request returned a failure.
         if (pairing && !system_paired && !session->ble_device.DeviceInformation().Pairing().IsPaired()) {
-            fail("Windows did not finish pairing VS-" + device_id + ". Open the device's pairing window and try again.");
+            fail("Windows 未能完成 VS-" + device_id + " 的配对。请打开设备配对窗口后重试。");
             co_return;
         }
 
@@ -1430,6 +1445,17 @@ winrt::fire_and_forget BleCentralWin::ConnectDeviceAsync(std::uint64_t bluetooth
                 LogBleLine("control notify VS-" + device_id +
                            " len=" + std::to_string(bytes.size()) +
                            " preview=" + PreviewBytes(bytes));
+                if (bytes.size() >= 9 && bytes[0] == BleProtocol::protocol_version &&
+                    bytes[1] == BleProtocol::type_control_mouse) {
+                    const int sub = bytes[4];
+                    const std::int16_t a = static_cast<std::int16_t>(bytes[5] | (bytes[6] << 8));
+                    const std::int16_t b = static_cast<std::int16_t>(bytes[7] | (bytes[8] << 8));
+                    /* Inject directly on the BLE thread to avoid a UI-thread hop
+                     * (extra latency). The mouse pump is thread-safe. */
+                    if (sub == 1) { if (on_mouse_move) on_mouse_move(device_id, a, b); }
+                    else if (sub == 2) { if (on_mouse_wheel) on_mouse_wheel(device_id, a); }
+                    return;
+                }
                 if (bytes.size() >= 4 && bytes[0] == 1 && bytes[1] == 0x10) {
                     if (auto legacy = BleProtocol::ParseLegacyDeviceInfo(bytes)) {
                         if (const auto current = weak_session.lock();
@@ -1806,6 +1832,59 @@ void BleCentralWin::HandleControlMessage(const std::string& device_id,
             if (session->input_stream_id == *ev.stream_id) session->input_stream_id = 0;
         }
         if (on_stream_closed) on_stream_closed(device_id, *ev.stream_id, ev.reason);
+    } else if (ev.event == "wifi.changed") {
+        WifiEvent wifi_event;
+        wifi_event.state = ev.state;
+        wifi_event.ssid = ev.ssid;
+        wifi_event.ip = ev.ip;
+        wifi_event.error_code = ev.error_code;
+        std::function<void(const std::string&, const WifiEvent&)> listener;
+        {
+            std::lock_guard lock(mutex_);
+            listener = wifi_event_listener_;
+        }
+        if (listener) listener(device_id, wifi_event);
+    } else if (ev.event == "ota.progress" && ev.written && ev.size) {
+        std::function<void(FirmwareUpdateProgress)> progress;
+        {
+            std::lock_guard lock(mutex_);
+            if (wifi_firmware_session_ && !wifi_firmware_session_->finished.load()) {
+                progress = wifi_firmware_session_->progress;
+            }
+        }
+        if (progress) {
+            progress(FirmwareUpdateProgress{static_cast<int>(*ev.written),
+                                            static_cast<int>(*ev.size), false});
+        }
+    } else if (ev.event == "ota.done") {
+        FinishWifiUpdate(device_id, true, "设备正在重启并进入新固件。");
+    } else if (ev.event == "ota.error") {
+        std::string message =
+            ev.error_code.empty() ? "设备 WiFi 固件更新失败。" : ev.error_code;
+        LogBleLine("wifi ota error VS-" + device_id + " code=" + message);
+        FinishWifiUpdate(device_id, false, message);
+    } else if (ev.event == "button.gesture") {
+        if (on_button_gesture) on_button_gesture(device_id, ev.button, ev.gesture);
+    } else if (ev.event == "tilt.gesture") {
+        if (on_tilt_gesture) on_tilt_gesture(device_id, ev.gesture);
+    } else if (ev.event == "mouse.next") {
+        if (on_mouse_next) on_mouse_next(device_id);
+    } else if (ev.event == "mouse.prev") {
+        if (on_mouse_prev) on_mouse_prev(device_id);
+    } else if (ev.event == "mouse.confirm") {
+        if (on_mouse_confirm) on_mouse_confirm(device_id);
+    } else if (ev.event == "mouse.down") {
+        if (on_mouse_down) on_mouse_down(device_id);
+    } else if (ev.event == "mouse.up") {
+        if (on_mouse_up) on_mouse_up(device_id);
+    } else if (ev.event == "mouse.wheel") {
+        if (on_mouse_wheel) on_mouse_wheel(device_id, ev.wheel_delta);
+    } else if (ev.event == "mouse.move") {
+        if (on_mouse_move) on_mouse_move(device_id, ev.move_dx, ev.move_dy);
+    } else if (ev.event == "mouse.mode.on") {
+        if (on_mouse_mode) on_mouse_mode(device_id, true);
+    } else if (ev.event == "mouse.mode.off") {
+        if (on_mouse_mode) on_mouse_mode(device_id, false);
     }
 }
 
@@ -1856,7 +1935,7 @@ winrt::fire_and_forget BleCentralWin::UpdateFirmwareAsync(
     std::size_t offset = 0;
     try {
         if (!session || !update_session || !session->ota_rx_characteristic) {
-            FinishFirmwareUpdate(update_session, false, "The connected firmware does not expose BLE OTA.");
+            FinishFirmwareUpdate(update_session, false, "当前固件不支持蓝牙 OTA 更新。");
             co_return;
         }
         if (update_session->finished || shutting_down_) co_return;
@@ -1865,7 +1944,7 @@ winrt::fire_and_forget BleCentralWin::UpdateFirmwareAsync(
         const std::size_t max_pdu = session->max_pdu_size.load();
         constexpr std::size_t packet_overhead = 15;
         if (max_pdu <= packet_overhead) {
-            FinishFirmwareUpdate(update_session, false, "The Bluetooth link cannot carry a firmware packet.");
+            FinishFirmwareUpdate(update_session, false, "蓝牙链路无法传输固件数据包。");
             co_return;
         }
 
@@ -1916,7 +1995,7 @@ winrt::fire_and_forget BleCentralWin::UpdateFirmwareAsync(
         auto status = co_await write_payload(begin);
         if (update_session->finished || shutting_down_) co_return;
         if (status != GattCommunicationStatus::Success) {
-            FinishFirmwareUpdate(update_session, false, "BLE OTA begin failed: " + GattStatusName(status));
+            FinishFirmwareUpdate(update_session, false, "蓝牙 OTA 开始失败：" + GattStatusName(status));
             co_return;
         }
 
@@ -1947,7 +2026,7 @@ winrt::fire_and_forget BleCentralWin::UpdateFirmwareAsync(
                 LogBleLine("OTA write failed VS-" + update_session->device_id +
                            " offset=" + std::to_string(offset) +
                            " status=" + GattStatusName(status));
-                FinishFirmwareUpdate(update_session, false, "BLE OTA write failed at offset " +
+                FinishFirmwareUpdate(update_session, false, "蓝牙 OTA 写入失败，偏移 " +
                                      std::to_string(offset) + ": " + GattStatusName(status));
                 co_return;
             }
@@ -1986,7 +2065,7 @@ winrt::fire_and_forget BleCentralWin::UpdateFirmwareAsync(
         if (status != GattCommunicationStatus::Success) {
             LogBleLine("OTA end failed VS-" + update_session->device_id +
                        " status=" + GattStatusName(status));
-            FinishFirmwareUpdate(update_session, false, "BLE OTA end failed: " + GattStatusName(status));
+            FinishFirmwareUpdate(update_session, false, "蓝牙 OTA 结束失败：" + GattStatusName(status));
             co_return;
         }
 
@@ -1997,7 +2076,7 @@ winrt::fire_and_forget BleCentralWin::UpdateFirmwareAsync(
             co_await winrt::resume_after(std::chrono::milliseconds(100));
         }
         if (!update_session->finished && !shutting_down_) {
-            FinishFirmwareUpdate(update_session, false, "The device did not confirm that the firmware update completed.");
+            FinishFirmwareUpdate(update_session, false, "设备未确认固件更新完成。");
         }
     } catch (const winrt::hresult_error& error) {
         if (!update_session || update_session->finished || shutting_down_) co_return;
@@ -2006,14 +2085,14 @@ winrt::fire_and_forget BleCentralWin::UpdateFirmwareAsync(
                    " confirmed=" + std::to_string(update_session->confirmed_bytes.load()) +
                    " hr=" + FormatHresult(error.code()));
         if (error.code() == HRESULT_FROM_WIN32(ERROR_CANCELLED)) {
-            FinishFirmwareUpdate(update_session, false, "Windows interrupted the Bluetooth firmware transfer.");
+            FinishFirmwareUpdate(update_session, false, "Windows 中断了蓝牙固件传输。");
             co_return;
         }
         FinishFirmwareUpdate(update_session, false,
-                             "BLE OTA failed: " + FormatHresult(error.code()) +
+                             "蓝牙 OTA 失败：" + FormatHresult(error.code()) +
                                  ": " + winrt::to_string(error.message()));
     } catch (...) {
-        FinishFirmwareUpdate(update_session, false, "BLE OTA failed.");
+        FinishFirmwareUpdate(update_session, false, "蓝牙 OTA 失败。");
     }
 }
 
@@ -2046,7 +2125,7 @@ void BleCentralWin::HandleFirmwareOtaStateEvent(const std::string& device_id,
         LogBleLine("OTA device error VS-" + device_id +
                    " code=" + (event.code.empty() ? "unknown" : event.code));
         FinishFirmwareUpdate(update_session, false,
-                             "Device rejected OTA: " + (event.code.empty() ? "unknown" : event.code));
+                             "设备拒绝 OTA：" + (event.code.empty() ? "未知" : event.code));
     }
 }
 
@@ -2062,6 +2141,226 @@ void BleCentralWin::FinishFirmwareUpdate(std::shared_ptr<FirmwareUpdateSession> 
     }
     DispatchToUiThread([this, completion = std::move(update_session->completion), success, message] {
         StartScan();
+        if (completion) completion(success, message);
+    });
+}
+
+void BleCentralWin::WifiScan(
+    const std::string& device_id,
+    std::function<void(bool, std::vector<WifiNetwork>, std::string)> completion) {
+    std::shared_ptr<DeviceSession> session;
+    {
+        std::lock_guard lock(mutex_);
+        const auto it = sessions_by_device_id_.find(device_id);
+        if (it != sessions_by_device_id_.end()) session = it->second;
+    }
+    SendRpc(
+        device_id, session,
+        [](std::uint32_t id) { return BleProtocol::RpcWifiScan(id); },
+        [completion = std::move(completion)](std::optional<ControlRpcResponse> response) mutable {
+            if (!completion) return;
+            if (!response || response->is_error) {
+                std::string message = "WiFi 扫描请求超时。";
+                if (response && response->is_error) {
+                    message = response->error_message.empty() ? response->error_code
+                                                              : response->error_message;
+                }
+                completion(false, {}, std::move(message));
+                return;
+            }
+            std::vector<WifiNetwork> networks;
+            const auto root = ble_json::ParseObject(response->result_json);
+            if (root) {
+                if (const auto* array = ble_json::ChildArray(root.get(), "networks")) {
+                    for (const cJSON* item = array->child; item; item = item->next) {
+                        if (!cJSON_IsObject(item)) continue;
+                        WifiNetwork network;
+                        network.ssid = ble_json::String(item, "ssid");
+                        if (const auto rssi = ble_json::Double(item, "rssi")) {
+                            network.rssi = static_cast<int>(*rssi);
+                        }
+                        if (const auto secure = ble_json::Bool(item, "secure")) {
+                            network.secure = *secure;
+                        }
+                        if (const auto channel = ble_json::Unsigned<int>(item, "channel")) {
+                            network.channel = *channel;
+                        }
+                        networks.push_back(std::move(network));
+                    }
+                }
+            }
+            completion(true, std::move(networks), {});
+        },
+        std::chrono::milliseconds(25000));
+}
+
+void BleCentralWin::WifiConnect(const std::string& device_id,
+                                const std::string& ssid,
+                                const std::string& password,
+                                std::function<void(bool, std::string)> completion) {
+    std::shared_ptr<DeviceSession> session;
+    {
+        std::lock_guard lock(mutex_);
+        const auto it = sessions_by_device_id_.find(device_id);
+        if (it != sessions_by_device_id_.end()) session = it->second;
+    }
+    SendRpc(
+        device_id, session,
+        [ssid, password](std::uint32_t id) {
+            return BleProtocol::RpcWifiConnect(id, ssid, password);
+        },
+        [completion = std::move(completion)](std::optional<ControlRpcResponse> response) mutable {
+            if (!completion) return;
+            if (!response || response->is_error) {
+                std::string message = "WiFi 连接请求超时。";
+                if (response && response->is_error) {
+                    message = response->error_message.empty() ? response->error_code
+                                                              : response->error_message;
+                }
+                completion(false, std::move(message));
+                return;
+            }
+            completion(true, {});
+        },
+        std::chrono::milliseconds(10000));
+}
+
+void BleCentralWin::WifiDisconnect(const std::string& device_id,
+                                   std::function<void(bool, std::string)> completion) {
+    std::shared_ptr<DeviceSession> session;
+    {
+        std::lock_guard lock(mutex_);
+        const auto it = sessions_by_device_id_.find(device_id);
+        if (it != sessions_by_device_id_.end()) session = it->second;
+    }
+    SendRpc(
+        device_id, session,
+        [](std::uint32_t id) { return BleProtocol::RpcWifiDisconnect(id); },
+        [completion = std::move(completion)](std::optional<ControlRpcResponse> response) mutable {
+            if (!completion) return;
+            if (!response || response->is_error) {
+                std::string message = "WiFi 断开请求超时。";
+                if (response && response->is_error) {
+                    message = response->error_message.empty() ? response->error_code
+                                                              : response->error_message;
+                }
+                completion(false, std::move(message));
+                return;
+            }
+            completion(true, {});
+        },
+        std::chrono::milliseconds(5000));
+}
+
+void BleCentralWin::WifiStatus(
+    const std::string& device_id,
+    std::function<void(bool, WifiStatusInfo, std::string)> completion) {
+    std::shared_ptr<DeviceSession> session;
+    {
+        std::lock_guard lock(mutex_);
+        const auto it = sessions_by_device_id_.find(device_id);
+        if (it != sessions_by_device_id_.end()) session = it->second;
+    }
+    SendRpc(
+        device_id, session,
+        [](std::uint32_t id) { return BleProtocol::RpcWifiStatus(id); },
+        [completion = std::move(completion)](std::optional<ControlRpcResponse> response) mutable {
+            if (!completion) return;
+            if (!response || response->is_error) {
+                std::string message = "WiFi 状态查询超时。";
+                if (response && response->is_error) {
+                    message = response->error_message.empty() ? response->error_code
+                                                              : response->error_message;
+                }
+                completion(false, WifiStatusInfo{}, std::move(message));
+                return;
+            }
+            WifiStatusInfo info;
+            const auto root = ble_json::ParseObject(response->result_json);
+            if (root) {
+                if (const auto ready = ble_json::Bool(root.get(), "wifi_ready")) info.wifi_ready = *ready;
+                if (const auto connected = ble_json::Bool(root.get(), "connected")) info.connected = *connected;
+                info.ssid = ble_json::String(root.get(), "ssid");
+                info.ip = ble_json::String(root.get(), "ip");
+                if (const auto rssi = ble_json::Double(root.get(), "rssi")) info.rssi = static_cast<int>(*rssi);
+            }
+            completion(true, std::move(info), {});
+        },
+        std::chrono::milliseconds(5000));
+}
+
+void BleCentralWin::SetWifiEventListener(
+    std::function<void(const std::string&, const WifiEvent&)> listener) {
+    std::lock_guard lock(mutex_);
+    wifi_event_listener_ = std::move(listener);
+}
+
+void BleCentralWin::UpdateFirmwareOverWifi(
+    const std::string& device_id,
+    const std::string& url,
+    const std::string& sha256,
+    std::uint32_t size,
+    std::function<void(FirmwareUpdateProgress)> progress,
+    std::function<void(bool, std::string)> completion) {
+    std::shared_ptr<DeviceSession> session;
+    std::shared_ptr<WifiFirmwareSession> wifi_session;
+    {
+        std::lock_guard lock(mutex_);
+        if (wifi_firmware_session_ || firmware_update_session_) {
+            if (completion) completion(false, "已有固件更新正在进行。");
+            return;
+        }
+        const auto it = sessions_by_device_id_.find(device_id);
+        if (it == sessions_by_device_id_.end() || !it->second->ready) {
+            if (completion) completion(false, "请先连接设备再更新固件。");
+            return;
+        }
+        session = it->second;
+        wifi_session = std::make_shared<WifiFirmwareSession>();
+        wifi_session->device_id = device_id;
+        wifi_session->url = url;
+        wifi_session->sha256 = sha256;
+        wifi_session->size = size;
+        wifi_session->progress = std::move(progress);
+        wifi_session->completion = std::move(completion);
+        wifi_firmware_session_ = wifi_session;
+    }
+    if (wifi_session->progress) {
+        wifi_session->progress(FirmwareUpdateProgress{0, static_cast<int>(size), false});
+    }
+    LogBleLine("wifi ota start VS-" + device_id + " size=" + std::to_string(size));
+    SendRpc(
+        device_id, session,
+        [url, sha256, size](std::uint32_t id) {
+            return BleProtocol::RpcWifiOtaStart(id, url, sha256, size);
+        },
+        [this, wifi_session](std::optional<ControlRpcResponse> response) {
+            if (!response || response->is_error) {
+                std::string message = "设备未响应 WiFi 更新请求。";
+                if (response && response->is_error) {
+                    message = response->error_message.empty() ? response->error_code
+                                                              : response->error_message;
+                }
+                FinishWifiUpdate(wifi_session->device_id, false, message);
+            }
+            // On success the firmware reports progress/done through events.
+        },
+        std::chrono::milliseconds(15000));
+}
+
+void BleCentralWin::FinishWifiUpdate(const std::string& device_id,
+                                     bool success,
+                                     const std::string& message) {
+    std::shared_ptr<WifiFirmwareSession> wifi_session;
+    {
+        std::lock_guard lock(mutex_);
+        if (!wifi_firmware_session_ || wifi_firmware_session_->device_id != device_id) return;
+        if (wifi_firmware_session_->finished.exchange(true)) return;
+        wifi_session = wifi_firmware_session_;
+        wifi_firmware_session_.reset();
+    }
+    DispatchToUiThread([this, completion = std::move(wifi_session->completion), success, message] {
+        if (success) StartScan();
         if (completion) completion(success, message);
     });
 }
@@ -2088,11 +2387,33 @@ void BleCentralWin::HandleDeviceDisconnected(const std::string& device_id,
         LogBleLine("OTA link lost VS-" + device_id +
                    " confirmed=" + std::to_string(update_session->confirmed_bytes.load()) +
                    "/" + std::to_string(update_session->image.size()));
-        FinishFirmwareUpdate(update_session, false, "Device disconnected during firmware update.");
+        FinishFirmwareUpdate(update_session, false, "固件更新期间设备断开连接。");
+    }
+    bool wifi_pending = false;
+    {
+        std::lock_guard lock(mutex_);
+        wifi_pending = wifi_firmware_session_ &&
+                       wifi_firmware_session_->device_id == device_id &&
+                       !wifi_firmware_session_->finished.load();
+    }
+    if (wifi_pending) {
+        // A WiFi firmware update normally ends with the device rebooting, so the
+        // BLE link dropping here is expected; give it a moment, then treat it as
+        // success and re-scan for the device coming back with the new firmware.
+        LogBleLine("wifi OTA link lost VS-" + device_id + "; assuming device reboot");
+        std::weak_ptr<BleCentralWin> weak = weak_from_this();
+        std::thread([weak, device_id] {
+            std::this_thread::sleep_for(std::chrono::milliseconds(2000));
+            if (auto self = weak.lock()) {
+                self->DispatchToUiThread([self, device_id] {
+                    self->FinishWifiUpdate(device_id, true, "设备正在重启并进入新固件。");
+                });
+            }
+        }).detach();
     }
     if (removed) CloseSession(std::move(removed));
     LogBleLine("device disconnected VS-" + device_id + "; restarting scan for reconnection");
-    DispatchToUiThread([this, restart_scan = !update_session] {
+    DispatchToUiThread([this, restart_scan = (!update_session && !wifi_pending)] {
         PublishConnections();
         if (restart_scan) StartScan();
     });

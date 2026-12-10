@@ -25,3 +25,6 @@ CONFIG_PM_ENABLE=y
 CONFIG_FREERTOS_USE_TICKLESS_IDLE=y
 CONFIG_FREERTOS_IDLE_TIME_BEFORE_SLEEP=3
 CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+# lv_font_conv emits compressed TTF bitmaps by default; enable the LVGL decoder
+# so the custom UI fonts render glyphs instead of placeholder boxes.
+CONFIG_LV_USE_FONT_COMPRESSED=y

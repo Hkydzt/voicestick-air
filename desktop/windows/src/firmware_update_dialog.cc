@@ -6,12 +6,15 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cwchar>
 #include <string_view>
 #include <utility>
 
 namespace voicestick {
 
 namespace {
+
+constexpr UINT_PTR kAutoCloseTimerId = 0xA11C;
 
 constexpr UINT kCancelId = 101;
 constexpr UINT kCloseId = 102;
@@ -50,8 +53,8 @@ void AppendDialogWideString(std::vector<BYTE>* buffer, const wchar_t* text) {
 
 } // namespace
 
-FirmwareUpdateDialog::FirmwareUpdateDialog(HINSTANCE instance, HWND owner, std::string version)
-    : instance_(instance), owner_(owner), version_(std::move(version)) {}
+FirmwareUpdateDialog::FirmwareUpdateDialog(HINSTANCE instance, HWND owner, std::string detail)
+    : instance_(instance), owner_(owner), detail_(std::move(detail)) {}
 
 FirmwareUpdateDialog::~FirmwareUpdateDialog() {
     if (hwnd_) DestroyWindow(hwnd_);
@@ -78,6 +81,11 @@ void FirmwareUpdateDialog::Show() {
     SetForegroundWindow(hwnd_);
 }
 
+void FirmwareUpdateDialog::SetCancelEnabled(bool enabled) {
+    cancel_allowed_ = enabled;
+    if (cancel_button_) EnableWindow(cancel_button_, enabled ? TRUE : FALSE);
+}
+
 void FirmwareUpdateDialog::UpdateProgress(const FirmwareUpdateProgress& progress) {
     if (!hwnd_ || progress.total_bytes <= 0) return;
     const int percent = std::max(
@@ -86,14 +94,40 @@ void FirmwareUpdateDialog::UpdateProgress(const FirmwareUpdateProgress& progress
     displayed_percent_ = percent;
     SendMessageW(progress_bar_, PBM_SETPOS, percent, 0);
     SetText(percent_label_, std::to_wstring(percent) + L"%");
+    /* Transfer speed from the byte delta over time (smoothed). */
+    const ULONGLONG now = GetTickCount64();
+    if (last_written_ <= 0) {
+        last_tick_ms_ = now;
+        last_written_ = progress.written_bytes;
+    } else if (progress.written_bytes >= last_written_) {
+        const double dt = static_cast<double>(now - last_tick_ms_) / 1000.0;
+        if (dt >= 0.25) {
+            const double inst = static_cast<double>(progress.written_bytes - last_written_) / dt;
+            speed_bps_ = (speed_bps_ <= 0.0) ? inst : (speed_bps_ * 0.6 + inst * 0.4);
+            last_written_ = progress.written_bytes;
+            last_tick_ms_ = now;
+        }
+    }
+    std::wstring speed;
+    if (speed_bps_ > 0.0) {
+        wchar_t buf[32];
+        const double kib = speed_bps_ / 1024.0;
+        if (kib >= 1024.0) {
+            swprintf(buf, 32, L"%.2f MiB/s", kib / 1024.0);
+        } else {
+            swprintf(buf, 32, L"%.0f KiB/s", kib);
+        }
+        speed = std::wstring(L"  ·  ") + buf;
+    }
+
     if (percent >= 100) {
-        SetText(detail_label_, L"Finalizing firmware update...");
+        SetText(detail_label_, L"正在完成固件更新…");
     } else if (progress.written_bytes > 0) {
-        SetText(detail_label_, L"Writing over Bluetooth... " +
+        SetText(detail_label_, L"正在通过" + transport_label_ + L"写入… " +
             std::to_wstring(progress.written_bytes / 1024) + L" / " +
-            std::to_wstring(progress.total_bytes / 1024) + L" KiB confirmed");
+            std::to_wstring(progress.total_bytes / 1024) + L" KiB 已确认" + speed);
     } else {
-        SetText(detail_label_, L"Preparing the device for the firmware transfer...");
+        SetText(detail_label_, L"正在准备设备接收固件…");
     }
 }
 
@@ -103,16 +137,18 @@ void FirmwareUpdateDialog::Finish(bool success, const std::string& message) {
     EnableWindow(close_button_, TRUE);
     if (success) {
         displayed_percent_ = 100;
-        SetText(title_label_, L"Firmware Updated");
-        SetText(detail_label_, L"The device is rebooting into the new firmware.");
+        SetText(title_label_, L"固件更新完成");
+        SetText(detail_label_, L"设备正在重启并进入新固件。");
         SendMessageW(progress_bar_, PBM_SETPOS, 100, 0);
         SetText(percent_label_, L"100%");
+        /* Auto-close the window shortly after a successful update. */
+        SetTimer(hwnd_, kAutoCloseTimerId, 1500, nullptr);
     } else {
-        const bool cancelled = message == "Firmware update cancelled.";
-        SetText(title_label_, cancelled ? L"Update Cancelled" : L"Update Failed");
-        std::wstring detail = Utf16(message.empty() ? "Firmware update failed." : message);
+        const bool cancelled = cancelled_;
+        SetText(title_label_, cancelled ? L"更新已取消" : L"更新失败");
+        std::wstring detail = Utf16(message.empty() ? (cancelled ? "固件更新已取消。" : "固件更新失败。") : message);
         if (!cancelled) {
-            detail += L"\nYou can also flash firmware over USB on the VoiceStick website.";
+            detail += L"\n也可以在 VoiceStick 网站上通过 USB 烧录固件。";
         }
         SetText(detail_label_, detail);
         if (web_flasher_button_ && !cancelled) {
@@ -143,9 +179,10 @@ INT_PTR FirmwareUpdateDialog::HandleMessage(UINT message, WPARAM w_param, LPARAM
             return TRUE;
         }
         if (LOWORD(w_param) == kCancelId) {
+            cancelled_ = true;
             EnableWindow(cancel_button_, FALSE);
-            SetText(title_label_, L"Cancelling Firmware Update");
-            SetText(detail_label_, L"Stopping transfer and asking the device to abort.");
+            SetText(title_label_, L"正在取消固件更新");
+            SetText(detail_label_, L"正在停止传输并要求设备中止。");
             if (on_cancel) on_cancel();
             return TRUE;
         }
@@ -157,6 +194,13 @@ INT_PTR FirmwareUpdateDialog::HandleMessage(UINT message, WPARAM w_param, LPARAM
         break;
     case WM_CLOSE:
         if (!close_button_ || IsWindowEnabled(close_button_)) {
+            DestroyWindow(hwnd_);
+            hwnd_ = nullptr;
+        }
+        return TRUE;
+    case WM_TIMER:
+        if (w_param == kAutoCloseTimerId) {
+            KillTimer(hwnd_, kAutoCloseTimerId);
             DestroyWindow(hwnd_);
             hwnd_ = nullptr;
         }
@@ -196,9 +240,9 @@ LPCDLGTEMPLATE FirmwareUpdateDialog::BuildDialogTemplate() {
     AppendDialogData(&dialog_template_, &dialog, sizeof(dialog));
     AppendDialogWord(&dialog_template_, 0);
     AppendDialogWord(&dialog_template_, 0);
-    AppendDialogWideString(&dialog_template_, L"Firmware Update");
+    AppendDialogWideString(&dialog_template_, L"固件更新");
     AppendDialogWord(&dialog_template_, 9);
-    AppendDialogWideString(&dialog_template_, L"Segoe UI");
+    AppendDialogWideString(&dialog_template_, L"Microsoft YaHei UI");
     return reinterpret_cast<LPCDLGTEMPLATE>(dialog_template_.data());
 }
 
@@ -222,35 +266,36 @@ void FirmwareUpdateDialog::BuildUi() {
         return control;
     };
 
-    title_label_ = remember(CreateWindowExW(0, L"STATIC", L"Updating Firmware",
+    title_label_ = remember(CreateWindowExW(0, L"STATIC", L"正在更新固件",
                                             WS_CHILD | WS_VISIBLE, Dp(24), Dp(20), Dp(370), Dp(24),
                                             hwnd_, nullptr, instance_, nullptr));
-    const auto detail = L"Downloading OTA firmware " + Utf16(version_) + L"...";
+    const auto detail = Utf16(detail_);
     detail_label_ = remember(CreateWindowExW(0, L"STATIC", detail.c_str(),
-                                             WS_CHILD | WS_VISIBLE, Dp(24), Dp(50), Dp(390), Dp(52),
+                                             WS_CHILD | WS_VISIBLE, Dp(24), Dp(50), Dp(390), Dp(80),
                                              hwnd_, nullptr, instance_, nullptr));
     progress_bar_ = remember(CreateWindowExW(0, PROGRESS_CLASSW, L"",
-                                             WS_CHILD | WS_VISIBLE, Dp(24), Dp(112), Dp(330), Dp(20),
+                                             WS_CHILD | WS_VISIBLE, Dp(24), Dp(140), Dp(330), Dp(20),
                                              hwnd_, nullptr, instance_, nullptr));
     SendMessageW(progress_bar_, PBM_SETRANGE, 0, MAKELPARAM(0, 100));
     percent_label_ = remember(CreateWindowExW(0, L"STATIC", L"0%",
-                                              WS_CHILD | WS_VISIBLE | SS_RIGHT, Dp(360), Dp(112), Dp(55), Dp(20),
+                                              WS_CHILD | WS_VISIBLE | SS_RIGHT, Dp(360), Dp(140), Dp(55), Dp(20),
                                               hwnd_, nullptr, instance_, nullptr));
-    web_flasher_button_ = remember(CreateWindowExW(0, L"BUTTON", L"Open Web Flasher",
+    web_flasher_button_ = remember(CreateWindowExW(0, L"BUTTON", L"打开网页烧录器",
                                                    WS_CHILD | BS_PUSHBUTTON,
-                                                   Dp(24), Dp(156), Dp(140), Dp(28),
+                                                   Dp(24), Dp(184), Dp(140), Dp(28),
                                                    hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kWebFlasherId)),
                                                    instance_, nullptr));
-    cancel_button_ = remember(CreateWindowExW(0, L"BUTTON", L"Cancel",
+    cancel_button_ = remember(CreateWindowExW(0, L"BUTTON", L"取消",
                                               WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-                                              Dp(245), Dp(156), Dp(80), Dp(28),
+                                              Dp(245), Dp(184), Dp(80), Dp(28),
                                               hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kCancelId)),
                                               instance_, nullptr));
-    close_button_ = remember(CreateWindowExW(0, L"BUTTON", L"Close",
+    close_button_ = remember(CreateWindowExW(0, L"BUTTON", L"关闭",
                                              WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-                                             Dp(335), Dp(156), Dp(80), Dp(28),
+                                             Dp(335), Dp(184), Dp(80), Dp(28),
                                              hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kCloseId)),
                                              instance_, nullptr));
+    if (!cancel_allowed_) ShowWindow(cancel_button_, SW_HIDE);
     EnableWindow(close_button_, FALSE);
 }
 

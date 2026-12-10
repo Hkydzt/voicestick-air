@@ -27,6 +27,10 @@ enum class ButtonAction {
     kRestoreLastInput,
     kOpenSettings,
     kToggleInteractionMode,
+    kFocusNextInput,
+    kSwitchTask,
+    kTaskNext,
+    kTaskPrev,
 };
 
 struct ButtonGestureConfig {
@@ -40,6 +44,16 @@ struct ButtonGestureConfig {
     ButtonAction secondary_long = ButtonAction::kNone;
 
     bool operator==(const ButtonGestureConfig& other) const = default;
+};
+
+struct TiltGestureConfig {
+    bool enabled = false;
+    ButtonAction left = ButtonAction::kNone;
+    ButtonAction right = ButtonAction::kNone;
+    ButtonAction forward = ButtonAction::kNone;
+    ButtonAction back = ButtonAction::kNone;
+
+    bool operator==(const TiltGestureConfig& other) const = default;
 };
 
 struct ButtonGestureEvent {
@@ -63,6 +77,10 @@ inline const char* ButtonActionName(ButtonAction action) {
     case ButtonAction::kRestoreLastInput: return "restore_last_input";
     case ButtonAction::kOpenSettings: return "open_settings";
     case ButtonAction::kToggleInteractionMode: return "toggle_interaction_mode";
+    case ButtonAction::kFocusNextInput: return "focus_next_input";
+    case ButtonAction::kSwitchTask: return "switch_task";
+    case ButtonAction::kTaskNext: return "task_next";
+    case ButtonAction::kTaskPrev: return "task_prev";
     case ButtonAction::kNone:
     default: return "none";
     }
@@ -73,6 +91,10 @@ inline ButtonAction ButtonActionFromName(std::string_view name) {
     if (name == "restore_last_input") return ButtonAction::kRestoreLastInput;
     if (name == "open_settings") return ButtonAction::kOpenSettings;
     if (name == "toggle_interaction_mode") return ButtonAction::kToggleInteractionMode;
+    if (name == "focus_next_input") return ButtonAction::kFocusNextInput;
+    if (name == "switch_task") return ButtonAction::kSwitchTask;
+    if (name == "task_next") return ButtonAction::kTaskNext;
+    if (name == "task_prev") return ButtonAction::kTaskPrev;
     return ButtonAction::kNone;
 }
 
@@ -82,6 +104,10 @@ inline const char* ButtonActionDisplayName(ButtonAction action) {
     case ButtonAction::kRestoreLastInput: return "Restore Last Input";
     case ButtonAction::kOpenSettings: return "Open Settings";
     case ButtonAction::kToggleInteractionMode: return "Toggle Interaction Mode";
+    case ButtonAction::kFocusNextInput: return "Find / Switch Input Field";
+    case ButtonAction::kSwitchTask: return "Switch Task (Alt+Tab)";
+    case ButtonAction::kTaskNext: return "Next (Tab)";
+    case ButtonAction::kTaskPrev: return "Previous (Shift+Tab)";
     case ButtonAction::kNone:
     default: return "None";
     }

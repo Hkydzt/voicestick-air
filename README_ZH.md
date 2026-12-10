@@ -127,6 +127,8 @@ scripts/make-dmg.sh
 
 推送与 `VERSION` 匹配的 `v<version>` 标签会触发发布流程，生成 macOS 安装包和 StickS3、VoiceStick C3、MagiClick 2P5 固件，并部署网站和 appcast。每款固件都包括 OTA 应用镜像、从偏移 `0x0` 写入的合并镜像和清单。StickS3 沿用原有 OSS 路径。C3 和 MagiClick 2P5 的版本目录和 `latest/` 分别位于 `voicestick/firmwares/voicestick_c3/` 和 `voicestick/firmwares/magiclick_2p5/` 下。macOS 在应用启动、设备连接或重连时检查支持 OTA 的设备，也可从菜单手动刷新。运行期间的定时检查最多每 24 小时一次。开始 OTA 前会校验镜像大小和 SHA-256。
 
+Windows 客户端还支持从托盘设备子菜单选择“从本地固件文件更新…”，直接通过 BLE 写入本机编译的 `firmware/build/voice_stick.bin`（ESP32 应用镜像，最大 3 MiB），不依赖线上清单或版本号，适合开发调试和同版本重刷。必须选择与设备型号匹配的镜像，StickS3 与 Magiclick 2P5 不能混用。旧单应用分区表的设备仍需先通过 USB 执行一次 `erase-flash flash`，否则设备没有 OTA 槽。
+
 CI 使用 `ALIYUN_OSS_ACCESS_KEY_ID`、`ALIYUN_OSS_ACCESS_KEY_SECRET`、`ALIYUN_OSS_ENDPOINT`、`ALIYUN_OSS_BUCKET`，公开下载地址由 `ALIYUN_OSS_PUBLIC_BASE_URL` 配置，`ALIYUN_OSS_PREFIX` 默认是 `voicestick/firmwares`。完整步骤见[发布说明](docs/release.md)。
 
 ## macOS 本地配置
@@ -183,7 +185,7 @@ translation_target = "en"
 | `asr_hotwords` | 逗号分隔的热词，整理和翻译时也用作术语提示 |
 | `paired_device_ids`、`device_theme_colors`、`device_overlay_positions` | 配对设备 ID、各设备主题色与浮层位置 |
 | `auto_enter` | 粘贴后按回车 |
-| `overlay_size` | Windows 输入浮层大小（整个浮层含文字和按钮一起缩放）：`small`、`standard`（默认）、`large`、`extra_large` |
+| `overlay_size` | Windows 输入浮层大小（整个浮层含文字和按钮一起缩放）：`tiny`、`small`、`standard`（默认）、`large`、`extra_large` |
 | `[button_gestures]` | Windows 客户端两个实体键的单击、双击、三击、长按动作映射；默认侧键单击为 `cancel_restore`，其余为 `none` |
 | `[output]`、`[device.<id>.output]` | 选择当前输入框或字幕，输出原文、整理稿（macOS）或译文，可按设备覆盖 |
 | `debug_audio_cache`、`debug_audio_dir` | 开启 Ogg Opus 调试录音缓存及设置保存目录 |

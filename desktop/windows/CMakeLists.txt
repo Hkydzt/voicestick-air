@@ -8,6 +8,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:/utf-8>")
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
 include(FetchContent)
@@ -55,6 +56,7 @@ add_library(voicestick_core
     src/ogg_opus_muxer.cc
     src/openai_realtime_protocol.cc
     src/voice_stick_coordinator.cc
+    src/mouse_udp.cc
 )
 
 target_include_directories(voicestick_core
@@ -62,7 +64,7 @@ target_include_directories(voicestick_core
     PRIVATE ${CMAKE_CURRENT_BINARY_DIR}
 )
 target_compile_definitions(voicestick_core PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN)
-target_link_libraries(voicestick_core PUBLIC winhttp)
+target_link_libraries(voicestick_core PUBLIC winhttp ws2_32 iphlpapi winmm)
 target_link_libraries(voicestick_core PUBLIC bcrypt PRIVATE Opus::opus crypt32)
 
 add_executable(VoiceStickApp WIN32
@@ -73,6 +75,8 @@ add_executable(VoiceStickApp WIN32
     src/ble_central_win.cc
     src/voice_stick_cloud_api_win.cc
     src/firmware_update_dialog.cc
+    src/wifi_dialog.cc
+    src/http_server.cc
     src/overlay_window.cc
     src/subtitle_window.cc
     src/pair_device_dialog.cc
@@ -103,6 +107,9 @@ target_link_libraries(VoiceStickApp PRIVATE
     comctl32
     ole32
     advapi32
+    ws2_32
+    iphlpapi
+    bcrypt
 )
 
 add_custom_command(TARGET VoiceStickApp POST_BUILD
@@ -116,6 +123,8 @@ add_executable(voicestick_windows_tests
 )
 
 target_link_libraries(voicestick_windows_tests PRIVATE voicestick_core)
+# Keep assert() active even in Release builds.
+target_compile_options(voicestick_windows_tests PRIVATE /UNDEBUG)
 
 enable_testing()
 add_test(NAME voicestick_windows_tests COMMAND voicestick_windows_tests)

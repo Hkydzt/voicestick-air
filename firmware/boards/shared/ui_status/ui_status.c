@@ -1,16 +1,18 @@
 #include "ui_status.h"
 
 #include <inttypes.h>
+#include <math.h>
 #include <stdbool.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/lock.h>
 #include <sys/param.h>
 #include <unistd.h>
 
-#include "driver/ledc.h"
 #include "board.h"
 #include "board_lcd.h"
+#include "driver/ledc.h"
 #include "esp_check.h"
 #include "esp_err.h"
 #include "esp_lcd_panel_io.h"
@@ -19,59 +21,167 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/semphr.h"
 #include "lvgl.h"
-#include "ui_status_icons.h"
+#include "esp_lvgl_port.h"
+#include "ui_fonts.h"
+
+/* Boot-screen logo (generated RGB565 image, see boot_logo.c). */
+extern const lv_image_dsc_t boot_logo;
+
+/* Use the official esp_lvgl_port mutex instead of a raw newlib lock. */
+#undef _lock_acquire
+#undef _lock_release
+#define _lock_acquire(lock) ((void)(lock), lvgl_port_lock(0))
+#define _lock_release(lock) ((void)(lock), lvgl_port_unlock())
 
 static const char *TAG = "ui_status";
 
-#define LCD_PIXEL_CLOCK_HZ (20 * 1000 * 1000)
+#define LCD_PIXEL_CLOCK_HZ (40 * 1000 * 1000)
 #define LCD_CMD_BITS 8
 #define LCD_PARAM_BITS 8
 #define LCD_BACKLIGHT_PWM_HZ 5000
-#define LCD_BACKLIGHT_PWM_MAX 255
 #define LCD_BACKLIGHT_DEFAULT 128
 
 #define LVGL_DRAW_BUF_LINES 24
 #define LVGL_TICK_PERIOD_MS 10
 #define LVGL_TASK_MAX_DELAY_MS 500
-#define LVGL_TASK_MIN_DELAY_MS (1000 / CONFIG_FREERTOS_HZ)
+#define LVGL_TASK_MIN_DELAY_MS 5
 #define LVGL_TASK_STACK_SIZE (5 * 1024)
-#define LVGL_TASK_PRIORITY 2
+#define LVGL_TASK_PRIORITY 4
 
 #define LCD_BACKLIGHT_LEDC_MODE LEDC_LOW_SPEED_MODE
 #define LCD_BACKLIGHT_LEDC_TIMER LEDC_TIMER_0
 #define LCD_BACKLIGHT_LEDC_CHANNEL LEDC_CHANNEL_0
-#define UI_STATUS_TEXT_MAX 32
-#define UI_HINT_TEXT_MAX 96
+
+#define UI_STATUS_TEXT_MAX 64
+#define UI_HINT_TEXT_MAX 160
+#define UI_DEVICE_NAME_MAX 24
+#define WAVE_BAR_COUNT 17
+#define PANEL_BAR_COUNT 5
+#define PAIR_RING_COUNT 3
+
+#define COLOR_BG lv_color_hex(0x0a0d0c)
+#define COLOR_BOOT lv_color_hex(0x050706)
+#define COLOR_PANEL lv_color_hex(0x101510)
+#define COLOR_GREEN lv_color_hex(0xd3ff70)
+#define COLOR_TEXT lv_color_hex(0xeff5e6)
+#define COLOR_MUTED lv_color_hex(0x7f8a75)
+#define COLOR_DIM lv_color_hex(0x6d7865)
+#define COLOR_ERROR lv_color_hex(0xff6a4d)
+#define COLOR_CHARGE lv_color_hex(0xffc857)
+
+typedef enum {
+    UI_SCENE_BOOT = 0,
+    UI_SCENE_IDLE,
+    UI_SCENE_PAIRING,
+    UI_SCENE_RECORDING,
+    UI_SCENE_TRANSCRIBING,
+    UI_SCENE_ERROR,
+    UI_SCENE_NONE,
+    UI_SCENE_CONFIRM,
+    UI_SCENE_MOUSE,
+} ui_scene_t;
 
 static _lock_t s_lvgl_lock;
 static bool s_ready;
 static lv_display_t *s_display;
+static esp_lcd_panel_handle_t s_lcd_panel;
 static lv_obj_t *s_screen;
+
+static lv_obj_t *s_top_bar;
 static lv_obj_t *s_top_label;
 static lv_obj_t *s_ble_dot;
-static lv_obj_t *s_status_label;
-static lv_obj_t *s_hint_label;
 static lv_obj_t *s_battery_shell;
 static lv_obj_t *s_battery_fill;
 static lv_obj_t *s_battery_tip;
 static lv_obj_t *s_battery_label;
-static ui_status_icons_t s_icons;
-static ui_status_icon_scene_t s_scene = UI_STATUS_ICON_BOOT;
-static char s_status_text[UI_STATUS_TEXT_MAX] = "Booting";
-static char s_hint_text[UI_HINT_TEXT_MAX] = "Starting up";
-static char s_idle_hint_text[UI_HINT_TEXT_MAX] = "Hold to Talk";
-static char s_device_name[16] = "BLE";
+static lv_obj_t *s_charge_label;
+static lv_obj_t *s_wifi_bars[3];
+static bool s_wifi_connected;
+static bool s_mouse_calibrating;
+
+static lv_obj_t *s_orbit;
+static lv_obj_t *s_ring_outer;
+static lv_obj_t *s_ring_mid;
+static lv_obj_t *s_ring_inner;
+static lv_obj_t *s_cross_h;
+static lv_obj_t *s_cross_v;
+static lv_obj_t *s_outer_marker;
+static lv_obj_t *s_core;
+static lv_obj_t *s_wave;
+static lv_obj_t *s_wave_bars[WAVE_BAR_COUNT];
+static lv_obj_t *s_pair_rings[PAIR_RING_COUNT];
+static lv_obj_t *s_status_label;
+static lv_obj_t *s_sub_label;
+static lv_obj_t *s_timer_label;
+static lv_obj_t *s_hint_label;
+
+static lv_obj_t *s_panel;
+static lv_obj_t *s_panel_header;
+static lv_obj_t *s_panel_text;
+static lv_obj_t *s_panel_bars[PANEL_BAR_COUNT];
+
+static lv_obj_t *s_dim_overlay;
+static lv_obj_t *s_boot_layer;
+static lv_obj_t *s_mouse_layer;
+static lv_obj_t *s_boot_scan;
+static lv_obj_t *s_boot_scan2;
+static lv_obj_t *s_boot_line;
+static lv_obj_t *s_boot_mark;
+static lv_obj_t *s_boot_name;
+static lv_obj_t *s_boot_sub;
+static lv_timer_t *s_record_timer;
+static lv_anim_t *s_core_anim;
+static lv_timer_t *s_att_timer;
+static int s_orbit_d;
+static volatile float s_att_ax;
+static volatile float s_att_ay;
+static int s_att_last_dx = 0x7fffffff;
+static int s_att_last_dy = 0x7fffffff;
+static bool s_asleep;
+#if 0
+static bool s_backlight_ready;
+static esp_timer_handle_t s_tick_timer;
+static SemaphoreHandle_t s_flush_sem;
+#endif
+static lv_anim_t *s_ring_anim;
+#define RING_DOT_COUNT 28
+static lv_timer_t *s_ring_timer;
+static lv_obj_t *s_ring_dots[RING_DOT_COUNT];
+static int s_ring_radius;
+static int s_ring_center;
+static float s_ring_phase;
+static bool s_pair_rings_running;
+static bool s_wave_running;
+static bool s_boot_active;
+static bool s_boot_played;
+
+static ui_scene_t s_scene = UI_SCENE_IDLE;
+static char s_status_text[UI_STATUS_TEXT_MAX] = "待命";
+static char s_hint_text[UI_HINT_TEXT_MAX] = "单击主键 · 说话";
+static char s_idle_hint_text[UI_HINT_TEXT_MAX] = "单击主键 · 说话";
+static char s_device_name[UI_DEVICE_NAME_MAX] = "VS-0000";
 static bool s_dimmed;
 static bool s_compact;
+static int s_width;
+static int s_height;
+static int s_boot_line_y;
+static int s_record_seconds;
 
+#if 0
 static bool notify_lvgl_flush_ready(esp_lcd_panel_io_handle_t panel_io,
                                     esp_lcd_panel_io_event_data_t *edata,
                                     void *user_ctx)
 {
-    lv_display_t *display = (lv_display_t *)user_ctx;
-    lv_display_flush_ready(display);
-    return false;
+    (void)panel_io;
+    (void)edata;
+    (void)user_ctx;
+    BaseType_t woken = pdFALSE;
+    if (s_flush_sem) {
+        xSemaphoreGiveFromISR(s_flush_sem, &woken);
+    }
+    return woken == pdTRUE;
 }
 
 static void lvgl_flush_cb(lv_display_t *display, const lv_area_t *area, uint8_t *px_map)
@@ -83,201 +193,1139 @@ static void lvgl_flush_cb(lv_display_t *display, const lv_area_t *area, uint8_t 
     const int y2 = area->y2;
 
     lv_draw_sw_rgb565_swap(px_map, (x2 - x1 + 1) * (y2 - y1 + 1));
+    if (s_flush_sem) {
+        (void)xSemaphoreTake(s_flush_sem, 0);  /* clear stale */
+    }
     esp_lcd_panel_draw_bitmap(panel, x1, y1, x2 + 1, y2 + 1, px_map);
+    /* Block (task truly sleeps -> IDLE runs) until the SPI DMA finishes, with a
+     * safety timeout so a missed IRQ can never wedge LVGL in a busy-wait. */
+    if (s_flush_sem) {
+        (void)xSemaphoreTake(s_flush_sem, pdMS_TO_TICKS(100));
+    }
+    lv_display_flush_ready(display);
 }
 
 static void lvgl_tick_cb(void *arg)
 {
+    (void)arg;
     lv_tick_inc(LVGL_TICK_PERIOD_MS);
 }
 
 static void lvgl_task(void *arg)
 {
+    (void)arg;
+    /* Re-assert the active screen once the LVGL task owns the context.  The
+     * initial lv_screen_load() in create_status_ui() runs before this task
+     * exists; loading again is harmless and covers any display reset. */
+    _lock_acquire(&s_lvgl_lock);
+    if (s_screen) {
+        lv_screen_load(s_screen);
+    }
+    _lock_release(&s_lvgl_lock);
     while (true) {
         _lock_acquire(&s_lvgl_lock);
         uint32_t delay_ms = lv_timer_handler();
         _lock_release(&s_lvgl_lock);
 
+        if (!s_backlight_ready) {
+            /* First frame is drawn; only now turn the backlight on so the
+             * uninitialized GRAM never shows as a garbage flash. */
+            s_backlight_ready = true;
+            (void)ui_status_set_brightness(LCD_BACKLIGHT_DEFAULT);
+        }
+
+        if (s_asleep) {
+            /* Screen off: no animation to render; sleep in long chunks so the
+             * CPU can enter light sleep between wake-ups. */
+            usleep(200 * 1000);
+            continue;
+        }
         delay_ms = MAX(delay_ms, LVGL_TASK_MIN_DELAY_MS);
         delay_ms = MIN(delay_ms, LVGL_TASK_MAX_DELAY_MS);
         usleep(delay_ms * 1000);
     }
 }
+#endif
 
-static lv_obj_t *create_blob(lv_obj_t *parent, int32_t w, int32_t h, lv_color_t color)
+static lv_obj_t *make_obj(lv_obj_t *parent, int32_t w, int32_t h, lv_color_t color, lv_opa_t opa)
 {
     lv_obj_t *obj = lv_obj_create(parent);
     lv_obj_remove_style_all(obj);
     lv_obj_set_size(obj, w, h);
-    lv_obj_set_style_radius(obj, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_bg_opa(obj, LV_OPA_COVER, 0);
     lv_obj_set_style_bg_color(obj, color, 0);
+    lv_obj_set_style_bg_opa(obj, opa, 0);
+    lv_obj_set_style_border_width(obj, 0, 0);
+    lv_obj_set_style_pad_all(obj, 0, 0);
+    lv_obj_clear_flag(obj, LV_OBJ_FLAG_SCROLLABLE);
     return obj;
 }
 
-static void create_battery_ui(lv_obj_t *screen)
+static lv_obj_t *make_circle(lv_obj_t *parent, int32_t diameter, lv_color_t color)
 {
-    s_battery_shell = lv_obj_create(screen);
-    lv_obj_remove_style_all(s_battery_shell);
-    lv_obj_set_size(s_battery_shell, 20, 10);
-    lv_obj_set_style_radius(s_battery_shell, 3, 0);
-    lv_obj_set_style_border_width(s_battery_shell, 1, 0);
-    lv_obj_set_style_border_color(s_battery_shell, lv_color_hex(0x675f71), 0);
-    lv_obj_set_style_bg_opa(s_battery_shell, LV_OPA_TRANSP, 0);
-    lv_obj_align(s_battery_shell, LV_ALIGN_TOP_RIGHT, -31, 4);
-
-    s_battery_fill = lv_obj_create(s_battery_shell);
-    lv_obj_remove_style_all(s_battery_fill);
-    lv_obj_set_size(s_battery_fill, 12, 6);
-    lv_obj_set_style_radius(s_battery_fill, 2, 0);
-    lv_obj_set_style_bg_opa(s_battery_fill, LV_OPA_COVER, 0);
-    lv_obj_set_style_bg_color(s_battery_fill, lv_color_hex(0x67c59b), 0);
-    lv_obj_align(s_battery_fill, LV_ALIGN_LEFT_MID, 2, 0);
-
-    s_battery_tip = lv_obj_create(screen);
-    lv_obj_remove_style_all(s_battery_tip);
-    lv_obj_set_size(s_battery_tip, 2, 5);
-    lv_obj_set_style_radius(s_battery_tip, 2, 0);
-    lv_obj_set_style_bg_opa(s_battery_tip, LV_OPA_COVER, 0);
-    lv_obj_set_style_bg_color(s_battery_tip, lv_color_hex(0x675f71), 0);
-    lv_obj_align_to(s_battery_tip, s_battery_shell, LV_ALIGN_OUT_RIGHT_MID, 1, 0);
-
-    s_battery_label = lv_label_create(screen);
-    lv_label_set_text(s_battery_label, "--%");
-    lv_obj_set_style_text_color(s_battery_label, lv_color_hex(0x675f71), 0);
-    lv_obj_set_style_text_font(s_battery_label, &lv_font_montserrat_10, 0);
-    lv_label_set_long_mode(s_battery_label, LV_LABEL_LONG_CLIP);
-    lv_obj_set_width(s_battery_label, 28);
-    lv_obj_set_style_text_align(s_battery_label, LV_TEXT_ALIGN_RIGHT, 0);
-    lv_obj_align(s_battery_label, LV_ALIGN_TOP_RIGHT, 0, 4);
+    lv_obj_t *obj = make_obj(parent, diameter, diameter, color, LV_OPA_COVER);
+    lv_obj_set_style_radius(obj, LV_RADIUS_CIRCLE, 0);
+    return obj;
 }
 
-static void render_scene_locked(ui_status_icon_scene_t scene, const char *status, const char *hint)
+static lv_obj_t *make_label(lv_obj_t *parent, const char *text, const lv_font_t *font,
+                            lv_color_t color)
 {
-    if (!s_ready) {
+    lv_obj_t *label = lv_label_create(parent);
+    lv_obj_set_style_text_font(label, font, 0);
+    lv_obj_set_style_text_color(label, color, 0);
+    lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
+    lv_label_set_text(label, text ? text : "");
+    return label;
+}
+
+static void core_anim_cb(void *var, int32_t value)
+{
+    lv_obj_t *obj = (lv_obj_t *)var;
+    lv_obj_set_style_opa(obj, (lv_opa_t)value, 0);
+    lv_obj_set_style_shadow_width(obj, 3 + value / 24, 0);
+}
+
+static void ring_anim_cb(void *var, int32_t value)
+{
+    lv_obj_set_style_transform_rotation((lv_obj_t *)var, value, 0);
+}
+
+static void wave_anim_cb(void *var, int32_t value)
+{
+    lv_obj_t *bar = (lv_obj_t *)var;
+    const int index = (int)(intptr_t)lv_obj_get_user_data(bar);
+    lv_obj_set_height(bar, value);
+    lv_obj_align(bar, LV_ALIGN_CENTER, (index - (WAVE_BAR_COUNT - 1) / 2) * 3, 0);
+    lv_obj_set_style_opa(bar, (lv_opa_t)(150 + (value - 4) * 5), 0);
+}
+
+static void pair_ring_anim_cb(void *var, int32_t value)
+{
+    lv_obj_t *ring = (lv_obj_t *)var;
+    const int index = (int)(intptr_t)lv_obj_get_user_data(ring);
+    const int max_d = s_compact ? 66 : 96;
+    const int min_d = s_compact ? 18 : 24;
+
+    if (value <= 0) {
+        lv_obj_add_flag(ring, LV_OBJ_FLAG_HIDDEN);
         return;
     }
 
-    ui_status_icons_apply(&s_icons, scene);
-
-    lv_label_set_text(s_status_label, status);
-    lv_label_set_text(s_hint_label, hint ? hint : "");
-    if (scene == UI_STATUS_ICON_ERROR) {
-        lv_obj_set_height(s_hint_label, s_compact ? 22 : 42);
-        lv_label_set_long_mode(s_hint_label, LV_LABEL_LONG_DOT);
+    if (index == 0) {
+        /* Ring 0: 0 -> 700 expands; 701 -> 1000 fades out in place. */
+        int d;
+        if (value <= 700) {
+            d = min_d + ((max_d - min_d) * value) / 700;
+        } else {
+            d = max_d;
+        }
+        lv_obj_clear_flag(ring, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_size(ring, d, d);
+        lv_obj_align(ring, LV_ALIGN_CENTER, 0, 0);
+        lv_obj_set_style_border_opa(ring, (lv_opa_t)(160 - (value * 120) / 1000), 0);
+    } else if (index == 1) {
+        /* Ring 1: 0 -> 370 expands; 371 -> 700 fades out in place. */
+        int d;
+        if (value <= 370) {
+            d = min_d + ((max_d - min_d) * value) / 370;
+        } else {
+            d = max_d;
+        }
+        lv_obj_clear_flag(ring, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_size(ring, d, d);
+        lv_obj_align(ring, LV_ALIGN_CENTER, 0, 0);
+        const int opa = value <= 370 ? 150 - (value * 70) / 370 : 80 - ((value - 370) * 80) / 330;
+        lv_obj_set_style_border_opa(ring, (lv_opa_t)MAX(0, opa), 0);
     } else {
-        lv_obj_set_height(s_hint_label, LV_SIZE_CONTENT);
-        lv_label_set_long_mode(s_hint_label, s_compact ? LV_LABEL_LONG_DOT : LV_LABEL_LONG_WRAP);
+        /* Ring 2: 0 -> 1000 expands and fades out continuously. */
+        const int d = min_d + ((max_d - min_d) * value) / 1000;
+        lv_obj_clear_flag(ring, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_size(ring, d, d);
+        lv_obj_align(ring, LV_ALIGN_CENTER, 0, 0);
+        lv_obj_set_style_border_opa(ring, (lv_opa_t)(140 - (value * 140) / 1000), 0);
     }
-    if (s_compact && scene != UI_STATUS_ICON_ERROR) {
-        lv_obj_align_to(s_hint_label, s_status_label, LV_ALIGN_OUT_BOTTOM_MID, 0, 2);
+}
+
+static lv_obj_t *make_pair_ring(lv_obj_t *parent)
+{
+    lv_obj_t *ring = make_circle(parent, 24, COLOR_BG);
+    lv_obj_set_style_bg_opa(ring, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(ring, 2, 0);
+    lv_obj_set_style_border_color(ring, COLOR_GREEN, 0);
+    lv_obj_set_style_border_opa(ring, LV_OPA_TRANSP, 0);
+    lv_obj_align(ring, LV_ALIGN_CENTER, 0, 0);
+    lv_obj_add_flag(ring, LV_OBJ_FLAG_HIDDEN);
+    return ring;
+}
+
+static void stop_pair_rings(void)
+{
+    if (!s_pair_rings_running) {
+        return;
+    }
+    for (int i = 0; i < PAIR_RING_COUNT; ++i) {
+        lv_anim_delete(s_pair_rings[i], pair_ring_anim_cb);
+        lv_obj_add_flag(s_pair_rings[i], LV_OBJ_FLAG_HIDDEN);
+    }
+    s_pair_rings_running = false;
+}
+
+static void start_pair_rings(void)
+{
+    if (s_pair_rings_running || !s_pair_rings[0]) {
+        return;
+    }
+    s_pair_rings_running = true;
+    for (int i = 0; i < PAIR_RING_COUNT; ++i) {
+        lv_obj_set_user_data(s_pair_rings[i], (void *)(intptr_t)i);
+        lv_obj_add_flag(s_pair_rings[i], LV_OBJ_FLAG_HIDDEN);
+
+        lv_anim_t anim;
+        lv_anim_init(&anim);
+        lv_anim_set_var(&anim, s_pair_rings[i]);
+        lv_anim_set_exec_cb(&anim, pair_ring_anim_cb);
+        lv_anim_set_values(&anim, 0, 1000);
+        lv_anim_set_duration(&anim, 2600);
+        lv_anim_set_repeat_count(&anim, LV_ANIM_REPEAT_INFINITE);
+        lv_anim_set_delay(&anim, i * 860);
+        lv_anim_start(&anim);
+    }
+}
+
+
+static void panel_fade_cb(void *var, int32_t value)
+{
+    lv_obj_set_style_opa((lv_obj_t *)var, (lv_opa_t)value, 0);
+}
+
+static void status_fade_cb(void *var, int32_t value)
+{
+    lv_obj_set_style_opa((lv_obj_t *)var, (lv_opa_t)value, 0);
+}
+
+static lv_opa_t boot_scan_opa(int32_t value)
+{
+    if (value < 120) {
+        return (lv_opa_t)(value * 160 / 120);
+    }
+    if (value > 850) {
+        return (lv_opa_t)((1000 - value) * 160 / 150);
+    }
+    return 160;
+}
+
+static void boot_scan_up_cb(void *var, int32_t value)
+{
+    lv_obj_t *line = (lv_obj_t *)var;
+    const int mid = s_height / 2;
+    lv_obj_set_y(line, mid - (mid * value) / 1000);
+    lv_obj_set_style_opa(line, boot_scan_opa(value), 0);
+}
+
+static void boot_scan_down_cb(void *var, int32_t value)
+{
+    lv_obj_t *line = (lv_obj_t *)var;
+    const int mid = s_height / 2;
+    lv_obj_set_y(line, mid + ((s_height - mid) * value) / 1000);
+    lv_obj_set_style_opa(line, boot_scan_opa(value), 0);
+}
+
+static void boot_line_cb(void *var, int32_t value)
+{
+    lv_obj_t *line = (lv_obj_t *)var;
+    lv_obj_set_width(line, value);
+    lv_obj_align(line, LV_ALIGN_TOP_MID, 0, s_boot_line_y);
+}
+
+static void boot_vs_opa_cb(void *var, int32_t value)
+{
+    lv_obj_set_style_opa((lv_obj_t *)var, (lv_opa_t)value, 0);
+}
+
+static void boot_name_opa_cb(void *var, int32_t value)
+{
+    lv_obj_set_style_opa((lv_obj_t *)var, (lv_opa_t)value, 0);
+}
+
+static void boot_sub_opa_cb(void *var, int32_t value)
+{
+    lv_obj_set_style_opa((lv_obj_t *)var, (lv_opa_t)value, 0);
+}
+
+static void boot_timer_cb(lv_timer_t *timer)
+{
+    (void)timer;
+    s_boot_active = false;
+    if (s_boot_layer) {
+        lv_obj_add_flag(s_boot_layer, LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
+static void record_timer_cb(lv_timer_t *timer)
+{
+    (void)timer;
+    if (s_scene != UI_SCENE_RECORDING) {
+        return;
+    }
+    ++s_record_seconds;
+    char text[16];
+    snprintf(text, sizeof(text), "%02d:%02d", s_record_seconds / 60, s_record_seconds % 60);
+    if (s_compact) {
+        char hint[32];
+        snprintf(hint, sizeof(hint), "%s / 松开", text);
+        lv_label_set_text(s_hint_label, hint);
     } else {
-        lv_obj_align(s_hint_label, LV_ALIGN_BOTTOM_MID, 0, s_compact ? 0 : -10);
+        lv_label_set_text(s_timer_label, text);
+    }
+}
+
+static void start_core_anim(void)
+{
+    if (s_core_anim) {
+        lv_anim_delete(s_core, core_anim_cb);
+        s_core_anim = NULL;
+    }
+    lv_anim_t anim;
+    lv_anim_init(&anim);
+    lv_anim_set_var(&anim, s_core);
+    lv_anim_set_exec_cb(&anim, core_anim_cb);
+    lv_anim_set_values(&anim, 140, 255);
+    lv_anim_set_duration(&anim, 2800);
+    lv_anim_set_playback_duration(&anim, 2800);
+    lv_anim_set_repeat_count(&anim, LV_ANIM_REPEAT_INFINITE);
+    s_core_anim = lv_anim_start(&anim);
+}
+
+static void start_ring_anim(void)
+{
+    if (s_ring_anim) {
+        lv_anim_delete(s_ring_mid, ring_anim_cb);
+        s_ring_anim = NULL;
+    }
+    lv_anim_t anim;
+    lv_anim_init(&anim);
+    lv_anim_set_var(&anim, s_ring_mid);
+    lv_anim_set_exec_cb(&anim, ring_anim_cb);
+    lv_anim_set_values(&anim, 0, 3600);
+    lv_anim_set_duration(&anim, 18000);
+    lv_anim_set_repeat_count(&anim, LV_ANIM_REPEAT_INFINITE);
+    s_ring_anim = lv_anim_start(&anim);
+}
+
+/* Move the center dot like a spirit-level bubble: it leans in the tilt
+ * direction (left/right = ax, forward/back = az). Runs in the LVGL task. */
+static void attitude_timer_cb(lv_timer_t *timer)
+{
+    (void)timer;
+    if (!s_core || s_orbit_d <= 0) {
+        return;
+    }
+    // Only while the orbit (with the core dot) is actually visible.
+    if (s_scene == UI_SCENE_CONFIRM || s_scene == UI_SCENE_NONE) {
+        return;
+    }
+    const int core = 7;
+    const float maxr = (float)(s_orbit_d / 2) - (core / 2.0f) - 4.0f;
+    float nx = s_att_ax;
+    float ny = s_att_ay;
+    if (nx > 1.0f) nx = 1.0f;
+    if (nx < -1.0f) nx = -1.0f;
+    if (ny > 1.0f) ny = 1.0f;
+    if (ny < -1.0f) ny = -1.0f;
+    const int dx = (int)(nx * maxr + (nx >= 0 ? 0.5f : -0.5f));
+    const int dy = (int)(ny * maxr + (ny >= 0 ? 0.5f : -0.5f));
+    // Repaint ONLY when the dot actually moves (constant re-invalidation at
+    // 30 Hz was overloading the display and eventually freezing the UI).
+    if (dx == s_att_last_dx && dy == s_att_last_dy) {
+        return;
+    }
+    s_att_last_dx = dx;
+    s_att_last_dy = dy;
+    lv_obj_set_pos(s_core, s_orbit_d / 2 - core / 2 + dx, s_orbit_d / 2 - core / 2 + dy);
+}
+
+void ui_status_set_attitude(float ax_g, float ay_g)
+{
+    s_att_ax = ax_g;
+    s_att_ay = ay_g;
+}
+
+static void stop_wave_anims(void);
+static void stop_pair_rings(void);
+
+void ui_status_set_screen_asleep(bool asleep)
+{
+    if (s_asleep == asleep) {
+        return;
+    }
+    s_asleep = asleep;
+    _lock_acquire(&s_lvgl_lock);
+    if (asleep) {
+        if (s_core_anim) {
+            lv_anim_delete(s_core, core_anim_cb);
+            s_core_anim = NULL;
+        }
+        if (s_ring_anim) {
+            lv_anim_delete(s_ring_mid, ring_anim_cb);
+            s_ring_anim = NULL;
+        }
+        stop_wave_anims();
+        stop_pair_rings();
+        if (s_att_timer) {
+            lv_timer_pause(s_att_timer);
+        }
+    } else {
+        if (s_att_timer) {
+            lv_timer_resume(s_att_timer);
+        }
+    }
+    _lock_release(&s_lvgl_lock);
+}
+
+static void stop_wave_anims(void)
+{
+    if (!s_wave_running) {
+        return;
+    }
+    for (int i = 0; i < WAVE_BAR_COUNT; ++i) {
+        lv_anim_delete(s_wave_bars[i], wave_anim_cb);
+        lv_obj_set_height(s_wave_bars[i], 3);
+        lv_obj_align(s_wave_bars[i], LV_ALIGN_CENTER, (i - (WAVE_BAR_COUNT - 1) / 2) * 3, 0);
+    }
+    s_wave_running = false;
+}
+
+static void start_wave_anims(void)
+{
+    if (s_wave_running) {
+        return;
+    }
+    s_wave_running = true;
+    for (int i = 0; i < WAVE_BAR_COUNT; ++i) {
+        /* Deliberately uneven peaks, durations and delays so the 17 bars read
+         * as a lively voice waveform instead of a subtle shimmer. */
+        static const int8_t peaks[WAVE_BAR_COUNT] = {
+            24, 15, 21, 12, 18, 9, 16, 11, 20, 13, 23, 10, 17, 14, 22, 8, 19
+        };
+        const int peak = s_compact ? 4 + ((peaks[i] - 4) * 2) / 3 : peaks[i];
+        const int duration = 380 + (i * 137) % 460; /* 380..840 ms */
+        lv_anim_t anim;
+        lv_anim_init(&anim);
+        lv_anim_set_var(&anim, s_wave_bars[i]);
+        lv_anim_set_exec_cb(&anim, wave_anim_cb);
+        lv_anim_set_values(&anim, 4, peak);
+        lv_anim_set_duration(&anim, duration);
+        lv_anim_set_playback_duration(&anim, 420 + (i * 191) % 520);
+        lv_anim_set_repeat_count(&anim, LV_ANIM_REPEAT_INFINITE);
+        lv_anim_set_delay(&anim, (i * 83) % 700);
+        lv_anim_start(&anim);
+    }
+}
+
+static void update_texts_locked(void)
+{
+    lv_obj_set_style_text_font(s_status_label, &ui_font_serif_24, 0);
+    lv_label_set_text(s_status_label, s_status_text);
+    lv_label_set_long_mode(s_status_label, LV_LABEL_LONG_DOT);
+    lv_obj_set_width(s_status_label, s_width - 16);
+    lv_obj_set_height(s_status_label, LV_SIZE_CONTENT);
+    lv_obj_set_style_text_align(s_status_label, LV_TEXT_ALIGN_CENTER, 0);
+
+    const int status_y = s_compact ? 85 : 166;
+    lv_obj_align(s_status_label, LV_ALIGN_TOP_MID, 0, status_y);
+
+    if (!s_compact) {
+        lv_obj_align(s_sub_label, LV_ALIGN_TOP_MID, 0, 195);
+        lv_obj_align(s_timer_label, LV_ALIGN_TOP_MID, 0, 195);
     }
 
-    const bool resting = scene == UI_STATUS_ICON_RESTING;
-    const bool pairing = scene == UI_STATUS_ICON_PAIRING || scene == UI_STATUS_ICON_BOOT;
-    const bool error = scene == UI_STATUS_ICON_ERROR;
-    lv_color_t bg = resting ? lv_color_hex(0x1b2430) : lv_color_hex(0xfff7ed);
-    lv_color_t text = resting ? lv_color_hex(0xe8eef7) : lv_color_hex(0x3f3440);
-    lv_color_t muted = resting ? lv_color_hex(0xa8bad2) : lv_color_hex(0x7f7180);
-    lv_color_t hint_color = resting ? lv_color_hex(0xdfe9f8) : muted;
-    lv_color_t ble = error ? lv_color_hex(0xf97373) :
-                     pairing ? lv_color_hex(0x8fb8ff) :
-                     lv_color_hex(0x55c98a);
+    lv_obj_add_flag(s_sub_label, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(s_timer_label, LV_OBJ_FLAG_HIDDEN);
 
-    lv_obj_set_style_bg_color(s_screen, bg, 0);
-    lv_obj_set_style_text_color(s_screen, text, 0);
-    lv_obj_set_style_text_color(s_top_label, muted, 0);
-    lv_obj_set_style_bg_color(s_ble_dot, ble, 0);
-    lv_obj_set_style_text_color(s_status_label, text, 0);
-    lv_obj_set_style_text_color(s_hint_label, hint_color, 0);
-    lv_obj_set_style_text_color(s_battery_label, muted, 0);
-    lv_obj_set_style_border_color(s_battery_shell, muted, 0);
-    lv_obj_set_style_bg_color(s_battery_tip, muted, 0);
+    const char *hint = s_hint_text;
 
-    ui_status_icons_start_anim(&s_icons, scene);
+    switch (s_scene) {
+    case UI_SCENE_IDLE:
+        hint = s_hint_text[0] ? s_hint_text : s_idle_hint_text;
+        break;
+    case UI_SCENE_PAIRING:
+        if (!s_compact) {
+            char sub[UI_HINT_TEXT_MAX];
+            strlcpy(sub, s_device_name, sizeof(sub));
+            strlcat(sub, " · 蓝牙", sizeof(sub));
+            lv_label_set_text(s_sub_label, sub);
+            lv_obj_clear_flag(s_sub_label, LV_OBJ_FLAG_HIDDEN);
+        }
+        hint = s_hint_text[0] ? s_hint_text : "在桌面端选择设备";
+        break;
+    case UI_SCENE_RECORDING:
+        if (s_compact) {
+            hint = "00:00 / 单击停止";
+        } else {
+            lv_label_set_text(s_timer_label, "00:00");
+            lv_obj_clear_flag(s_timer_label, LV_OBJ_FLAG_HIDDEN);
+            hint = "单击主键 · 停止";
+        }
+        break;
+    case UI_SCENE_TRANSCRIBING:
+        if (!s_compact) {
+            lv_label_set_text(s_sub_label, s_hint_text);
+            lv_obj_clear_flag(s_sub_label, LV_OBJ_FLAG_HIDDEN);
+        }
+        hint = "转写中";
+        break;
+    case UI_SCENE_ERROR:
+        if (!s_compact && s_hint_text[0]) {
+            lv_label_set_text(s_sub_label, s_hint_text);
+            lv_obj_clear_flag(s_sub_label, LV_OBJ_FLAG_HIDDEN);
+        }
+        hint = "连接中断 · 请重试";
+        break;
+    case UI_SCENE_CONFIRM:
+        hint = "主键 · 粘贴\n长按主键 · 取消";
+        /* Confirmation is read on a tiny screen: render the draft big with the
+         * 24px serif font (it carries the GB2312 CJK fallback) instead of the
+         * small draft panel, so the text is legible. */
+        lv_label_set_text(s_status_label, s_hint_text);
+        lv_label_set_long_mode(s_status_label, LV_LABEL_LONG_WRAP);
+        lv_obj_set_width(s_status_label, s_width - 12);
+        lv_obj_set_height(s_status_label, s_compact ? 128 : 150);
+        lv_obj_set_style_text_align(s_status_label, LV_TEXT_ALIGN_LEFT, 0);
+        lv_obj_align(s_status_label, LV_ALIGN_TOP_MID, 0, s_compact ? 8 : 22);
+        break;
+    case UI_SCENE_NONE:
+        hint = s_hint_text;
+        break;
+    case UI_SCENE_BOOT:
+    default:
+        break;
+    }
+
+    const bool confirm_hint = s_scene == UI_SCENE_CONFIRM;
+    lv_label_set_long_mode(s_hint_label, confirm_hint ? LV_LABEL_LONG_WRAP : LV_LABEL_LONG_DOT);
+    lv_obj_set_height(s_hint_label, confirm_hint ? 30 : LV_SIZE_CONTENT);
+    lv_obj_align(s_hint_label, LV_ALIGN_BOTTOM_MID, 0,
+                 confirm_hint ? (s_compact ? -4 : -8) : (s_compact ? -2 : -6));
+    lv_label_set_text(s_hint_label, hint);
+
+    /* Confirm draft is rendered in s_status_label (configured above); the small
+     * draft panel is no longer used. */
+}
+
+static void apply_mode_locked(void)
+{
+    const bool orbit_visible = s_scene != UI_SCENE_CONFIRM && s_scene != UI_SCENE_NONE &&
+                               s_scene != UI_SCENE_MOUSE;
+    if (orbit_visible) {
+        lv_obj_clear_flag(s_orbit, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_obj_add_flag(s_orbit, LV_OBJ_FLAG_HIDDEN);
+    }
+    if (s_mouse_layer) {
+        if (s_scene == UI_SCENE_MOUSE) {
+            lv_obj_clear_flag(s_mouse_layer, LV_OBJ_FLAG_HIDDEN);
+        } else {
+            lv_obj_add_flag(s_mouse_layer, LV_OBJ_FLAG_HIDDEN);
+        }
+    }
+
+    if (s_scene == UI_SCENE_RECORDING) {
+        lv_obj_clear_flag(s_wave, LV_OBJ_FLAG_HIDDEN);
+        start_wave_anims();
+    } else {
+        stop_wave_anims();
+        lv_obj_add_flag(s_wave, LV_OBJ_FLAG_HIDDEN);
+    }
+
+    if (s_scene == UI_SCENE_PAIRING) {
+        start_pair_rings();
+    } else {
+        stop_pair_rings();
+    }
+
+    const lv_color_t core_color = s_scene == UI_SCENE_ERROR ? COLOR_ERROR : COLOR_GREEN;
+    lv_obj_set_style_bg_color(s_core, core_color, 0);
+    lv_obj_set_style_shadow_color(s_core, core_color, 0);
+    lv_obj_set_style_bg_color(s_outer_marker, core_color, 0);
+
+    if (s_compact && s_scene == UI_SCENE_CONFIRM) {
+        /* The 108 x 50 compact panel is modal and starts at y=8, above the
+         * 16 px top bar. Hide the bar so the battery and name do not show
+         * through the panel. */
+        lv_obj_add_flag(s_top_bar, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_obj_clear_flag(s_top_bar, LV_OBJ_FLAG_HIDDEN);
+    }
+
+    /* The draft panel is hidden; the confirmation draft is shown in the big
+     * status label instead. */
+    lv_obj_add_flag(s_panel, LV_OBJ_FLAG_HIDDEN);
+
+    lv_obj_set_style_opa(s_status_label, LV_OPA_TRANSP, 0);
+    lv_anim_t status_anim;
+    lv_anim_init(&status_anim);
+    lv_anim_set_var(&status_anim, s_status_label);
+    lv_anim_set_exec_cb(&status_anim, status_fade_cb);
+    lv_anim_set_values(&status_anim, LV_OPA_TRANSP, LV_OPA_COVER);
+    lv_anim_set_duration(&status_anim, 180);
+    lv_anim_start(&status_anim);
+
+    if (s_dimmed) {
+        lv_obj_clear_flag(s_dim_overlay, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_obj_add_flag(s_dim_overlay, LV_OBJ_FLAG_HIDDEN);
+    }
 }
 
 static void render_current_locked(void)
 {
-    if (s_dimmed) {
-        render_scene_locked(UI_STATUS_ICON_RESTING, "Resting", "");
-    } else {
-        render_scene_locked(s_scene, s_status_text, s_hint_text);
+    apply_mode_locked();
+    update_texts_locked();
+}
+
+static const char *localized_status_text(const char *text)
+{
+    static const struct {
+        const char *en;
+        const char *zh;
+    } kMap[] = {
+        {"READY", "待命"},          {"Ready", "待命"},
+        {"PAIRING", "配对"},        {"Pairing", "配对"},
+        {"LISTENING", "聆听"},      {"Listening", "聆听"},
+        {"PROCESSING", "转写"},     {"Thinking", "转写"},
+        {"CONFIRM", "请确认"},      {"Confirm", "请确认"},
+        {"Press to send", "确认后粘贴到\n当前输入框"},
+        {"Confirm or cancel", "确认后粘贴到\n当前输入框"},
+        {"NO SIGNAL", "无信号"},    {"Error", "无信号"},
+        {"DISCONNECTED", "未连接"},
+        {"PRESS MAIN TO PAIR", "按住主键 · 配对"},
+        {"SELECT ON DESKTOP", "在桌面端选择设备"},
+        {"RELEASE TO SEND", "松开 · 发送"},
+        {"HOLD MAIN TO SPEAK", "单击主键 · 说话"},
+        {"ASR / EDGE", "边缘识别"},
+        {"UPDATING", "更新中"},
+        {"REBOOTING", "重启中"},
+        {"FIRMWARE UPDATED", "固件已更新"},
+        {"UNKNOWN ERROR", "未知错误"},
+        {"Battery low", "电量不足"}, {"battery low", "电量不足"},
+        {"BLE init failed", "蓝牙初始化失败"},
+        {"Audio init failed", "音频初始化失败"},
+    };
+
+    if (!text) {
+        return "";
     }
+    if (!text[0]) {
+        return text;
+    }
+    for (size_t i = 0; i < sizeof(kMap) / sizeof(kMap[0]); ++i) {
+        if (strcmp(text, kMap[i].en) == 0) {
+            return kMap[i].zh;
+        }
+    }
+    return text;
+}
+
+static void set_scene(ui_scene_t scene, const char *status, const char *hint)
+{
+    _lock_acquire(&s_lvgl_lock);
+    const bool scene_changed = s_scene != scene;
+    s_scene = scene;
+    strlcpy(s_status_text, localized_status_text(status), sizeof(s_status_text));
+    strlcpy(s_hint_text, localized_status_text(hint), sizeof(s_hint_text));
+    if (scene == UI_SCENE_RECORDING) {
+        s_record_seconds = 0;
+        if (s_record_timer) {
+            lv_timer_resume(s_record_timer);
+        }
+    } else if (s_record_timer) {
+        lv_timer_pause(s_record_timer);
+    }
+    if (scene == UI_SCENE_ERROR && s_boot_active && s_boot_layer) {
+        s_boot_active = false;
+        lv_obj_add_flag(s_boot_layer, LV_OBJ_FLAG_HIDDEN);
+    }
+    if (s_ready) {
+        if (scene_changed) {
+            render_current_locked();
+        } else {
+            update_texts_locked();
+        }
+    }
+    _lock_release(&s_lvgl_lock);
+}
+
+static void create_top_bar(void)
+{
+    const int top_h = s_compact ? 16 : 22;
+    s_top_bar = make_obj(s_screen, s_width, top_h, COLOR_BG, LV_OPA_COVER);
+    lv_obj_set_pos(s_top_bar, 0, 0);
+
+    const int dot_y = (top_h - 4) / 2;
+    s_ble_dot = make_circle(s_top_bar, 4, COLOR_GREEN);
+    lv_obj_set_pos(s_ble_dot, 8, dot_y);
+
+    s_top_label = make_label(s_top_bar, s_device_name, &ui_font_barlow_12, COLOR_TEXT);
+    lv_obj_set_pos(s_top_label, 16, (top_h - 14) / 2);
+    lv_obj_set_width(s_top_label, s_width - 96);
+    lv_obj_set_style_text_align(s_top_label, LV_TEXT_ALIGN_LEFT, 0);
+    lv_label_set_long_mode(s_top_label, LV_LABEL_LONG_DOT);
+
+    const int shell_w = s_compact ? 14 : 16;
+    const int shell_h = s_compact ? 7 : 8;
+    const int shell_x = s_width - (s_compact ? 45 : 52);
+    s_battery_shell = make_obj(s_top_bar, shell_w, shell_h, COLOR_BG, LV_OPA_TRANSP);
+    lv_obj_set_style_border_width(s_battery_shell, 1, 0);
+    lv_obj_set_style_border_color(s_battery_shell, COLOR_GREEN, 0);
+    lv_obj_set_style_border_opa(s_battery_shell, LV_OPA_70, 0);
+    lv_obj_set_style_radius(s_battery_shell, 1, 0);
+    lv_obj_set_pos(s_battery_shell, shell_x, (top_h - shell_h) / 2);
+
+    s_battery_fill = make_obj(s_battery_shell, MAX(2, shell_w - 4), MAX(1, shell_h - 3), COLOR_GREEN, LV_OPA_COVER);
+    lv_obj_set_style_radius(s_battery_fill, 1, 0);
+    lv_obj_set_pos(s_battery_fill, 1, 1);
+
+    /* Keep the positive terminal outside the shell; a child of the shell
+     * would be clipped at its right edge on small panels. */
+    s_battery_tip = make_obj(s_top_bar, 2, 4, COLOR_GREEN, LV_OPA_70);
+    lv_obj_set_style_radius(s_battery_tip, 1, 0);
+    lv_obj_set_pos(s_battery_tip, shell_x + shell_w, (top_h - 4) / 2);
+
+    s_battery_label = make_label(s_top_bar, "--%", &ui_font_barlow_12, COLOR_MUTED);
+    lv_obj_set_pos(s_battery_label, s_width - (s_compact ? 29 : 34),
+                   (top_h - 14) / 2);
+    lv_obj_set_width(s_battery_label, s_compact ? 26 : 30);
+    lv_obj_set_style_text_align(s_battery_label, LV_TEXT_ALIGN_RIGHT, 0);
+
+    /* Charging marker shown to the left of the battery while the device is
+     * charging (amber "充"). Hidden otherwise. */
+    s_charge_label = make_label(s_top_bar, "充", &ui_font_sans_9, COLOR_CHARGE);
+    lv_obj_set_pos(s_charge_label, shell_x - (s_compact ? 11 : 12), (top_h - 12) / 2);
+    lv_obj_add_flag(s_charge_label, LV_OBJ_FLAG_HIDDEN);
+
+    /* WiFi link indicator: three rising bars (like a signal). Green when
+     * connected, dim when not. Sits just left of the charge/battery cluster. */
+    {
+        const int wifi_x = shell_x - (s_compact ? 24 : 28);
+        static const int kBarH[3] = {3, 5, 7};
+        const int base_y = top_h / 2 + (s_compact ? 3 : 4);
+        for (int i = 0; i < 3; ++i) {
+            s_wifi_bars[i] = make_obj(s_top_bar, 2, kBarH[i], COLOR_MUTED, LV_OPA_40);
+            lv_obj_set_style_radius(s_wifi_bars[i], 0, 0);
+            lv_obj_set_pos(s_wifi_bars[i], wifi_x + i * 3, base_y - kBarH[i]);
+        }
+    }
+
+    lv_obj_t *line = make_obj(s_top_bar, s_width, 1, COLOR_GREEN, LV_OPA_20);
+    lv_obj_set_pos(line, 0, top_h - 1);
+}
+
+static void create_orbit(void)
+{
+    const int orbit_d = s_compact ? 74 : 104;
+    s_orbit_d = orbit_d;
+    const int orbit_cy = s_compact ? 54 : 112;
+    const int orbit_x = (s_width - orbit_d) / 2;
+    const int orbit_y = orbit_cy - orbit_d / 2;
+
+    s_orbit = make_obj(s_screen, orbit_d, orbit_d, COLOR_BG, LV_OPA_TRANSP);
+    lv_obj_set_pos(s_orbit, orbit_x, orbit_y);
+
+    s_ring_outer = make_circle(s_orbit, orbit_d, COLOR_BG);
+    lv_obj_set_style_bg_opa(s_ring_outer, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(s_ring_outer, 2, 0);
+    lv_obj_set_style_border_color(s_ring_outer, COLOR_GREEN, 0);
+    lv_obj_set_style_border_opa(s_ring_outer, 76, 0);
+    lv_obj_set_pos(s_ring_outer, 0, 0);
+
+    const int inner_d = s_compact ? 26 : 36;
+    s_ring_inner = make_circle(s_orbit, inner_d, COLOR_BG);
+    lv_obj_set_style_bg_opa(s_ring_inner, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(s_ring_inner, 2, 0);
+    lv_obj_set_style_border_color(s_ring_inner, COLOR_GREEN, 0);
+    lv_obj_set_style_border_opa(s_ring_inner, 52, 0);
+    lv_obj_set_pos(s_ring_inner, (orbit_d - inner_d) / 2, (orbit_d - inner_d) / 2);
+
+    /* Three concentric pulse rings for PAIRING; animated by start_pair_rings(). */
+    for (int i = 0; i < PAIR_RING_COUNT; ++i) {
+        s_pair_rings[i] = make_pair_ring(s_orbit);
+    }
+
+    if (!s_compact) {
+        s_cross_h = make_obj(s_orbit, orbit_d, 1, COLOR_GREEN, 18);
+        lv_obj_set_pos(s_cross_h, 0, orbit_d / 2);
+        s_cross_v = make_obj(s_orbit, 1, orbit_d, COLOR_GREEN, 18);
+        lv_obj_set_pos(s_cross_v, orbit_d / 2, 0);
+    }
+
+    const int mid_d = s_compact ? 50 : 70;
+    s_ring_mid = make_obj(s_orbit, mid_d, mid_d, COLOR_BG, LV_OPA_TRANSP);
+    lv_obj_set_pos(s_ring_mid, (orbit_d - mid_d) / 2, (orbit_d - mid_d) / 2);
+    lv_obj_set_style_transform_pivot_x(s_ring_mid, LV_PCT(50), 0);
+    lv_obj_set_style_transform_pivot_y(s_ring_mid, LV_PCT(50), 0);
+    const float radius = (float)(mid_d / 2 - 2);
+    s_ring_radius = (int)radius;
+    s_ring_center = mid_d / 2;
+    s_ring_phase = 0.0f;
+    for (int i = 0; i < RING_DOT_COUNT; ++i) {
+        const float angle = (6.283185307179586f * (float)i) / (float)RING_DOT_COUNT;
+        const int x = mid_d / 2 + (int)(radius * cosf(angle)) - 1;
+        const int y = mid_d / 2 + (int)(radius * sinf(angle)) - 1;
+        lv_obj_t *dot = make_circle(s_ring_mid, 3, COLOR_GREEN);
+        lv_obj_set_style_bg_opa(dot, LV_OPA_80, 0);
+        lv_obj_set_pos(dot, x, y);
+        s_ring_dots[i] = dot;
+    }
+
+    s_outer_marker = make_obj(s_orbit, orbit_d, orbit_d, COLOR_BG, LV_OPA_TRANSP);
+    lv_obj_set_pos(s_outer_marker, 0, 0);
+    lv_obj_set_style_transform_pivot_x(s_outer_marker, LV_PCT(50), 0);
+    lv_obj_set_style_transform_pivot_y(s_outer_marker, LV_PCT(50), 0);
+    lv_obj_t *marker = make_obj(s_outer_marker, 2, s_compact ? 4 : 6, COLOR_GREEN, LV_OPA_COVER);
+    lv_obj_set_style_radius(marker, 1, 0);
+    lv_obj_set_pos(marker, orbit_d / 2 - 1, 0);
+
+    s_wave = make_obj(s_orbit, 60, 26, COLOR_BG, LV_OPA_TRANSP);
+    lv_obj_set_pos(s_wave, orbit_d / 2 - 30, orbit_d / 2 - 13);
+    for (int i = 0; i < WAVE_BAR_COUNT; ++i) {
+        s_wave_bars[i] = make_obj(s_wave, 2, 3, COLOR_GREEN, LV_OPA_COVER);
+        lv_obj_set_style_radius(s_wave_bars[i], 1, 0);
+        lv_obj_set_user_data(s_wave_bars[i], (void *)(intptr_t)i);
+        lv_obj_align(s_wave_bars[i], LV_ALIGN_CENTER, (i - (WAVE_BAR_COUNT - 1) / 2) * 3, 0);
+    }
+    lv_obj_add_flag(s_wave, LV_OBJ_FLAG_HIDDEN);
+
+    s_core = make_circle(s_orbit, 7, COLOR_GREEN);
+    lv_obj_set_pos(s_core, orbit_d / 2 - 3, orbit_d / 2 - 3);
+    lv_obj_set_style_shadow_color(s_core, COLOR_GREEN, 0);
+    lv_obj_set_style_shadow_opa(s_core, 40, 0);
+    lv_obj_set_style_shadow_width(s_core, 10, 0);
+}
+
+static void create_texts(void)
+{
+    s_status_label = make_label(s_screen, "待命", &ui_font_serif_24, COLOR_TEXT);
+    lv_obj_set_width(s_status_label, s_width - 16);
+    lv_label_set_long_mode(s_status_label, LV_LABEL_LONG_DOT);
+    lv_obj_align(s_status_label, LV_ALIGN_TOP_MID, 0, s_compact ? 85 : 166);
+
+    s_sub_label = make_label(s_screen, "", &ui_font_sans_10, COLOR_MUTED);
+    lv_obj_set_width(s_sub_label, s_width - 16);
+    lv_label_set_long_mode(s_sub_label, LV_LABEL_LONG_DOT);
+    lv_obj_align(s_sub_label, LV_ALIGN_TOP_MID, 0, 195);
+    lv_obj_add_flag(s_sub_label, LV_OBJ_FLAG_HIDDEN);
+
+    s_timer_label = make_label(s_screen, "00:00", &ui_font_barlow_12, COLOR_GREEN);
+    lv_obj_set_width(s_timer_label, s_width - 16);
+    lv_obj_align(s_timer_label, LV_ALIGN_TOP_MID, 0, 195);
+    lv_obj_add_flag(s_timer_label, LV_OBJ_FLAG_HIDDEN);
+
+    s_hint_label = make_label(s_screen, "单击主键 · 说话", &ui_font_sans_10, COLOR_MUTED);
+    lv_obj_set_width(s_hint_label, s_width - 16);
+    lv_label_set_long_mode(s_hint_label, LV_LABEL_LONG_DOT);
+    lv_obj_align(s_hint_label, LV_ALIGN_BOTTOM_MID, 0, s_compact ? -2 : -6);
+}
+
+static void create_panel(void)
+{
+    const int panel_w = 122;
+    const int panel_h = s_compact ? 58 : 86;
+    const int panel_y = s_compact ? 6 : 40;
+    s_panel = make_obj(s_screen, panel_w, panel_h, COLOR_PANEL, LV_OPA_COVER);
+    lv_obj_set_style_radius(s_panel, 2, 0);
+    lv_obj_set_style_border_width(s_panel, 1, 0);
+    lv_obj_set_style_border_color(s_panel, COLOR_GREEN, 0);
+    lv_obj_set_style_border_opa(s_panel, 90, 0);
+    lv_obj_set_pos(s_panel, (s_width - panel_w) / 2, panel_y);
+
+    /* Header is pinned 6 px below the panel top; body starts at 24 px so the
+     * two never overlap (previously they collided at y ~45/49). */
+    s_panel_header = make_label(s_panel, "草稿 / 确认", &ui_font_sans_9, COLOR_MUTED);
+    lv_obj_set_width(s_panel_header, panel_w - 12);
+    lv_obj_align(s_panel_header, LV_ALIGN_TOP_MID, 0, s_compact ? 4 : 6);
+
+    s_panel_text = make_label(s_panel, "", &ui_font_sans_10, COLOR_TEXT);
+    lv_obj_set_width(s_panel_text, panel_w - 12);
+    lv_obj_set_height(s_panel_text, s_compact ? 34 : 56);
+    lv_label_set_long_mode(s_panel_text, LV_LABEL_LONG_WRAP);
+    lv_obj_align(s_panel_text, LV_ALIGN_TOP_MID, 0, s_compact ? 16 : 24);
+
+    for (int i = 0; i < PANEL_BAR_COUNT; ++i) {
+        s_panel_bars[i] = make_obj(s_panel, 14, 2, COLOR_GREEN, LV_OPA_COVER);
+        lv_obj_set_pos(s_panel_bars[i], 8 + i * 19, panel_h - (s_compact ? 9 : 7));
+    }
+    lv_obj_add_flag(s_panel, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void create_boot_layer(void)
+{
+    s_boot_layer = make_obj(s_screen, s_width, s_height, COLOR_BOOT, LV_OPA_COVER);
+    lv_obj_set_pos(s_boot_layer, 0, 0);
+
+    /* Two lines start at the vertical centre and spread apart (up / down). */
+    s_boot_scan = make_obj(s_boot_layer, s_width, 1, COLOR_GREEN, LV_OPA_TRANSP);
+    lv_obj_set_pos(s_boot_scan, 0, s_height / 2);
+    s_boot_scan2 = make_obj(s_boot_layer, s_width, 1, COLOR_GREEN, LV_OPA_TRANSP);
+    lv_obj_set_pos(s_boot_scan2, 0, s_height / 2);
+
+    s_boot_line_y = s_height / 2;
+    s_boot_line = make_obj(s_boot_layer, 0, 2, COLOR_GREEN, LV_OPA_COVER);
+    lv_obj_align(s_boot_line, LV_ALIGN_TOP_MID, 0, s_boot_line_y);
+
+    s_boot_mark = lv_image_create(s_boot_layer);
+    lv_image_set_src(s_boot_mark, &boot_logo);
+    lv_obj_set_style_opa(s_boot_mark, LV_OPA_TRANSP, 0);
+    lv_obj_align(s_boot_mark, LV_ALIGN_TOP_MID, 0, s_height / 2 - (s_compact ? 60 : 80));
+
+    s_boot_name = make_label(s_boot_layer, "声 音 / 信 号", &ui_font_serif_12, COLOR_GREEN);
+    lv_obj_set_width(s_boot_name, s_width - 24);
+    lv_obj_set_style_text_letter_space(s_boot_name, 1, 0);
+    lv_obj_set_style_opa(s_boot_name, LV_OPA_TRANSP, 0);
+    lv_obj_align(s_boot_name, LV_ALIGN_TOP_MID, 0, s_height / 2 + 18);
+
+    s_boot_sub = make_label(s_boot_layer, "让声音成为文字", &ui_font_sans_10, COLOR_DIM);
+    lv_obj_set_width(s_boot_sub, s_width - 30);
+    lv_label_set_long_mode(s_boot_sub, LV_LABEL_LONG_WRAP);
+    lv_obj_set_style_opa(s_boot_sub, LV_OPA_TRANSP, 0);
+    lv_obj_align(s_boot_sub, LV_ALIGN_TOP_MID, 0, s_height / 2 + 38);
+
+    lv_obj_move_foreground(s_boot_layer);
+}
+
+static void start_boot_animations(void)
+{
+    lv_anim_t anim;
+    /* Single, constant-speed sweep from the very top to the bottom over the
+     * full 2.6s (the old two-phase start was too fast at the top, so it looked
+     * like the line began in the middle). */
+    lv_anim_init(&anim);
+    lv_anim_set_var(&anim, s_boot_scan);
+    lv_anim_set_exec_cb(&anim, boot_scan_up_cb);
+    lv_anim_set_values(&anim, 0, 1000);
+    lv_anim_set_duration(&anim, 2600);
+    lv_anim_start(&anim);
+
+    lv_anim_init(&anim);
+    lv_anim_set_var(&anim, s_boot_scan2);
+    lv_anim_set_exec_cb(&anim, boot_scan_down_cb);
+    lv_anim_set_values(&anim, 0, 1000);
+    lv_anim_set_duration(&anim, 2600);
+    lv_anim_start(&anim);
+
+    lv_anim_init(&anim);
+    lv_anim_set_var(&anim, s_boot_line);
+    lv_anim_set_exec_cb(&anim, boot_line_cb);
+    lv_anim_set_values(&anim, 0, s_compact ? 90 : 118);
+    lv_anim_set_duration(&anim, 680);
+    lv_anim_set_delay(&anim, 120);
+    lv_anim_start(&anim);
+
+    lv_anim_init(&anim);
+    lv_anim_set_var(&anim, s_boot_mark);
+    lv_anim_set_exec_cb(&anim, boot_vs_opa_cb);
+    lv_anim_set_values(&anim, LV_OPA_TRANSP, LV_OPA_COVER);
+    lv_anim_set_duration(&anim, 830);
+    lv_anim_set_delay(&anim, 220);
+    lv_anim_start(&anim);
+
+    lv_anim_init(&anim);
+    lv_anim_set_var(&anim, s_boot_name);
+    lv_anim_set_exec_cb(&anim, boot_name_opa_cb);
+    lv_anim_set_values(&anim, LV_OPA_TRANSP, LV_OPA_COVER);
+    lv_anim_set_duration(&anim, 550);
+    lv_anim_set_delay(&anim, 650);
+    lv_anim_start(&anim);
+
+    lv_anim_init(&anim);
+    lv_anim_set_var(&anim, s_boot_sub);
+    lv_anim_set_exec_cb(&anim, boot_sub_opa_cb);
+    lv_anim_set_values(&anim, LV_OPA_TRANSP, LV_OPA_COVER);
+    lv_anim_set_duration(&anim, 500);
+    lv_anim_set_delay(&anim, 850);
+    lv_anim_start(&anim);
+
+    /* The full-screen boot layer must not be faded as a single object: that
+     * creates a full-screen draw layer whose buffer cannot fit in the LVGL
+     * heap and permanently stalls draw dispatch.  Hide it with the timer. */
+
+    /* Animation finishes ~2.6s; hold the finished boot screen ~0.9s more before
+     * hiding it and entering the main UI ("停顿一会再进主程序"). */
+    lv_timer_t *timer = lv_timer_create(boot_timer_cb, 3500, NULL);
+    lv_timer_set_repeat_count(timer, 1);
+}
+
+void ui_status_start_boot_animation(void)
+{
+    _lock_acquire(&s_lvgl_lock);
+    if (s_boot_layer && !s_boot_played) {
+        s_boot_played = true;
+        s_boot_active = true;
+        lv_obj_clear_flag(s_boot_layer, LV_OBJ_FLAG_HIDDEN);
+        start_boot_animations();
+    }
+    _lock_release(&s_lvgl_lock);
+}
+
+/* Low-rate ring rotation (~10 fps). A continuous lv_anim redraws every frame
+ * and kept LVGL from ever idling (watchdog); 10 fps is cheap and looks the same. */
+static void ring_rotate_timer_cb(lv_timer_t *timer)
+{
+    (void)timer;
+    if (s_asleep || !s_ring_mid || s_ring_radius <= 0) {
+        return;
+    }
+    if (s_scene == UI_SCENE_CONFIRM || s_scene == UI_SCENE_NONE ||
+        s_scene == UI_SCENE_MOUSE) {
+        return;  /* orbit hidden */
+    }
+    /* Rotate the dashed ring by moving the 28 dots along the circle. No
+     * transform_rotation (which allocates a temp layer every frame and, over
+     * time, exhausts the LVGL heap and stalls draw dispatch -> watchdog). */
+    s_ring_phase += 0.035f;  /* ~20 deg/s at 10 fps */
+    if (s_ring_phase >= 6.283185307179586f) {
+        s_ring_phase -= 6.283185307179586f;
+    }
+    const float step = 6.283185307179586f / (float)RING_DOT_COUNT;
+    for (int i = 0; i < RING_DOT_COUNT; ++i) {
+        if (!s_ring_dots[i]) {
+            continue;
+        }
+        const float a = s_ring_phase + step * (float)i;
+        const int x = s_ring_center + (int)(s_ring_radius * cosf(a)) - 1;
+        const int y = s_ring_center + (int)(s_ring_radius * sinf(a)) - 1;
+        lv_obj_set_pos(s_ring_dots[i], x, y);
+    }
+}
+
+/* Mouse-like focus mode: a minimal instrument "focus reticle" (thin green
+ * box + centre dot + < > hints), matching the app's dark/green design language.
+ * The status/hint text reuse the normal labels via set_scene(). */
+static void create_mouse_layer(void)
+{
+    s_mouse_layer = make_obj(s_screen, s_width, s_height, COLOR_BG, LV_OPA_TRANSP);
+    lv_obj_set_pos(s_mouse_layer, 0, 0);
+    lv_obj_add_flag(s_mouse_layer, LV_OBJ_FLAG_HIDDEN);
+
+    const int rw = s_compact ? 66 : 84;
+    const int rh = s_compact ? 46 : 56;
+    const int cy = s_compact ? -6 : -12;
+
+    lv_obj_t *box = make_obj(s_mouse_layer, rw, rh, COLOR_BG, LV_OPA_TRANSP);
+    lv_obj_set_style_border_color(box, COLOR_GREEN, 0);
+    lv_obj_set_style_border_width(box, 2, 0);
+    lv_obj_set_style_radius(box, 10, 0);
+    lv_obj_align(box, LV_ALIGN_CENTER, 0, cy);
+
+    lv_obj_t *dot = make_circle(s_mouse_layer, 6, COLOR_GREEN);
+    lv_obj_align(dot, LV_ALIGN_CENTER, 0, cy);
+
+    lv_obj_t *left = make_label(s_mouse_layer, "<", &ui_font_serif_24, COLOR_GREEN);
+    lv_obj_align(left, LV_ALIGN_CENTER, -(rw / 2 + 12), cy);
+    lv_obj_t *right = make_label(s_mouse_layer, ">", &ui_font_serif_24, COLOR_GREEN);
+    lv_obj_align(right, LV_ALIGN_CENTER, (rw / 2 + 12), cy);
+}
+
+void ui_status_set_mouse_mode(bool on)
+{
+    if (on) {
+        set_scene(UI_SCENE_MOUSE, "鼠标模式",
+                  s_mouse_calibrating ? "校准中 · 请保持静止" : "倾斜移动 · 主键点击/拖动 · 长按侧键滚动");
+    } else {
+        ui_status_set_idle();
+    }
+}
+
+void ui_status_set_mouse_calibrating(bool calibrating)
+{
+    s_mouse_calibrating = calibrating;
+    _lock_acquire(&s_lvgl_lock);
+    if (s_scene == UI_SCENE_MOUSE) {
+        strlcpy(s_hint_text,
+                calibrating ? "校准中 · 请保持静止" : "倾斜移动 · 主键点击/拖动 · 长按侧键滚动",
+                sizeof(s_hint_text));
+        update_texts_locked();
+    }
+    _lock_release(&s_lvgl_lock);
+}
+
+void ui_status_set_wifi_connected(bool connected)
+{
+    s_wifi_connected = connected;
+    _lock_acquire(&s_lvgl_lock);
+    for (int i = 0; i < 3; ++i) {
+        if (s_wifi_bars[i]) {
+            lv_obj_set_style_bg_color(s_wifi_bars[i], connected ? COLOR_GREEN : COLOR_MUTED, 0);
+            lv_obj_set_style_bg_opa(s_wifi_bars[i], connected ? LV_OPA_COVER : LV_OPA_40, 0);
+        }
+    }
+    _lock_release(&s_lvgl_lock);
 }
 
 static void create_status_ui(int width)
 {
-    s_screen = lv_display_get_screen_active(s_display);
-    lv_obj_set_style_bg_color(s_screen, lv_color_hex(0xfff7ed), 0);
-    lv_obj_set_style_text_color(s_screen, lv_color_hex(0x3f3440), 0);
-    lv_obj_set_style_pad_all(s_screen, 8, 0);
+    s_width = width;
+    s_height = board_lcd_config().height;
+    s_compact = s_height < 180;
 
-    s_top_label = lv_label_create(s_screen);
-    lv_label_set_text(s_top_label, s_device_name);
-    lv_obj_set_style_text_font(s_top_label, &lv_font_montserrat_10, 0);
-    lv_obj_set_style_text_color(s_top_label, lv_color_hex(0x7f7180), 0);
-    lv_label_set_long_mode(s_top_label, LV_LABEL_LONG_CLIP);
-    lv_obj_set_width(s_top_label, s_compact ? width - 81 : 66);
-    lv_obj_align(s_top_label, LV_ALIGN_TOP_LEFT, 12, 4);
+    s_screen = lv_obj_create(NULL);
+    lv_obj_set_style_bg_color(s_screen, COLOR_BG, 0);
+    lv_obj_set_style_bg_opa(s_screen, LV_OPA_COVER, 0);
+    lv_obj_set_style_pad_all(s_screen, 0, 0);
+    lv_obj_clear_flag(s_screen, LV_OBJ_FLAG_SCROLLABLE);
 
-    s_ble_dot = create_blob(s_screen, 8, 8, lv_color_hex(0x8fb8ff));
-    lv_obj_align(s_ble_dot, LV_ALIGN_TOP_LEFT, 0, 6);
+    create_top_bar();
+    create_orbit();
+    create_texts();
+    create_panel();
+    create_mouse_layer();
 
-    create_battery_ui(s_screen);
-    ui_status_icons_create(&s_icons, s_screen);
-    if (s_compact) {
-        lv_image_set_pivot(s_icons.root, 56, 56);
-        lv_image_set_scale(s_icons.root, LV_SCALE_NONE / 2);
-        lv_obj_align(s_icons.root, LV_ALIGN_TOP_MID, 0, -9);
-    }
+    s_dim_overlay = make_obj(s_screen, s_width, s_height, lv_color_black(), LV_OPA_50);
+    lv_obj_set_pos(s_dim_overlay, 0, 0);
+    lv_obj_add_flag(s_dim_overlay, LV_OBJ_FLAG_HIDDEN);
 
-    s_status_label = lv_label_create(s_screen);
-    lv_label_set_text(s_status_label, "Booting");
-    lv_obj_set_style_text_font(s_status_label,
-                               s_compact ? &lv_font_montserrat_14 : &lv_font_montserrat_16, 0);
-    lv_obj_set_style_text_color(s_status_label, lv_color_hex(0x3f3440), 0);
-    lv_obj_set_width(s_status_label, width - 16);
-    lv_obj_set_style_text_align(s_status_label, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_align(s_status_label, LV_ALIGN_TOP_MID, 0, s_compact ? 77 : 168);
+    create_boot_layer();
 
-    s_hint_label = lv_label_create(s_screen);
-    lv_label_set_long_mode(s_hint_label, LV_LABEL_LONG_WRAP);
-    lv_obj_set_width(s_hint_label, width - 16);
-    if (s_compact) {
-        lv_obj_set_style_text_font(s_hint_label, &lv_font_montserrat_10, 0);
-    }
-    lv_obj_set_style_text_align(s_hint_label, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_style_text_color(s_hint_label, lv_color_hex(0x7f7180), 0);
-    lv_label_set_text(s_hint_label, "Starting up");
-    lv_obj_align(s_hint_label, LV_ALIGN_BOTTOM_MID, 0, -10);
+    /* lv_obj_create(NULL) creates an independent screen; it must be loaded
+     * explicitly or LVGL keeps rendering the default blank screen. */
+    lv_screen_load(s_screen);
 
     s_ready = true;
+    s_scene = UI_SCENE_IDLE;
+    if (s_device_name[0]) {
+        lv_label_set_text(s_top_label, s_device_name);
+    }
     render_current_locked();
-}
+    /* Perpetual ring-rotation / core-pulse animations are intentionally NOT
+     * started: they redraw forever, keep LVGL from ever going idle, and (after
+     * a downclock) overflow the refresh backlog until the task watchdog fires.
+     * The UI is static when idle; only the attitude dot updates on movement. */
+    if (!s_att_timer) {
+        s_att_timer = lv_timer_create(attitude_timer_cb, 30, NULL);
+    }
+    if (!s_ring_timer) {
+        s_ring_timer = lv_timer_create(ring_rotate_timer_cb, 100, NULL);
+    }
+    /* The boot animation is started by a dedicated task shortly AFTER init
+     * (ui_status_start_boot_animation). Starting it inline here is unreliable:
+     * the first full-screen refresh can swallow it before the animation frames
+     * land, so it would sometimes show and sometimes not. */
 
-static void set_scene(ui_status_icon_scene_t scene, const char *status, const char *hint)
-{
-    _lock_acquire(&s_lvgl_lock);
-    s_scene = scene;
-    strlcpy(s_status_text, status ? status : "", sizeof(s_status_text));
-    strlcpy(s_hint_text, hint ? hint : "", sizeof(s_hint_text));
-    render_current_locked();
-    _lock_release(&s_lvgl_lock);
+    if (s_record_timer == NULL) {
+        s_record_timer = lv_timer_create(record_timer_cb, 1000, NULL);
+        lv_timer_pause(s_record_timer);
+    }
 }
 
 esp_err_t ui_status_init(void)
 {
     const board_lcd_t lcd = board_lcd_config();
     s_compact = lcd.height < 180;
+
     const ledc_timer_config_t backlight_timer = {
         .speed_mode = LCD_BACKLIGHT_LEDC_MODE,
         .duty_resolution = LEDC_TIMER_8_BIT,
         .timer_num = LCD_BACKLIGHT_LEDC_TIMER,
         .freq_hz = LCD_BACKLIGHT_PWM_HZ,
-        // RC_FAST clock remains active during light sleep, preventing backlight flicker
         .clk_cfg = LEDC_USE_RC_FAST_CLK,
     };
     ESP_RETURN_ON_ERROR(ledc_timer_config(&backlight_timer), TAG, "configure backlight timer");
@@ -329,46 +1377,53 @@ esp_err_t ui_status_init(void)
     ESP_RETURN_ON_ERROR(esp_lcd_panel_set_gap(panel, lcd.gap_x, lcd.gap_y), TAG, "set panel gap");
     ESP_RETURN_ON_ERROR(esp_lcd_panel_disp_on_off(panel, true), TAG, "turn display on");
 
-    lv_init();
-    s_display = lv_display_create(lcd.width, lcd.height);
-    ESP_RETURN_ON_FALSE(s_display, ESP_ERR_NO_MEM, TAG, "create lvgl display");
+    s_lcd_panel = panel;
 
-    const size_t draw_buffer_size = lcd.width * LVGL_DRAW_BUF_LINES * sizeof(lv_color16_t);
-    void *buf1 = spi_bus_dma_memory_alloc(lcd.host, draw_buffer_size, 0);
-    void *buf2 = spi_bus_dma_memory_alloc(lcd.host, draw_buffer_size, 0);
-    ESP_RETURN_ON_FALSE(buf1 && buf2, ESP_ERR_NO_MEM, TAG, "allocate lvgl draw buffers");
+    /* Official esp_lvgl_port: it owns the LVGL task, tick timer, mutex, DMA
+     * flush and double buffering (the robust path that avoids busy-wait / layer
+     * exhaustion). */
+    static const lvgl_port_cfg_t port_cfg = ESP_LVGL_PORT_INIT_CONFIG();
+    ESP_RETURN_ON_ERROR(lvgl_port_init(&port_cfg), TAG, "lvgl_port_init");
 
-    lv_display_set_buffers(s_display, buf1, buf2, draw_buffer_size, LV_DISPLAY_RENDER_MODE_PARTIAL);
-    lv_display_set_user_data(s_display, panel);
-    lv_display_set_color_format(s_display, LV_COLOR_FORMAT_RGB565);
-    lv_display_set_flush_cb(s_display, lvgl_flush_cb);
-
-    const esp_lcd_panel_io_callbacks_t callbacks = {
-        .on_color_trans_done = notify_lvgl_flush_ready,
+    const lvgl_port_display_cfg_t disp_cfg = {
+        .io_handle = io,
+        .panel_handle = panel,
+        .buffer_size = (uint32_t)(lcd.width * LVGL_DRAW_BUF_LINES),
+        .double_buffer = true,
+        .hres = (uint32_t)lcd.width,
+        .vres = (uint32_t)lcd.height,
+        .monochrome = false,
+        .rotation = {
+            .swap_xy = false,
+            .mirror_x = lcd.mirror,
+            .mirror_y = lcd.mirror,
+        },
+        .color_format = LV_COLOR_FORMAT_RGB565,
+        .flags = {
+            .buff_dma = true,
+            .swap_bytes = true,
+        },
     };
-    ESP_RETURN_ON_ERROR(esp_lcd_panel_io_register_event_callbacks(io, &callbacks, s_display),
-                        TAG, "register lcd callbacks");
+    s_display = lvgl_port_add_disp(&disp_cfg);
+    ESP_RETURN_ON_FALSE(s_display, ESP_ERR_NO_MEM, TAG, "lvgl_port_add_disp");
 
-    const esp_timer_create_args_t tick_timer_args = {
-        .callback = lvgl_tick_cb,
-        .name = "lvgl_tick",
-        .skip_unhandled_events = true,
-    };
-    esp_timer_handle_t tick_timer = NULL;
-    ESP_RETURN_ON_ERROR(esp_timer_create(&tick_timer_args, &tick_timer), TAG, "create lvgl tick");
-    ESP_RETURN_ON_ERROR(esp_timer_start_periodic(tick_timer, LVGL_TICK_PERIOD_MS * 1000),
-                        TAG, "start lvgl tick");
-
-    _lock_acquire(&s_lvgl_lock);
+    if (!lvgl_port_lock(0)) {
+        return ESP_ERR_TIMEOUT;
+    }
     create_status_ui(lcd.width);
-    _lock_release(&s_lvgl_lock);
+    lvgl_port_unlock();
 
-    BaseType_t task_ok = xTaskCreate(lvgl_task, "lvgl", LVGL_TASK_STACK_SIZE,
-                                     NULL, LVGL_TASK_PRIORITY, NULL);
-    ESP_RETURN_ON_FALSE(task_ok == pdPASS, ESP_ERR_NO_MEM, TAG, "create lvgl task");
+    lv_mem_monitor_t mem_mon;
+    lv_mem_monitor(&mem_mon);
+    ESP_LOGI(TAG, "lvgl mem total=%u free=%u biggest=%u used=%u%%", (unsigned)mem_mon.total_size,
+             (unsigned)mem_mon.free_size, (unsigned)mem_mon.free_biggest_size,
+             (unsigned)mem_mon.used_pct);
 
-    ESP_RETURN_ON_ERROR(ui_status_set_brightness(LCD_BACKLIGHT_DEFAULT), TAG, "set backlight");
-    ESP_LOGI(TAG, "%dx%d display ready", lcd.width, lcd.height);
+    /* Let the port task render the first (dark boot) frame before backlight on. */
+    vTaskDelay(pdMS_TO_TICKS(60));
+    (void)ui_status_set_brightness(LCD_BACKLIGHT_DEFAULT);
+
+    ESP_LOGI(TAG, "%dx%d display ready (esp_lvgl_port)", lcd.width, lcd.height);
     return ESP_OK;
 }
 
@@ -387,7 +1442,7 @@ void ui_status_prepare_deep_sleep(void)
 
     _lock_acquire(&s_lvgl_lock);
     if (s_display) {
-        esp_lcd_panel_handle_t panel = lv_display_get_user_data(s_display);
+        esp_lcd_panel_handle_t panel = s_lcd_panel;
         if (panel) {
             ESP_ERROR_CHECK_WITHOUT_ABORT(esp_lcd_panel_disp_on_off(panel, false));
         }
@@ -397,9 +1452,8 @@ void ui_status_prepare_deep_sleep(void)
 
 void ui_status_set_device_name(const char *device_name)
 {
-    strlcpy(s_device_name, device_name && device_name[0] ? device_name : "BLE",
+    strlcpy(s_device_name, device_name && device_name[0] ? device_name : "VS-0000",
             sizeof(s_device_name));
-
     _lock_acquire(&s_lvgl_lock);
     if (s_ready) {
         lv_label_set_text(s_top_label, s_device_name);
@@ -409,15 +1463,13 @@ void ui_status_set_device_name(const char *device_name)
 
 void ui_status_set_advertising(void)
 {
-    ESP_LOGD(TAG, "advertising");
-    set_scene(UI_STATUS_ICON_PAIRING, "Disconnected", "Press main to pair");
+    set_scene(UI_SCENE_PAIRING, "未连接", "按住主键 · 配对");
 }
 
 void ui_status_set_pairing(const char *device_name)
 {
-    ESP_LOGD(TAG, "pairing %s", device_name ? device_name : "");
     ui_status_set_device_name(device_name);
-    set_scene(UI_STATUS_ICON_PAIRING, "Pairing", device_name ? device_name : "VS-0000");
+    set_scene(UI_SCENE_PAIRING, "配对", "在桌面端选择设备");
 }
 
 bool board_has_display(void)
@@ -427,14 +1479,16 @@ bool board_has_display(void)
 
 void ui_status_flash_connected(void)
 {
-    /* LCD boards show the connected state in their regular status view. */
 }
 
 void ui_status_set_idle_hint(const char *hint)
 {
+    const char *localized = localized_status_text(hint);
+    /* An empty hint must fall back to the built-in standby prompt, never blank it. */
+    const char *next_hint = (localized && localized[0]) ? localized : "单击主键 · 说话";
     _lock_acquire(&s_lvgl_lock);
-    strlcpy(s_idle_hint_text, hint ? hint : "", sizeof(s_idle_hint_text));
-    if (s_scene == UI_STATUS_ICON_IDLE) {
+    strlcpy(s_idle_hint_text, next_hint, sizeof(s_idle_hint_text));
+    if (s_scene == UI_SCENE_IDLE && s_ready) {
         strlcpy(s_hint_text, s_idle_hint_text, sizeof(s_hint_text));
         render_current_locked();
     }
@@ -443,36 +1497,30 @@ void ui_status_set_idle_hint(const char *hint)
 
 void ui_status_set_idle(void)
 {
-    ESP_LOGD(TAG, "idle");
-    set_scene(UI_STATUS_ICON_IDLE, "Ready", s_idle_hint_text);
+    set_scene(UI_SCENE_IDLE, "待命", s_idle_hint_text);
 }
 
 void ui_status_set_idle_dimmed(bool dimmed)
 {
-    ESP_LOGD(TAG, "idle dimmed=%d", dimmed);
     _lock_acquire(&s_lvgl_lock);
     if (s_dimmed != dimmed) {
         s_dimmed = dimmed;
-        render_current_locked();
+        if (s_ready) {
+            render_current_locked();
+        }
     }
     _lock_release(&s_lvgl_lock);
 }
 
 void ui_status_set_recording(uint32_t session_id)
 {
-    ESP_LOGD(TAG, "recording session %" PRIu32, session_id);
     (void)session_id;
-
-    _lock_acquire(&s_lvgl_lock);
-    s_scene = UI_STATUS_ICON_RECORDING;
-    strlcpy(s_status_text, "Listening", sizeof(s_status_text));
-    strlcpy(s_hint_text, "Speak now", sizeof(s_hint_text));
-    render_current_locked();
-    _lock_release(&s_lvgl_lock);
+    set_scene(UI_SCENE_RECORDING, "聆听", "松开 · 发送");
 }
 
 void ui_status_set_battery(int level_percent, bool charging, bool usb_powered)
 {
+    (void)usb_powered;
     if (level_percent < 0) {
         level_percent = 0;
     } else if (level_percent > 100) {
@@ -481,37 +1529,58 @@ void ui_status_set_battery(int level_percent, bool charging, bool usb_powered)
 
     _lock_acquire(&s_lvgl_lock);
     if (s_ready) {
-        const int fill_width = MAX(2, (level_percent * 14) / 100);
+        const int max_fill = s_compact ? 9 : 12;
+        const int fill_width = MAX(1, (level_percent * max_fill) / 100);
         lv_obj_set_width(s_battery_fill, fill_width);
-        lv_obj_set_style_bg_color(s_battery_fill,
-                                  level_percent <= 20 ? lv_color_hex(0xf97373) :
-                                  charging || usb_powered ? lv_color_hex(0x5ec4ff) :
-                                  lv_color_hex(0x67c59b),
-                                  0);
+        const lv_color_t fill_color = level_percent <= 20
+                                          ? COLOR_ERROR
+                                          : (charging ? COLOR_CHARGE : COLOR_GREEN);
+        lv_obj_set_style_bg_color(s_battery_fill, fill_color, 0);
         lv_label_set_text_fmt(s_battery_label, "%d%%", level_percent);
+        if (charging) {
+            lv_obj_set_style_text_color(s_battery_label, COLOR_CHARGE, 0);
+            lv_obj_clear_flag(s_charge_label, LV_OBJ_FLAG_HIDDEN);
+        } else {
+            lv_obj_set_style_text_color(s_battery_label, COLOR_MUTED, 0);
+            lv_obj_add_flag(s_charge_label, LV_OBJ_FLAG_HIDDEN);
+        }
     }
     _lock_release(&s_lvgl_lock);
 }
 
-const char *ui_status_output_kind(void) { return "lcd"; }
+const char *ui_status_output_kind(void)
+{
+    return "lcd";
+}
 
-void ui_status_set_output(uint32_t rgb, uint32_t period_ms, bool low_battery_hint, const char *title, const char *text, const char *icon)
+void ui_status_set_output(uint32_t rgb, uint32_t period_ms, bool low_battery_hint,
+                          const char *title, const char *text, const char *icon)
 {
     (void)rgb;
     (void)period_ms;
     (void)low_battery_hint;
-    ui_status_icon_scene_t image = UI_STATUS_ICON_IDLE;
-    if (!strcmp(icon, "none")) image = UI_STATUS_ICON_NONE;
-    if (!strcmp(icon, "mic")) image = UI_STATUS_ICON_RECORDING;
-    if (!strcmp(icon, "thinking")) image = UI_STATUS_ICON_TRANSCRIBING;
-    if (!strcmp(icon, "error")) image = UI_STATUS_ICON_ERROR;
-    set_scene(image, title, text);
+
+    if (title && strcmp(title, "Confirm") == 0) {
+        set_scene(UI_SCENE_CONFIRM, "请确认", text ? text : "");
+        return;
+    }
+
+    if (icon && strcmp(icon, "none") == 0) {
+        set_scene(UI_SCENE_NONE, title ? title : "待命", text ? text : "");
+    } else if (icon && strcmp(icon, "mic") == 0) {
+        set_scene(UI_SCENE_RECORDING, title ? title : "聆听", text ? text : "松开 · 发送");
+    } else if (icon && strcmp(icon, "thinking") == 0) {
+        set_scene(UI_SCENE_TRANSCRIBING, title ? title : "转写", text ? text : "");
+    } else if (icon && strcmp(icon, "error") == 0) {
+        set_scene(UI_SCENE_ERROR, "无信号", text ? text : "");
+    } else {
+        set_scene(UI_SCENE_IDLE, title ? title : "待命", text ? text : "");
+    }
 }
 
 void ui_status_set_partial_text(const char *text)
 {
-    ESP_LOGD(TAG, "partial: %s", text ? text : "");
-    set_scene(UI_STATUS_ICON_TRANSCRIBING, "Thinking", text ? text : "");
+    set_scene(UI_SCENE_TRANSCRIBING, "转写", text ? text : "边缘识别");
 }
 
 void ui_status_set_ota_progress(uint32_t written, uint32_t size)
@@ -522,16 +1591,16 @@ void ui_status_set_ota_progress(uint32_t written, uint32_t size)
         percent = MIN(100, (written * 100) / size);
     }
     snprintf(hint, sizeof(hint), "%" PRIu32 "%%", percent);
-    set_scene(UI_STATUS_ICON_TRANSCRIBING, "Updating", hint);
+    set_scene(UI_SCENE_TRANSCRIBING, "更新中", hint);
 }
 
 void ui_status_set_ota_rebooting(void)
 {
-    set_scene(UI_STATUS_ICON_TRANSCRIBING, "Rebooting", "Firmware updated");
+    set_scene(UI_SCENE_TRANSCRIBING, "重启中", "固件已更新");
 }
 
 void ui_status_set_error(const char *message)
 {
     ESP_LOGE(TAG, "%s", message ? message : "unknown error");
-    set_scene(UI_STATUS_ICON_ERROR, "", message ? message : "Unknown error");
+    set_scene(UI_SCENE_ERROR, "无信号", message ? message : "未知错误");
 }

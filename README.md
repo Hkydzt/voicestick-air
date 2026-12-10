@@ -218,7 +218,7 @@ voicestick/firmwares/magiclick_2p5/<version>/manifest.json
 voicestick/firmwares/magiclick_2p5/latest/manifest.json
 ```
 
-The macOS app checks the stable latest manifest URL on app launch, on device connect/reconnect, and at most once every 24 hours while running. The menu also has `Check for Firmware Updates` for a manual refresh. If a connected device reports an older `firmware_version` than the manifest version, its device submenu shows `Update to <version>...`. The app downloads the manifest `ota_url` and verifies `ota_size` plus `ota_sha256` before starting BLE OTA.
+The macOS app checks the stable latest manifest URL on app launch, on device connect/reconnect, and at most once every 24 hours while running. The menu also has `Check for Firmware Updates` for a manual refresh. If a connected device reports an older `firmware_version` than the manifest version, its device submenu shows `Update to <version>...`. The app downloads the manifest `ota_url` and verifies `ota_size` plus `ota_sha256` before starting BLE OTA. The Windows app additionally offers `Update from Local Firmware File...`, which validates an ESP32 app image descriptor and sends it over BLE without consulting the manifest or comparing versions.
 
 Configure these GitHub secrets before running the release workflow:
 
@@ -300,7 +300,7 @@ Fields:
 | `device_theme_colors` | Optional per-device overlay colors, for example `C3D8:pink,09AF:green` |
 | `device_overlay_positions` | Optional per-device overlay positions, for example `C3D8:top_left,09AF:bottom_right` |
 | `auto_enter` | Whether to press Return after paste |
-| `overlay_size` | Windows overlay size (whole overlay, including text and buttons): `small`, `standard`, `large`, or `extra_large` |
+| `overlay_size` | Windows overlay size (whole overlay, including text and buttons): `tiny`, `small`, `standard`, `large`, or `extra_large` |
 | `[button_gestures]` | Windows client per-button single/double/triple/long-press action mapping; defaults to `cancel_restore` for the secondary single click and `none` for the other seven gestures |
 | `debug_audio_cache` | Whether to save debug Ogg Opus files |
 | `debug_audio_dir` | Debug audio output directory |

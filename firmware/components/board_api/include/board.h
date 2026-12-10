@@ -47,15 +47,27 @@ size_t board_buttons(const board_button_t **buttons);
 
 esp_err_t board_init(void);
 
+/* Play the short power-on sound. Boards without a speaker return
+ * ESP_ERR_NOT_SUPPORTED; callers must treat that as optional. */
+esp_err_t board_speaker_play_boot(void);
+
 esp_err_t board_power_events_init(board_power_event_cb_t callback);
 /* Call from task context after the callback fired. */
 void board_power_events_rearm(void);
+/* True while the hardware power key is currently held (for long-press off). */
+bool board_power_key_pressed(void);
+/* Request a true power-off (PMIC shutdown). ESP_ERR_NOT_SUPPORTED if unsupported;
+ * callers may fall back to deep sleep. */
+esp_err_t board_power_off(void);
 
 esp_err_t board_battery_level(int *level_percent);
 esp_err_t board_battery_charging(bool *charging);
 esp_err_t board_usb_powered(bool *usb_powered);
 /* True when the battery is too low to keep running without external power. */
 bool board_battery_critical(void);
+/* Hint that the board is under heavy load (audio/WiFi/OTA), so voltage-based
+ * state-of-charge should be held rather than trusted. */
+void board_battery_set_busy(bool busy);
 
 /*
  * Power down board peripherals and arm the deep-sleep wake sources: the talk

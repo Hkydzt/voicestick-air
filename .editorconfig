@@ -1,0 +1,32 @@
+root = true
+
+# 统一编辑器行为（跨平台/跨工具），不涉及构建。
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+indent_size = 4
+
+[*.md]
+trim_trailing_whitespace = false
+
+[*.{yml,yaml}]
+indent_size = 2
+
+[*.{c,h,cc,cpp,hpp,ino}]
+indent_size = 4
+
+[CMakeLists.txt]
+indent_style = tab
+indent_size = 4
+
+[*.{bat,cmd}]
+end_of_line = crlf
+indent_style = unset
+indent_size = unset
+
+[*.{csv,conf,toml}]
+indent_style = unset
+indent_size = unset

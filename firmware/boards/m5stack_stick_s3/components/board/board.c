@@ -88,7 +88,7 @@ const board_imu_t *board_imu(void)
         .has_gyro = true,
         .accel_lsb_per_g = 8192,
         .gyro_lsb_per_dps = 16.384f,
-        .max_rate_hz = 100,
+        .max_rate_hz = 200,
         .set_enabled = set_imu_enabled,
         .read_samples = read_imu_samples,
     };
@@ -157,7 +157,13 @@ es8311_input_board_t board_es8311_input_config(void)
             .din = STICK_S3_PIN_ES8311_DOUT,
         },
         .gain_db = 36.0f,
+        .speaker_enable = stick_s3_board_speaker_enable,
     };
+}
+
+esp_err_t board_speaker_play_boot(void)
+{
+    return es8311_input_play_boot();
 }
 
 static esp_err_t new_st7789(esp_lcd_panel_io_handle_t io, esp_lcd_panel_handle_t *panel)
@@ -264,6 +270,21 @@ bool board_battery_critical(void)
 {
     /* The M5PM1 PMIC cuts power itself. */
     return false;
+}
+
+void board_battery_set_busy(bool busy)
+{
+    stick_s3_board_battery_set_busy(busy);
+}
+
+esp_err_t board_power_off(void)
+{
+    return stick_s3_board_power_off();
+}
+
+bool board_power_key_pressed(void)
+{
+    return stick_s3_board_power_key_pressed();
 }
 
 esp_err_t board_prepare_deep_sleep(bool usb_wake_only)

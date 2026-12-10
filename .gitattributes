@@ -1,0 +1,37 @@
+# Git 层字节/行尾处理。
+#
+# 说明：暂不启用全局 "* text=auto eol=lf" 的强制归一化——本仓库历史文件
+# 行尾不统一，一次性归一化会产生大面积无意义 diff。需要时再单独开关并复核。
+# .editorconfig 已约束编辑器用 LF。下列为安全的、零 diff 的声明：
+
+# 二进制：禁止行尾转换与文本 diff
+*.bin   binary
+*.a     binary
+*.o     binary
+*.so    binary
+*.elf   binary
+*.png   binary
+*.jpg   binary
+*.jpeg  binary
+*.gif   binary
+*.webp  binary
+*.mp3   binary
+*.wav   binary
+*.ogg   binary
+*.opus  binary
+*.pdf   binary
+*.zip   binary
+*.dmg   binary
+*.msi   binary
+*.exe   binary
+*.dll   binary
+*.lib   binary
+
+# Windows 批处理必须 CRLF（cmd.exe 对 LF 容错不佳）
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# 第三方托管组件与构建/分发产物：按原样处理，不参与规范化
+managed_components/** -text
+build/**              -text
+dist/**               -text

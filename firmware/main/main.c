@@ -5,10 +5,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
+#include "freertos/semphr.h"
 
 #include "button_gpio.h"
 #include "cJSON.h"
@@ -26,10 +30,12 @@
 #include "board.h"
 #include "ui_status.h"
 #include "voice_ble.h"
+#include "wifi_manager.h"
+#include "wifi_ota.h"
 
 static const char *TAG = "voice_stick";
 
-#define BATTERY_REFRESH_FALLBACK_US (60 * 1000000ULL)
+#define BATTERY_REFRESH_FALLBACK_US (10 * 1000000ULL)
 #define ACTIVE_WINDOW_TIMEOUT_MS (30 * 1000)
 #define ACTIVE_WINDOW_TIMEOUT_US (ACTIVE_WINDOW_TIMEOUT_MS * 1000ULL)
 #define HANDSHAKE_WINDOW_TIMEOUT_US (3 * 1000000ULL)
@@ -38,8 +44,10 @@ static const char *TAG = "voice_stick";
 #define FAST_DOWNLINK_NOP_INTERVAL_US (FAST_DOWNLINK_NOP_INTERVAL_MS * 1000LL)
 #define DISPLAY_ACTIVE_BRIGHTNESS 128
 #define DISPLAY_DIM_BRIGHTNESS 32
+#define SCREEN_OFF_TIMEOUT_US (60LL * 1000 * 1000)
 #define DEEP_SLEEP_TIMEOUT_US (CONFIG_VOICE_STICK_DEEP_SLEEP_TIMEOUT_S * 1000000ULL)
 #define DISCONNECTED_SLEEP_TIMEOUT_US (CONFIG_VOICE_STICK_DISCONNECTED_SLEEP_TIMEOUT_S * 1000000ULL)
+#define CONNECTED_SLEEP_TIMEOUT_US (CONFIG_VOICE_STICK_CONNECTED_SLEEP_TIMEOUT_S * 1000000ULL)
 #define MAX_BUTTONS 4
 #define IMU_MIN_LEASE_MS 500
 #define IMU_MAX_LEASE_MS 5000
@@ -66,15 +74,19 @@ typedef enum {
     APP_EVENT_BLE_DISCONNECTED,
     APP_EVENT_PAIRING_OPENED,
     APP_EVENT_PAIRING_CLOSED,
+    APP_EVENT_WIFI_CHANGED,
     APP_EVENT_POWER_IRQ,
     APP_EVENT_BATTERY_REFRESH,
     APP_EVENT_INACTIVITY_TIMEOUT,
+    APP_EVENT_SCREEN_OFF,
     APP_EVENT_HANDSHAKE_TIMEOUT,
     APP_EVENT_ENTER_DEEP_SLEEP,
     APP_EVENT_OTA_BEGIN,
     APP_EVENT_OTA_PROGRESS,
     APP_EVENT_OTA_DONE,
     APP_EVENT_OTA_END,
+    APP_EVENT_WIFI_OTA_ERROR,
+    APP_EVENT_BUTTON_GESTURE,
 } app_event_type_t;
 
 typedef struct {
@@ -83,6 +95,7 @@ typedef struct {
     uint32_t timestamp_ms;
     uint32_t written;
     uint32_t size;
+    uint8_t gesture;
     char *json;
 } app_event_t;
 
@@ -129,6 +142,8 @@ static char s_output_title[32], s_output_icon[12];
 static uint32_t s_output_rgb, s_output_period_ms;
 static bool s_output_low_battery_hint;
 static bool s_display_dimmed;
+static bool s_screen_off;
+static esp_timer_handle_t s_screen_off_timer;
 static bool s_handshake_window_open;
 static bool s_app_controls_nop;
 static unsigned s_nop_subscription_epoch;
@@ -136,6 +151,7 @@ static uint32_t s_nop_interval_ms = FAST_DOWNLINK_NOP_INTERVAL_MS;
 static int64_t s_fast_downlink_until_us;
 static int64_t s_fast_downlink_next_nop_us;
 static bool s_ota_updating;
+static bool s_wifi_ota_active;
 static bool s_pairing_open;
 static bool s_recording_pm_locked;
 static bool s_ota_pm_locked;
@@ -148,8 +164,37 @@ static bool s_battery_reported;
 static int s_last_reported_percent;
 static bool s_last_reported_charging;
 static bool s_last_reported_usb;
+/* EMA low-pass for the level dot (alpha=0.15 @50Hz, ~1.4Hz) to stop static jitter. */
+static float s_att_filt_ax;
+static float s_att_filt_ay;
+static bool s_att_filt_init;
+static bool s_tilt_reset_req;
+static bool s_side_active;          /* side button currently held (tilt on) */
+static bool s_mouse_mode;           /* mouse-like focus mode (toggled by primary double-click) */
+static bool s_mouse_ui_cal_done;
+static bool s_mouse_scroll_mode;   /* side held -> tilt = wheel scroll */
+static float s_am_wheel_accum;
+static int s_mouse_udp_sock = -1;
+static struct sockaddr_in s_mouse_udp_addr;
+static bool s_mouse_udp_ready;
+/* ---- Air-mouse core ported from tomokusaba/m5stack-ble-mouse (AirMouse.h) ---- */
+typedef struct { float x, y, z; } am_vec3;
+static bool s_am_calibrated;
+static am_vec3 s_am_bias, s_am_gravity, s_am_prev_accel;
+static bool s_am_has_prev;
+static int64_t s_am_prev_us;
+static int64_t s_am_window_start_us;
+static int s_am_cal_n;
+static am_vec3 s_am_cal_gyro_sum, s_am_cal_accel_sum;
+static int64_t s_am_still_us;
+static float s_am_filt_yaw, s_am_filt_pitch;
+static float s_am_pend_x, s_am_pend_y;
+static float s_att_base_ax;         /* accel at the press instant (baseline) */
+static float s_att_base_ay;
 
 static esp_pm_lock_handle_t s_cpu_freq_lock;
+static esp_pm_lock_handle_t s_screen_freq_lock;
+static bool s_screen_boosted;
 #if CONFIG_IDF_TARGET_ESP32C3
 static esp_pm_lock_handle_t s_button_no_light_sleep;
 /* Each held button owns one reference to the same PM lock. */
@@ -164,6 +209,8 @@ static QueueHandle_t s_app_event_queue;
 static void update_battery_status(void);
 static void update_ble_link_speed(void);
 static void render_display_state(void);
+static void queue_app_event(app_event_type_t type);
+static void queue_app_event_with_ota(app_event_type_t type, uint32_t written, uint32_t size);
 
 static uint64_t now_timestamp_ms(void)
 {
@@ -199,7 +246,7 @@ static esp_err_t init_power_management(void)
 {
     const esp_pm_config_t pm_config = {
         .max_freq_mhz = CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ,
-        .min_freq_mhz = CONFIG_XTAL_FREQ,
+        .min_freq_mhz = 40,
         .light_sleep_enable = false,
     };
     esp_err_t err = esp_pm_configure(&pm_config);
@@ -207,6 +254,10 @@ static esp_err_t init_power_management(void)
         return err;
     }
     err = esp_pm_lock_create(ESP_PM_CPU_FREQ_MAX, 0, "recording_cpu", &s_cpu_freq_lock);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = esp_pm_lock_create(ESP_PM_CPU_FREQ_MAX, 0, "screen_cpu", &s_screen_freq_lock);
     if (err != ESP_OK) {
         return err;
     }
@@ -281,16 +332,27 @@ static void restart_deep_sleep_timer(void)
         return;
     }
     (void)esp_timer_stop(s_deep_sleep_timer);
-    if (!s_imu_stream.active && !s_audio_stream.capturing && !s_ota_updating &&
-        !is_external_powered()) {
-        uint64_t timeout_us = DEEP_SLEEP_TIMEOUT_US;
-        if (!voice_ble_is_connected() && DISCONNECTED_SLEEP_TIMEOUT_US < timeout_us) {
+    if (s_imu_stream.active || s_audio_stream.capturing || s_ota_updating || is_external_powered()) {
+        return;
+    }
+
+    uint64_t timeout_us;
+    if (voice_ble_is_connected()) {
+        /* Stay available to the host; light sleep and the BLE idle interval keep power low. */
+        timeout_us = CONNECTED_SLEEP_TIMEOUT_US;
+        if (timeout_us == 0) {
+            return;
+        }
+    } else {
+        timeout_us = DEEP_SLEEP_TIMEOUT_US;
+        if (DISCONNECTED_SLEEP_TIMEOUT_US < timeout_us) {
             timeout_us = DISCONNECTED_SLEEP_TIMEOUT_US;
         }
-        esp_err_t err = esp_timer_start_once(s_deep_sleep_timer, timeout_us);
-        if (err != ESP_OK) {
-            ESP_LOGW(TAG, "start deep sleep timer failed: %s", esp_err_to_name(err));
-        }
+    }
+
+    esp_err_t err = esp_timer_start_once(s_deep_sleep_timer, timeout_us);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "start deep sleep timer failed: %s", esp_err_to_name(err));
     }
 }
 
@@ -326,20 +388,53 @@ static void update_ble_link_speed(void)
     }
 }
 
+/* Screen stage drives CPU frequency with a PM lock instead of runtime
+ * esp_pm_configure(): reconfiguring PM at runtime can trigger the interrupt
+ * watchdog while BLE/flash are active. 0 = bright: hold CPU_FREQ_MAX (240MHz);
+ * dim/off: release it so DFS drops to the configured minimum. */
+static int s_screen_stage = -1;
+static void set_screen_stage(int stage)
+{
+    if (s_screen_stage == stage) {
+        return;
+    }
+    s_screen_stage = stage;
+    if (stage < 2) {
+        /* Bright or dimmed (still animating): keep full CPU so LVGL can keep up. */
+        if (!s_screen_boosted && s_screen_freq_lock) {
+            esp_pm_lock_acquire(s_screen_freq_lock);
+            s_screen_boosted = true;
+        }
+    } else if (s_screen_boosted && s_screen_freq_lock) {
+        /* Screen fully off (animations stopped): allow downclock. */
+        esp_pm_lock_release(s_screen_freq_lock);
+        s_screen_boosted = false;
+    }
+}
+
 static void note_activity(void)
 {
-    if (s_display_dimmed) {
+    if (s_display_dimmed || s_screen_off) {
+        const bool was_off = s_screen_off;
         esp_err_t err = ui_status_set_brightness(DISPLAY_ACTIVE_BRIGHTNESS);
         if (err != ESP_OK) {
             ESP_LOGW(TAG, "restore brightness failed: %s", esp_err_to_name(err));
         } else {
             s_display_dimmed = false;
+            s_screen_off = false;
             ui_status_set_idle_dimmed(false);
+            if (s_screen_off_timer) {
+                (void)esp_timer_stop(s_screen_off_timer);
+            }
+            if (was_off) {
+                ui_status_set_screen_asleep(false);
+            }
         }
     }
     restart_inactivity_timer();
     restart_deep_sleep_timer();
     update_ble_link_speed();
+    set_screen_stage(0);
 }
 
 static void render_display_state(void)
@@ -847,7 +942,7 @@ static void handle_rpc_stream_start(bool has_id, double id_num, const cJSON *par
 
         uint64_t rate_hz = 0;
         if (!json_exact_uint(cJSON_GetObjectItemCaseSensitive(fmt, "rate_hz"), &rate_hz) ||
-            (rate_hz != 50 && rate_hz != 100) || rate_hz > s_imu->max_rate_hz) {
+            (rate_hz != 50 && rate_hz != 100 && rate_hz != 200) || rate_hz > s_imu->max_rate_hz) {
             send_rpc_error(has_id, id_num, "unsupported", "unsupported imu rate_hz");
             return;
         }
@@ -985,6 +1080,241 @@ static void handle_rpc_display_set(bool has_id, double id_num, const cJSON *para
     send_rpc_result(has_id, id_num, cJSON_CreateObject());
 }
 
+/* ---- WiFi provisioning + WiFi OTA integration ---- */
+
+typedef struct {
+    bool has_id;
+    double id_num;
+} wifi_rpc_task_ctx_t;
+
+static void wifi_ota_progress_cb(uint32_t written, uint32_t size)
+{
+    queue_app_event_with_ota(APP_EVENT_OTA_PROGRESS, written, size);
+}
+
+static void wifi_ota_done_cb(void)
+{
+    queue_app_event_with_ota(APP_EVENT_OTA_DONE, 0, 0);
+}
+
+static void wifi_ota_error_cb(const char *code)
+{
+    ESP_LOGW(TAG, "wifi ota failed: %s", code ? code : "unknown");
+    /* Runs on the wifi_ota task; marshal to app_event_task so the BLE control
+     * event is emitted from the single-threaded context. */
+    char *printed = NULL;
+    cJSON *data = cJSON_CreateObject();
+    if (data) {
+        cJSON_AddStringToObject(data, "code", code ? code : "failed");
+        printed = cJSON_PrintUnformatted(data);
+        cJSON_Delete(data);
+    }
+    if (s_app_event_queue) {
+        app_event_t event = {.type = APP_EVENT_WIFI_OTA_ERROR, .json = printed};
+        if (xQueueSend(s_app_event_queue, &event, 0) != pdTRUE) {
+            if (printed) cJSON_free(printed);
+        }
+    } else if (printed) {
+        cJSON_free(printed);
+    }
+}
+
+/* Runs on the wifi_manager worker/event context. Marshals the state change onto
+ * app_event_task so BLE reporting and activity tracking stay single-threaded. */
+static void wifi_event_cb(const char *state, const char *ssid, const char *ip,
+                          const char *error_code)
+{
+    cJSON *data = cJSON_CreateObject();
+    if (!data) {
+        return;
+    }
+    cJSON_AddStringToObject(data, "state", state ? state : "");
+    cJSON_AddStringToObject(data, "ssid", ssid ? ssid : "");
+    cJSON_AddStringToObject(data, "ip", ip ? ip : "");
+    cJSON_AddStringToObject(data, "error_code", error_code ? error_code : "");
+    char *printed = cJSON_PrintUnformatted(data);
+    cJSON_Delete(data);
+    if (!printed) {
+        return;
+    }
+    if (!s_app_event_queue) {
+        cJSON_free(printed);
+        return;
+    }
+    app_event_t event = {
+        .type = APP_EVENT_WIFI_CHANGED,
+        .written = (state && strcmp(state, "connected") == 0) ? 1 : 0,
+        .json = printed,
+    };
+    if (xQueueSend(s_app_event_queue, &event, 0) != pdTRUE) {
+        ESP_LOGW(TAG, "drop wifi.changed: event queue full");
+        cJSON_free(printed);
+    }
+}
+
+static void wifi_scan_rpc_task(void *arg)
+{
+    wifi_rpc_task_ctx_t *ctx = (wifi_rpc_task_ctx_t *)arg;
+    wifi_scan_entry_t entries[12];
+    size_t count = 0;
+    esp_err_t err = wifi_manager_scan(entries, 12, &count);
+    if (err != ESP_OK) {
+        send_rpc_error(ctx->has_id, ctx->id_num, "wifi_unavailable", esp_err_to_name(err));
+    } else {
+        cJSON *res = cJSON_CreateObject();
+        cJSON *networks = res ? cJSON_AddArrayToObject(res, "networks") : NULL;
+        if (!res || !networks) {
+            cJSON_Delete(res);
+            send_rpc_error(ctx->has_id, ctx->id_num, "wifi_unavailable", "out of memory");
+        } else {
+            for (size_t i = 0; i < count; ++i) {
+                cJSON *node = cJSON_CreateObject();
+                if (!node) {
+                    break;
+                }
+                cJSON_AddStringToObject(node, "ssid", entries[i].ssid);
+                cJSON_AddNumberToObject(node, "rssi", entries[i].rssi);
+                cJSON_AddBoolToObject(node, "secure", entries[i].secure);
+                cJSON_AddNumberToObject(node, "channel", entries[i].channel);
+                cJSON_AddItemToArray(networks, node);
+            }
+            /* Keep the serialized response under the 1024-byte control limit by
+               dropping the weakest networks (array is RSSI-sorted) if needed. */
+            char *check = cJSON_PrintUnformatted(res);
+            while (check && strlen(check) > 940 && cJSON_GetArraySize(networks) > 0) {
+                cJSON_free(check);
+                cJSON_DeleteItemFromArray(networks, cJSON_GetArraySize(networks) - 1);
+                check = cJSON_PrintUnformatted(res);
+            }
+            if (check) {
+                cJSON_free(check);
+            }
+            send_rpc_result(ctx->has_id, ctx->id_num, res);
+        }
+    }
+    free(ctx);
+    vTaskDelete(NULL);
+}
+
+static void handle_rpc_wifi_status(bool has_id, double id_num)
+{
+    wifi_manager_status_t status;
+    wifi_manager_get_status(&status);
+
+    cJSON *res = cJSON_CreateObject();
+    if (!res) {
+        send_rpc_error(has_id, id_num, "wifi_unavailable", "out of memory");
+        return;
+    }
+    cJSON_AddBoolToObject(res, "wifi_ready", wifi_manager_ready());
+    cJSON_AddBoolToObject(res, "connected", status.connected);
+    cJSON_AddStringToObject(res, "ssid", status.ssid);
+    cJSON_AddStringToObject(res, "ip", status.ip);
+    cJSON_AddNumberToObject(res, "rssi", status.rssi);
+    send_rpc_result(has_id, id_num, res);
+}
+
+static void handle_rpc_wifi_scan(bool has_id, double id_num)
+{
+    if (!has_id) {
+        return;
+    }
+    if (!wifi_manager_ready()) {
+        send_rpc_error(has_id, id_num, "wifi_unavailable", "wifi not ready");
+        return;
+    }
+    wifi_rpc_task_ctx_t *ctx = (wifi_rpc_task_ctx_t *)calloc(1, sizeof(*ctx));
+    if (!ctx) {
+        send_rpc_error(has_id, id_num, "wifi_unavailable", "out of memory");
+        return;
+    }
+    ctx->has_id = has_id;
+    ctx->id_num = id_num;
+    if (xTaskCreate(wifi_scan_rpc_task, "wifi_scan_rpc", 4096, ctx, 5, NULL) != pdPASS) {
+        free(ctx);
+        send_rpc_error(has_id, id_num, "wifi_unavailable", "task create failed");
+    }
+}
+
+static void handle_rpc_wifi_connect(bool has_id, double id_num, const cJSON *params)
+{
+    if (!has_id) {
+        return;
+    }
+    const char *ssid = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(params, "ssid"));
+    const char *password = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(params, "password"));
+
+    if (!wifi_manager_ready()) {
+        send_rpc_error(has_id, id_num, "wifi_unavailable", "wifi not ready");
+    } else if (!ssid || ssid[0] == '\0' || strlen(ssid) > 32 ||
+               (password && strlen(password) > 64)) {
+        send_rpc_error(has_id, id_num, "invalid_params", "invalid ssid or password");
+    } else if (wifi_manager_connect(ssid, password) != ESP_OK) {
+        send_rpc_error(has_id, id_num, "wifi_unavailable", "connect failed to start");
+    } else {
+        cJSON *res = cJSON_CreateObject();
+        cJSON_AddBoolToObject(res, "connecting", true);
+        send_rpc_result(has_id, id_num, res);
+    }
+}
+
+static void handle_rpc_wifi_disconnect(bool has_id, double id_num)
+{
+    if (!has_id) {
+        return;
+    }
+    if (!wifi_manager_ready()) {
+        send_rpc_error(has_id, id_num, "wifi_unavailable", "wifi not ready");
+    } else if (wifi_manager_disconnect() != ESP_OK) {
+        send_rpc_error(has_id, id_num, "wifi_unavailable", "disconnect failed");
+    } else {
+        send_rpc_result(has_id, id_num, cJSON_CreateObject());
+    }
+}
+
+static void handle_rpc_wifi_ota_start(bool has_id, double id_num, const cJSON *params)
+{
+    if (!has_id) {
+        return;
+    }
+    const char *url = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(params, "url"));
+    const char *sha = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(params, "sha256"));
+    uint64_t size = 0;
+    const cJSON *size_item = cJSON_GetObjectItemCaseSensitive(params, "size");
+
+    if (!url || url[0] == '\0' || !sha || !json_exact_uint(size_item, &size) || size == 0) {
+        send_rpc_error(has_id, id_num, "invalid_params", "url, sha256 and size required");
+        return;
+    }
+    if (strlen(sha) != 64) {
+        send_rpc_error(has_id, id_num, "invalid_params", "sha256 must be 64 hex chars");
+        return;
+    }
+    wifi_manager_status_t wifi_status;
+    wifi_manager_get_status(&wifi_status);
+    if (!wifi_status.connected) {
+        send_rpc_error(has_id, id_num, "wifi_unavailable", "wifi not connected");
+        return;
+    }
+    if (s_ota_updating || voice_ble_ota_is_active() || wifi_ota_is_active()) {
+        send_rpc_error(has_id, id_num, "busy", "ota already active");
+        return;
+    }
+
+    s_wifi_ota_active = true;
+    esp_err_t err = wifi_ota_start(url, sha, (uint32_t)size, wifi_ota_progress_cb,
+                                   wifi_ota_done_cb, wifi_ota_error_cb);
+    if (err != ESP_OK) {
+        s_wifi_ota_active = false;
+        send_rpc_error(has_id, id_num, "ota_failed", esp_err_to_name(err));
+        return;
+    }
+    queue_app_event_with_ota(APP_EVENT_OTA_BEGIN, 0, (uint32_t)size);
+    cJSON *res = cJSON_CreateObject();
+    cJSON_AddBoolToObject(res, "started", true);
+    send_rpc_result(has_id, id_num, res);
+}
+
 static void handle_control_rpc(const char *json)
 {
     cJSON *root = cJSON_Parse(json);
@@ -1055,6 +1385,41 @@ static void handle_control_rpc(const char *json)
         handle_rpc_stream_renew(has_id, id_num, params);
     } else if (strcmp(method, "stream.stop") == 0) {
         handle_rpc_stream_stop(has_id, id_num, params);
+    } else if (strcmp(method, "mouse.net") == 0) {
+        const char *ip = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(params, "ip"));
+        const cJSON *portj = cJSON_GetObjectItemCaseSensitive(params, "port");
+        const int port = cJSON_IsNumber(portj) ? portj->valueint : 0;
+        if (port == 0) {
+            /* port 0 = disable UDP, fall back to BLE */
+            s_mouse_udp_ready = false;
+            send_rpc_result(has_id, id_num, cJSON_CreateObject());
+            return;
+        }
+        if (!wifi_manager_ready()) {
+            send_rpc_error(has_id, id_num, "busy", "wifi not ready");
+            return;
+        }
+        if (!ip || ip[0] == '\0' || port <= 0 || port > 65535) {
+            send_rpc_error(has_id, id_num, "invalid_params", "mouse.net needs ip and port");
+            return;
+        }
+        if (s_mouse_udp_sock < 0) {
+            s_mouse_udp_sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+        }
+        struct sockaddr_in addr;
+        memset(&addr, 0, sizeof(addr));
+        addr.sin_family = AF_INET;
+        addr.sin_port = htons((uint16_t)port);
+        if (s_mouse_udp_sock >= 0 && inet_pton(AF_INET, ip, &addr.sin_addr) == 1) {
+            s_mouse_udp_addr = addr;
+            s_mouse_udp_ready = true;
+            send_rpc_result(has_id, id_num, cJSON_CreateObject());
+            ESP_LOGI(TAG, "mouse.net -> %s:%d (udp)", ip, port);
+        } else {
+            s_mouse_udp_ready = false;
+            send_rpc_error(has_id, id_num, "internal", "udp setup failed");
+        }
+        return;
     } else if (strcmp(method, "output.set") == 0 && has_id) {
         const char *kind = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(params, "kind"));
         const char *title = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(params, "title"));
@@ -1086,6 +1451,16 @@ static void handle_control_rpc(const char *json)
         }
     } else if (strcmp(method, "display.set") == 0) {
         handle_rpc_display_set(has_id, id_num, params);
+    } else if (strcmp(method, "wifi.status") == 0) {
+        handle_rpc_wifi_status(has_id, id_num);
+    } else if (strcmp(method, "wifi.scan") == 0) {
+        handle_rpc_wifi_scan(has_id, id_num);
+    } else if (strcmp(method, "wifi.connect") == 0) {
+        handle_rpc_wifi_connect(has_id, id_num, params);
+    } else if (strcmp(method, "wifi.disconnect") == 0) {
+        handle_rpc_wifi_disconnect(has_id, id_num);
+    } else if (strcmp(method, "wifi.ota.start") == 0) {
+        handle_rpc_wifi_ota_start(has_id, id_num, params);
     } else {
         send_rpc_error(has_id, id_num, "unsupported", "unknown method");
     }
@@ -1124,24 +1499,10 @@ static void handle_button_event(const app_event_t *event)
                                    event->timestamp_ms, s_buttons_mask);
     }
 
-    bool started_audio = false;
-    if (s_audio_stream.active && !s_ota_updating &&
-        s_audio_stream.trigger_button_idx == (int)idx) {
-        if (s_audio_stream.trigger_mode == AUDIO_TRIGGER_BUTTON_HOLD) {
-            if (down && !s_audio_stream.capturing) {
-                started_audio = start_audio_capture();
-            } else if (!down && s_audio_stream.capturing) {
-                stop_audio_capture(false);
-            }
-        } else if (s_audio_stream.trigger_mode == AUDIO_TRIGGER_BUTTON_TOGGLE && down) {
-            if (s_audio_stream.capturing) {
-                stop_audio_capture(false);
-            } else {
-                started_audio = start_audio_capture();
-            }
-        }
-    }
-    if (!started_audio && !s_audio_stream.capturing) {
+    /* Audio capture is driven by debounced button gestures (see
+     * handle_button_gesture), not by raw edges, so rapid bounce cannot start and
+     * immediately stop a recording. */
+    if (!s_audio_stream.capturing) {
         start_fast_downlink_window();
     }
 }
@@ -1157,6 +1518,13 @@ static void enter_deep_sleep(bool low_battery)
         restart_deep_sleep_timer();
         return;
     }
+#if CONFIG_VOICE_STICK_CONNECTED_SLEEP_TIMEOUT_S == 0
+    if (!low_battery && voice_ble_is_connected()) {
+        ESP_LOGI(TAG, "skip deep sleep: BLE host is connected");
+        restart_deep_sleep_timer();
+        return;
+    }
+#endif
     if (low_battery) {
         close_all_streams(true, "low_battery");
     }
@@ -1265,6 +1633,387 @@ static void button_up_cb(void *button_handle, void *usr_data)
     queue_button_event(APP_EVENT_BUTTON_UP, button);
 }
 
+static void queue_button_gesture(uint32_t button, uint8_t gesture)
+{
+    if (s_app_event_queue) {
+        app_event_t event = {
+            .type = APP_EVENT_BUTTON_GESTURE,
+            .button = button,
+            .timestamp_ms = (uint32_t)now_timestamp_ms(),
+            .gesture = gesture,
+        };
+        (void)xQueueSend(s_app_event_queue, &event, 0);
+    }
+}
+
+/* Press-type is detected in firmware (debounced by the button component).
+ * Firmware reports the gesture to the client as a "button.gesture" event; what to
+ * do with it is the client's business. For the local microphone (audio trigger
+ * button) firmware also drives capture so talk stays low-latency on-device:
+ *   - single click -> toggle continuous recording (click-to-talk)
+ *   - long press   -> push-to-talk: start at the long-press threshold, stop on release
+ */
+enum {
+    BUTTON_GESTURE_SINGLE = 0,
+    BUTTON_GESTURE_DOUBLE,
+    BUTTON_GESTURE_LONG_START,
+    BUTTON_GESTURE_LONG_UP,
+};
+
+static const char *button_gesture_name(uint8_t g)
+{
+    switch (g) {
+    case BUTTON_GESTURE_SINGLE: return "single";
+    case BUTTON_GESTURE_DOUBLE: return "double";
+    case BUTTON_GESTURE_LONG_START: return "long_start";
+    case BUTTON_GESTURE_LONG_UP: return "long_up";
+    default: return "single";
+    }
+}
+
+static void button_single_click_cb(void *h, void *usr)
+{
+    (void)h;
+    queue_button_gesture((uint32_t)(uintptr_t)usr, BUTTON_GESTURE_SINGLE);
+}
+static void button_double_click_cb(void *h, void *usr)
+{
+    (void)h;
+    queue_button_gesture((uint32_t)(uintptr_t)usr, BUTTON_GESTURE_DOUBLE);
+}
+static void button_long_start_cb(void *h, void *usr)
+{
+    (void)h;
+    queue_button_gesture((uint32_t)(uintptr_t)usr, BUTTON_GESTURE_LONG_START);
+}
+static void button_long_up_cb(void *h, void *usr)
+{
+    (void)h;
+    queue_button_gesture((uint32_t)(uintptr_t)usr, BUTTON_GESTURE_LONG_UP);
+}
+
+/* Firmware-side tilt gesture detection (mirrors the level-dot frame:
+ * horizontal = -ay, vertical = -ax). Emits a "tilt.gesture" event so the client
+ * only executes the configured action, exactly like "button.gesture". */
+static const char *tilt_dir_name(int d)
+{
+    static const char *kNames[] = { "left", "right", "forward", "back" };
+    return (d >= 0 && d < 4) ? kNames[d] : "left";
+}
+
+static int side_button_gpio(void)
+{
+    static int gpio = -2;
+    if (gpio == -2) {
+        gpio = -1;
+        for (size_t i = 0; i < s_button_count; ++i) {
+            if (strcmp(s_buttons[i].name, "secondary") == 0) {
+                gpio = (int)s_buttons[i].gpio;
+                break;
+            }
+        }
+    }
+    return gpio;
+}
+
+static inline am_vec3 am_make(float x, float y, float z) { am_vec3 v = {x, y, z}; return v; }
+static inline am_vec3 am_add(am_vec3 a, am_vec3 b) { return am_make(a.x + b.x, a.y + b.y, a.z + b.z); }
+static inline am_vec3 am_sub(am_vec3 a, am_vec3 b) { return am_make(a.x - b.x, a.y - b.y, a.z - b.z); }
+static inline float am_len(am_vec3 v) { return sqrtf(v.x * v.x + v.y * v.y + v.z * v.z); }
+static inline float am_dot(am_vec3 a, am_vec3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+static inline am_vec3 am_cross(am_vec3 a, am_vec3 b) {
+    return am_make(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x);
+}
+
+static inline float am_soften(float r) {
+    const float dz = 1.5f, knee = 1.0f;
+    const float e = fabsf(r) - dz;
+    if (e <= 0.0f) return 0.0f;
+    const float v = (e < knee) ? (e * e / (2.0f * knee)) : (e - knee * 0.5f);
+    return copysignf(v, r);
+}
+
+/* Project gyro rate onto gravity-relative yaw (about UP) and pitch (about RIGHT). */
+static void am_project(am_vec3 omega, am_vec3 gravity, bool valid, float *yaw, float *pitch) {
+    const float n = am_len(gravity);
+    if (!valid || n < 0.1f) { *yaw = omega.z; *pitch = omega.x; return; }
+    const am_vec3 up = am_make(gravity.x / n, gravity.y / n, gravity.z / n);
+    const am_vec3 forward = am_make(0.0f, 1.0f, 0.0f);
+    const float d = am_dot(forward, up);
+    const am_vec3 horiz = am_make(forward.x - up.x * d, forward.y - up.y * d, forward.z - up.z * d);
+    const float hl = am_len(horiz);
+    if (hl < 0.10f) { *yaw = omega.z; *pitch = omega.x; return; }
+    const am_vec3 right = am_cross(am_make(horiz.x / hl, horiz.y / hl, horiz.z / hl), up);
+    *yaw = am_dot(omega, up);
+    *pitch = am_dot(omega, right);
+}
+
+static int am_take(float *v) {
+    float c = *v;
+    if (c > 127.0f) c = 127.0f;
+    if (c < -127.0f) c = -127.0f;
+    const int d = (int)c;
+    *v -= (float)d;
+    return d;
+}
+
+static void am_reset(void) {
+    s_am_calibrated = false;
+    s_am_has_prev = false;
+    s_am_prev_us = 0;
+    s_am_window_start_us = 0;
+    s_am_cal_n = 0;
+    s_am_still_us = 0;
+    s_am_filt_yaw = s_am_filt_pitch = 0.0f;
+    s_am_pend_x = s_am_pend_y = 0.0f;
+    s_am_cal_gyro_sum = am_make(0, 0, 0);
+    s_am_cal_accel_sum = am_make(0, 0, 0);
+}
+
+/* Fast, forgiving calibration: average ~0.4s of plausible samples, then
+ * let the still-bias tracker refine the zero. Reject obvious motion spikes
+ * instead of resetting the whole window (the strict version never completed
+ * when the user moved a little, leaving the cursor dead). */
+static void am_calibrate(am_vec3 gyro, am_vec3 accel, int64_t now) {
+    if (s_am_cal_n == 0) { s_am_window_start_us = now; }
+    const float an = am_len(accel);
+    if (an > 0.5f && an < 1.5f && am_len(gyro) < 20.0f) {
+        s_am_cal_gyro_sum = am_add(s_am_cal_gyro_sum, gyro);
+        s_am_cal_accel_sum = am_add(s_am_cal_accel_sum, accel);
+        s_am_cal_n++;
+    }
+    const bool enough = (s_am_cal_n >= 20);
+    const bool slow = (s_am_cal_n >= 8) && (now - s_am_window_start_us >= 800000);
+    if (!enough && !slow) return;
+    const float inv = 1.0f / (float)s_am_cal_n;
+    s_am_bias = am_make(s_am_cal_gyro_sum.x * inv, s_am_cal_gyro_sum.y * inv, s_am_cal_gyro_sum.z * inv);
+    s_am_gravity = am_make(s_am_cal_accel_sum.x * inv, s_am_cal_accel_sum.y * inv, s_am_cal_accel_sum.z * inv);
+    s_am_calibrated = true;
+}
+
+static void am_sample(am_vec3 raw_gyro, am_vec3 accel, int64_t now) {
+    const int64_t elapsed = s_am_has_prev ? (now - s_am_prev_us) : 0;
+    const bool gap = (!s_am_has_prev) || (elapsed > 30000);
+    s_am_prev_us = now;
+    s_am_has_prev = true;
+    if (!s_am_calibrated) { am_calibrate(raw_gyro, accel, now); s_am_prev_accel = accel; return; }
+    const float dt = (elapsed > 0) ? ((float)elapsed * 0.000001f) : 0.01f;
+    am_vec3 omega = am_sub(raw_gyro, s_am_bias);
+    const float an = am_len(accel);
+    const bool valid_g = fabsf(an - 1.0f) <= 0.20f;
+    const bool steady = fabsf(an - 1.0f) <= 0.06f &&
+                        am_len(am_sub(accel, s_am_prev_accel)) <= 0.025f &&
+                        am_len(am_sub(accel, s_am_gravity)) <= 0.06f;
+    s_am_prev_accel = accel;
+    if (gap) { if (valid_g) s_am_gravity = accel; return; }
+    if (steady && am_len(omega) < 2.5f) {
+        s_am_still_us += elapsed;
+        if (s_am_still_us > 300000) s_am_still_us = 300000;
+        if (s_am_still_us >= 300000) {
+            /* Faster bias tracking: pull the zero toward the current reading so
+             * a small residual does not become visible drift. */
+            const float f = dt / (12.0f + dt);
+            s_am_bias = am_add(s_am_bias, am_make(omega.x * f, omega.y * f, omega.z * f));
+            omega = am_sub(raw_gyro, s_am_bias);
+        }
+    } else {
+        s_am_still_us = 0;
+    }
+    if (valid_g) {
+        const float f = dt / (0.15f + dt);
+        s_am_gravity = am_add(s_am_gravity,
+                              am_make((accel.x - s_am_gravity.x) * f,
+                                      (accel.y - s_am_gravity.y) * f,
+                                      (accel.z - s_am_gravity.z) * f));
+    }
+    float yaw, pitch;
+    am_project(omega, s_am_gravity, valid_g, &yaw, &pitch);
+    yaw = am_soften(yaw);
+    pitch = am_soften(pitch);
+    s_am_filt_yaw = (yaw == 0.0f) ? 0.0f : (s_am_filt_yaw + 0.80f * (yaw - s_am_filt_yaw));
+    s_am_filt_pitch = (pitch == 0.0f) ? 0.0f : (s_am_filt_pitch + 0.80f * (pitch - s_am_filt_pitch));
+    const float px_per_deg = 22.0f;
+    const float xsign = -1.0f, ysign = -1.0f;
+    s_am_pend_x += xsign * px_per_deg * s_am_filt_yaw * dt;
+    s_am_pend_y += ysign * px_per_deg * s_am_filt_pitch * dt;
+}
+
+static void handle_tilt_sample(float h, float v, int64_t now_us)
+{
+    static bool armed = true;
+    static int cand = -1;
+    static int64_t since_us = 0;
+    if (s_tilt_reset_req) {
+        armed = true;
+        cand = -1;
+        s_tilt_reset_req = false;
+    }
+    const float mh = h < 0.0f ? -h : h;
+    const float mv = v < 0.0f ? -v : v;
+    if (mh < 0.18f && mv < 0.18f) {
+        armed = true;
+        cand = -1;
+        return;
+    }
+    if (!armed) {
+        return;
+    }
+    const bool horiz = mh >= mv;
+    const float prim = horiz ? mh : mv;
+    if (prim < 0.40f) {
+        cand = -1;
+        return;
+    }
+    const int d = horiz ? (h >= 0.0f ? 1 : 0) : (v >= 0.0f ? 2 : 3);
+    if (d != cand) {
+        cand = d;
+        since_us = now_us;
+        return;
+    }
+    if (now_us - since_us >= 250 * 1000) {
+        armed = false;
+        cand = -1;
+        cJSON *obj = cJSON_CreateObject();
+        if (obj) {
+            cJSON_AddStringToObject(obj, "gesture", tilt_dir_name(d));
+            char *printed = cJSON_PrintUnformatted(obj);
+            cJSON_Delete(obj);
+            if (printed) {
+                (void)voice_ble_send_event("tilt.gesture", now_timestamp_ms(), printed);
+                cJSON_free(printed);
+            }
+        }
+        ESP_LOGI(TAG, "tilt gesture %s", tilt_dir_name(d));
+    }
+}
+
+/* ---- Optional WiFi(UDP) transport for the high-rate air-mouse data ---- */
+#define MOUSE_PKT_MOVE 1
+#define MOUSE_PKT_WHEEL 2
+
+static void mouse_udp_send(uint8_t type, int16_t a, int16_t b)
+{
+    if (s_mouse_udp_sock < 0 || !s_mouse_udp_ready) return;
+    uint8_t pkt[5];
+    pkt[0] = type;
+    pkt[1] = (uint8_t)(a & 0xFF);
+    pkt[2] = (uint8_t)((a >> 8) & 0xFF);
+    pkt[3] = (uint8_t)(b & 0xFF);
+    pkt[4] = (uint8_t)((b >> 8) & 0xFF);
+    (void)sendto(s_mouse_udp_sock, pkt, sizeof(pkt), 0,
+                 (struct sockaddr *)&s_mouse_udp_addr, sizeof(s_mouse_udp_addr));
+}
+
+static void mouse_emit_move(int dx, int dy)
+{
+    if (s_mouse_udp_ready) {
+        mouse_udp_send(MOUSE_PKT_MOVE, (int16_t)dx, (int16_t)dy);
+        return;
+    }
+    (void)voice_ble_send_mouse_bin(1, (int16_t)dx, (int16_t)dy);
+}
+
+static void mouse_emit_wheel(int delta)
+{
+    if (s_mouse_udp_ready) {
+        mouse_udp_send(MOUSE_PKT_WHEEL, (int16_t)delta, 0);
+        return;
+    }
+    (void)voice_ble_send_mouse_bin(2, (int16_t)delta, 0);
+}
+
+static void handle_button_gesture(const app_event_t *event)
+{
+    const uint32_t idx = event->button;
+    if (idx >= s_button_count) {
+        return;
+    }
+    const char *gname = button_gesture_name(event->gesture);
+    const bool is_primary = strcmp(s_buttons[idx].name, "primary") == 0;
+    const bool is_secondary = strcmp(s_buttons[idx].name, "secondary") == 0;
+
+    /* Double-click the PRIMARY button to toggle the mouse-like focus mode.
+     * This is reserved (not user-configurable). */
+    if (event->gesture == BUTTON_GESTURE_DOUBLE && is_primary) {
+        s_mouse_mode = !s_mouse_mode;
+        if (s_mouse_mode) {
+            (void)voice_ble_request_game_interval();   /* 15 ms, latency 0 for mouse */
+        } else {
+            (void)voice_ble_request_slow_interval();    /* back to power-saving */
+        }
+        (void)voice_ble_send_event(s_mouse_mode ? "mouse.mode.on" : "mouse.mode.off",
+                                    now_timestamp_ms(), "{}");
+        ESP_LOGI(TAG, "mouse mode %s", s_mouse_mode ? "ON" : "OFF");
+        s_mouse_ui_cal_done = false;
+        s_mouse_scroll_mode = false;
+        s_am_wheel_accum = 0.0f;
+        ui_status_set_mouse_mode(s_mouse_mode);
+        ui_status_set_mouse_calibrating(s_mouse_mode);
+        note_activity();
+        return;
+    }
+
+    /* In mouse (focus-navigation) mode, remap buttons and suppress the normal
+     * recording/gesture behaviour. */
+    if (s_mouse_mode) {
+        if (event->gesture == BUTTON_GESTURE_SINGLE && is_primary) {
+            (void)voice_ble_send_event("mouse.confirm", now_timestamp_ms(), "{}");
+        } else if (event->gesture == BUTTON_GESTURE_SINGLE && is_secondary) {
+            (void)voice_ble_send_event("mouse.next", now_timestamp_ms(), "{}");
+        } else if (event->gesture == BUTTON_GESTURE_DOUBLE && is_secondary) {
+            (void)voice_ble_send_event("mouse.prev", now_timestamp_ms(), "{}");
+        } else if (event->gesture == BUTTON_GESTURE_LONG_START && is_primary) {
+            /* Press-and-hold = hold the left button down (drag). */
+            (void)voice_ble_send_event("mouse.down", now_timestamp_ms(), "{}");
+        } else if (event->gesture == BUTTON_GESTURE_LONG_UP && is_primary) {
+            (void)voice_ble_send_event("mouse.up", now_timestamp_ms(), "{}");
+        } else if (event->gesture == BUTTON_GESTURE_LONG_START && is_secondary) {
+            /* Hold the side button -> tilt up/down scrolls the wheel. */
+            s_mouse_scroll_mode = true;
+            s_am_wheel_accum = 0.0f;
+        } else if (event->gesture == BUTTON_GESTURE_LONG_UP && is_secondary) {
+            s_mouse_scroll_mode = false;
+        }
+        ESP_LOGI(TAG, "mouse key %s %s", s_buttons[idx].name, gname);
+        note_activity();
+        return;
+    }
+
+    cJSON *obj = cJSON_CreateObject();
+    if (obj) {
+        cJSON_AddStringToObject(obj, "button", s_buttons[idx].name);
+        cJSON_AddStringToObject(obj, "gesture", gname);
+        char *printed = cJSON_PrintUnformatted(obj);
+        cJSON_Delete(obj);
+        if (printed) {
+            (void)voice_ble_send_event("button.gesture", now_timestamp_ms(), printed);
+            cJSON_free(printed);
+        }
+    }
+    ESP_LOGI(TAG, "button gesture %s %s", s_buttons[idx].name, gname);
+    note_activity();
+
+    const bool is_trigger = s_audio_stream.active && !s_ota_updating &&
+                            s_audio_stream.trigger_button_idx == (int)idx;
+    if (!is_trigger) {
+        return;
+    }
+    switch (event->gesture) {
+    case BUTTON_GESTURE_SINGLE:
+        /* Primary button only toggles recording on a single click: tap to start,
+         * tap again to stop. */
+        if (s_audio_stream.capturing) {
+            stop_audio_capture(false);
+        } else {
+            (void)start_audio_capture();
+        }
+        break;
+    default:
+        /* Long-press no longer drives the microphone (push-to-talk removed). */
+        break;
+    }
+}
+
 static void ble_connection_cb(bool connected)
 {
     queue_app_event(connected ? APP_EVENT_BLE_CONNECTED : APP_EVENT_BLE_DISCONNECTED);
@@ -1330,9 +2079,197 @@ static void app_event_task(void *arg)
                     uint8_t samples[12];
                     const size_t sample_bytes = s_imu_stream.include_gyro ? 12 : 6;
                     if (s_imu->read_samples(s_imu_stream.include_gyro, samples)) {
-                        (void)voice_ble_send_imu(s_imu_stream.stream_id, s_imu_stream.seq++,
-                                                 (uint32_t)((uint64_t)now / 1000ULL),
-                                                 samples, sample_bytes);
+                        /* Drive the on-screen "gyroscope" dot from the live accel. */
+                        const int16_t ax_raw = (int16_t)((uint16_t)samples[0] | ((uint16_t)samples[1] << 8));
+                        const int16_t ay_raw = (int16_t)((uint16_t)samples[2] | ((uint16_t)samples[3] << 8));
+                        const int16_t az_raw = (int16_t)((uint16_t)samples[4] | ((uint16_t)samples[5] << 8));
+                        const float lsb = s_imu->accel_lsb_per_g
+                                              ? (float)s_imu->accel_lsb_per_g
+                                              : 8192.0f;
+                        const float gx = (float)ax_raw / lsb;
+                        const float gy = (float)ay_raw / lsb;
+#if 0  /* superseded by ported AirMouse core (below) */
+                        /* Air-mouse: convert GYRO angular rate to cursor velocity.
+                         * (accel-tilt drifts because a held tilt = constant speed;
+                         * gyro rate is ~0 at rest). Static bias is calibrated on
+                         * mode entry, then deadzone + smoothing + sub-pixel carry. */
+                        if (s_mouse_mode) {
+                            if (s_imu_stream.include_gyro) {
+                                const int16_t gxr = (int16_t)((uint16_t)samples[6] | ((uint16_t)samples[7] << 8));
+                                const int16_t gzr = (int16_t)((uint16_t)samples[10] | ((uint16_t)samples[11] << 8));
+                                const float glsb = s_imu->gyro_lsb_per_dps
+                                                       ? (float)s_imu->gyro_lsb_per_dps
+                                                       : 0.0f;
+                                if (glsb > 0.0f) {
+                                    const float pitch = (float)gxr / glsb; /* dps */
+                                    const float yaw = (float)gzr / glsb;   /* dps */
+                                    if (!s_mouse_cal_done) {
+                                        s_mouse_cal_sum_x += pitch;
+                                        s_mouse_cal_sum_z += yaw;
+                                        if (++s_mouse_cal_n >= 30) {
+                                            s_mouse_bias_x = s_mouse_cal_sum_x / s_mouse_cal_n;
+                                            s_mouse_bias_z = s_mouse_cal_sum_z / s_mouse_cal_n;
+                                            s_mouse_cal_done = true;
+                                        }
+                                    } else {
+                                        /* Still-detection + continuous bias tracking:
+                                         * while the device is near-still, slowly pull the
+                                         * bias toward the current reading. This cancels the
+                                         * slow gyro drift that made the cursor creep. */
+                                        const float rawx = pitch - s_mouse_bias_x;
+                                        const float rawy = yaw - s_mouse_bias_z;
+                                        const float still = 8.0f;
+                                        if (fabsf(rawx) < still && fabsf(rawy) < still) {
+                                            if (++s_mouse_still_n > 10) {
+                                                s_mouse_bias_x += rawx * 0.10f;
+                                                s_mouse_bias_z += rawy * 0.10f;
+                                            }
+                                        } else {
+                                            s_mouse_still_n = 0;
+                                        }
+                                        /* Left/right inverted earlier -> negate yaw. */
+                                        float rx = -(yaw - s_mouse_bias_z);  /* cursor X */
+                                        float ry = pitch - s_mouse_bias_x;   /* cursor Y (up +) */
+                                        const float dead = 5.0f;             /* kill residual drift */
+                                        const bool x_active = fabsf(rx) >= dead;
+                                        const bool y_active = fabsf(ry) >= dead;
+                                        if (!x_active && !y_active) {
+                                            /* Fully still: stop and clear carry so there is
+                                             * absolutely no creep/drift. */
+                                            s_mouse_vel_x = 0.0f;
+                                            s_mouse_vel_z = 0.0f;
+                                            s_mouse_rem_x = 0.0f;
+                                            s_mouse_rem_y = 0.0f;
+                                        } else {
+                                            if (!x_active) rx = 0.0f;
+                                            if (!y_active) ry = 0.0f;
+                                            s_mouse_vel_x = s_mouse_vel_x * 0.35f + rx * 0.65f;
+                                            s_mouse_vel_z = s_mouse_vel_z * 0.35f + ry * 0.65f;
+                                            /* Separate gains: vertical needs much more. */
+                                            const float kx = 0.12f;
+                                            const float ky = 0.45f;
+                                            float fx = s_mouse_rem_x + s_mouse_vel_x * kx;
+                                            float fy = s_mouse_rem_y + (-s_mouse_vel_z) * ky;
+                                            int mdx = (int)fx;
+                                            int mdy = (int)fy;
+                                            if (mdx > 80) mdx = 80;
+                                            if (mdx < -80) mdx = -80;
+                                            if (mdy > 80) mdy = 80;
+                                            if (mdy < -80) mdy = -80;
+                                            s_mouse_rem_x = fx - mdx;
+                                            s_mouse_rem_y = fy - mdy;
+                                            if (mdx != 0 || mdy != 0) {
+                                                cJSON *m = cJSON_CreateObject();
+                                                if (m) {
+                                                    cJSON_AddNumberToObject(m, "dx", mdx);
+                                                    cJSON_AddNumberToObject(m, "dy", mdy);
+                                                    char *pm = cJSON_PrintUnformatted(m);
+                                                    cJSON_Delete(m);
+                                                    if (pm) {
+                                                        (void)voice_ble_send_event("mouse.move", now_timestamp_ms(), pm);
+                                                        cJSON_free(pm);
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            s_mouse_cal_done = false;
+                            s_mouse_cal_n = 0;
+                            s_mouse_cal_sum_x = 0.0f;
+                            s_mouse_cal_sum_z = 0.0f;
+                            s_mouse_vel_x = 0.0f;
+                            s_mouse_vel_z = 0.0f;
+                            s_mouse_rem_x = 0.0f;
+                            s_mouse_rem_y = 0.0f;
+                            s_mouse_still_n = 0;
+                        }
+#endif
+                        if (s_mouse_mode) {
+                            if (s_imu_stream.include_gyro) {
+                                const int16_t gxr = (int16_t)((uint16_t)samples[6] | ((uint16_t)samples[7] << 8));
+                                const int16_t gyr = (int16_t)((uint16_t)samples[8] | ((uint16_t)samples[9] << 8));
+                                const int16_t gzr = (int16_t)((uint16_t)samples[10] | ((uint16_t)samples[11] << 8));
+                                const float glsb = s_imu->gyro_lsb_per_dps
+                                                       ? (float)s_imu->gyro_lsb_per_dps : 0.0f;
+                                if (glsb > 0.0f) {
+                                    const float az_g = (float)az_raw / lsb;
+                                    am_vec3 gyro = am_make((float)gxr / glsb, (float)gyr / glsb, (float)gzr / glsb);
+                                    am_vec3 gyro_p = am_make(gyro.y, -gyro.x, gyro.z); /* StickS3 native->pointer */
+                                    am_vec3 accel_p = am_make(gy, -gx, az_g);
+                                    am_sample(gyro_p, accel_p, now);
+                                    if (s_am_calibrated && !s_mouse_ui_cal_done) {
+                                        s_mouse_ui_cal_done = true;
+                                        ui_status_set_mouse_calibrating(false);
+                                    }
+                                    if (s_mouse_scroll_mode) {
+                                        /* Tilt up/down -> continuous wheel; no cursor move. */
+                                        s_am_wheel_accum += (-s_am_pend_y) * 0.02f;
+                                        s_am_pend_x = 0.0f;
+                                        s_am_pend_y = 0.0f;
+                                        int wt = (int)s_am_wheel_accum;
+                                        s_am_wheel_accum -= (float)wt;
+                                        if (wt != 0) {
+                                            mouse_emit_wheel(wt);
+                                        }
+                                    } else {
+                                        const int mdx = am_take(&s_am_pend_x);
+                                        const int mdy = am_take(&s_am_pend_y);
+                                        if (mdx != 0 || mdy != 0) {
+                                            mouse_emit_move(mdx, mdy);
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            am_reset();
+                        }
+                        /* Conditional tilt: only while the SIDE button is held
+                         * (and not recording). The pose at the instant of the
+                         * press becomes the LEVEL BASELINE, so tilt is measured
+                         * relative to how you held it when you pressed. */
+                        const int side_gpio = side_button_gpio();
+                        const bool tilt_on = (!s_mouse_mode && !s_audio_stream.capturing &&
+                                              side_gpio >= 0 &&
+                                              gpio_get_level((gpio_num_t)side_gpio) == 0);
+                        if (tilt_on) {
+                            if (!s_side_active) {
+                                s_side_active = true;
+                                s_att_base_ax = gx;
+                                s_att_base_ay = gy;
+                                s_att_filt_ax = gx;
+                                s_att_filt_ay = gy;
+                                s_att_filt_init = true;
+                                s_tilt_reset_req = true;  /* fresh detector */
+                            } else {
+                                const float a = 0.15f;
+                                s_att_filt_ax += a * (gx - s_att_filt_ax);
+                                s_att_filt_ay += a * (gy - s_att_filt_ay);
+                            }
+                            /* 1.5x sensitivity: reach the edge / trigger at ~60 deg
+                             * instead of ~90 deg (applies to dot and detector alike). */
+                            const float kTiltGain = 2.0f;
+                            const float dh = (-s_att_filt_ay - (-s_att_base_ay)) * kTiltGain; /* dot X */
+                            const float dv = (-s_att_filt_ax - (-s_att_base_ax)) * kTiltGain; /* dot Y */
+                            ui_status_set_attitude(dh, dv);
+                            handle_tilt_sample(dh, dv, now);
+                        } else {
+                            if (s_side_active) {
+                                s_side_active = false;
+                                s_tilt_reset_req = true;
+                            }
+                            ui_status_set_attitude(0.0f, 0.0f);
+                            s_att_filt_init = false;
+                        }
+                        if (!s_mouse_mode) {
+                            /* Mouse mode sends only compact mouse.move events;
+                             * skip the bulky IMU frames to halve BLE traffic. */
+                            (void)voice_ble_send_imu(s_imu_stream.stream_id, s_imu_stream.seq++,
+                                                     (uint32_t)((uint64_t)now / 1000ULL),
+                                                     samples, sample_bytes);
+                        }
                     }
                     s_imu_stream.next_sample_us = now + s_imu_stream.sample_period_us;
                 }
@@ -1380,6 +2317,9 @@ static void app_event_task(void *arg)
         case APP_EVENT_BUTTON_UP:
             handle_button_event(&event);
             break;
+        case APP_EVENT_BUTTON_GESTURE:
+            handle_button_gesture(&event);
+            break;
         case APP_EVENT_CONTROL_RPC:
             handle_control_rpc(event.json);
             free(event.json);
@@ -1399,6 +2339,7 @@ static void app_event_task(void *arg)
             break;
         case APP_EVENT_BLE_DISCONNECTED:
             s_ota_updating = false;
+            s_wifi_ota_active = false;
             s_battery_reported = false;
             s_handshake_window_open = false;
             if (s_handshake_timer) {
@@ -1420,6 +2361,16 @@ static void app_event_task(void *arg)
             s_pairing_open = false;
             render_display_state();
             break;
+        case APP_EVENT_WIFI_CHANGED:
+            ui_status_set_wifi_connected(event.written != 0);
+            if (event.json) {
+                (void)voice_ble_send_event("wifi.changed", now_timestamp_ms(), event.json);
+                if (event.written) {
+                    note_activity();
+                }
+                cJSON_free(event.json);
+            }
+            break;
         case APP_EVENT_POWER_IRQ:
             board_power_events_rearm();
             /* fall through */
@@ -1428,13 +2379,29 @@ static void app_event_task(void *arg)
             break;
         case APP_EVENT_INACTIVITY_TIMEOUT:
             if (!s_audio_stream.capturing && !s_imu_stream.active && !s_ota_updating) {
-                if (!s_display_dimmed) {
+                if (!s_display_dimmed && !s_screen_off) {
                     esp_err_t err = ui_status_set_brightness(DISPLAY_DIM_BRIGHTNESS);
                     if (err == ESP_OK) {
                         s_display_dimmed = true;
                         ui_status_set_idle_dimmed(true);
+                        set_screen_stage(1);
+                        if (s_screen_off_timer) {
+                            (void)esp_timer_stop(s_screen_off_timer);
+                            (void)esp_timer_start_once(s_screen_off_timer, SCREEN_OFF_TIMEOUT_US);
+                        }
                         ESP_LOGI(TAG, "display dimmed after inactivity");
                     }
+                }
+            }
+            break;
+        case APP_EVENT_SCREEN_OFF:
+            if (s_display_dimmed && !s_screen_off &&
+                !s_audio_stream.capturing && !s_imu_stream.active && !s_ota_updating) {
+                if (ui_status_set_brightness(0) == ESP_OK) {
+                    s_screen_off = true;
+                    set_screen_stage(2);
+                    ui_status_set_screen_asleep(true);
+                    ESP_LOGI(TAG, "screen off (backlight 0) after extended inactivity");
                 }
             }
             break;
@@ -1458,9 +2425,35 @@ static void app_event_task(void *arg)
         case APP_EVENT_OTA_PROGRESS:
             s_ota_updating = true;
             ui_status_set_ota_progress(event.written, event.size);
+            if (s_wifi_ota_active) {
+                char progress_json[64];
+                snprintf(progress_json, sizeof(progress_json),
+                         "{\"written\":%lu,\"size\":%lu}",
+                         (unsigned long)event.written, (unsigned long)event.size);
+                (void)voice_ble_send_event("ota.progress", now_timestamp_ms(), progress_json);
+            }
             break;
         case APP_EVENT_OTA_DONE:
             ui_status_set_ota_rebooting();
+            if (s_wifi_ota_active) {
+                (void)voice_ble_send_event("ota.done", now_timestamp_ms(),
+                                           "{\"reboot_ms\":1500}");
+            }
+            break;
+        case APP_EVENT_WIFI_OTA_ERROR:
+            if (s_wifi_ota_active && event.json) {
+                (void)voice_ble_send_event("ota.error", now_timestamp_ms(), event.json);
+            }
+            if (event.json) {
+                cJSON_free(event.json);
+            }
+            s_wifi_ota_active = false;
+            s_ota_updating = false;
+            release_ota_pm_locks();
+            s_display_scene = DISPLAY_SCENE_IDLE;
+            s_display_text[0] = '\0';
+            note_activity();
+            render_display_state();
             break;
         case APP_EVENT_OTA_END:
             s_ota_updating = false;
@@ -1476,7 +2469,9 @@ static void app_event_task(void *arg)
 
 static esp_err_t init_gpio_button(gpio_num_t gpio_num, button_handle_t *button)
 {
-    const button_config_t button_config = {0};
+    const button_config_t button_config = {
+        .long_press_time = 400,
+    };
     const button_gpio_config_t gpio_config = {
         .gpio_num = gpio_num,
         .active_level = 0,
@@ -1517,6 +2512,26 @@ static esp_err_t init_buttons(void)
         if (err != ESP_OK) {
             return err;
         }
+        err = iot_button_register_cb(s_button_handles[i], BUTTON_SINGLE_CLICK, NULL,
+                                     button_single_click_cb, index);
+        if (err != ESP_OK) {
+            return err;
+        }
+        err = iot_button_register_cb(s_button_handles[i], BUTTON_DOUBLE_CLICK, NULL,
+                                     button_double_click_cb, index);
+        if (err != ESP_OK) {
+            return err;
+        }
+        err = iot_button_register_cb(s_button_handles[i], BUTTON_LONG_PRESS_START, NULL,
+                                     button_long_start_cb, index);
+        if (err != ESP_OK) {
+            return err;
+        }
+        err = iot_button_register_cb(s_button_handles[i], BUTTON_LONG_PRESS_UP, NULL,
+                                     button_long_up_cb, index);
+        if (err != ESP_OK) {
+            return err;
+        }
     }
 
     BaseType_t ok = xTaskCreate(app_event_task, "app_event_task", 5120,
@@ -1537,6 +2552,21 @@ static esp_err_t init_inactivity_timer(void)
         .name = "inactivity",
     };
     return esp_timer_create(&timer_args, &s_inactivity_timer);
+}
+
+static void screen_off_timer_cb(void *arg)
+{
+    (void)arg;
+    queue_app_event(APP_EVENT_SCREEN_OFF);
+}
+
+static esp_err_t init_screen_off_timer(void)
+{
+    const esp_timer_create_args_t timer_args = {
+        .callback = screen_off_timer_cb,
+        .name = "screen_off",
+    };
+    return esp_timer_create(&timer_args, &s_screen_off_timer);
 }
 
 static void handshake_timer_cb(void *arg)
@@ -1567,6 +2597,81 @@ static esp_err_t init_deep_sleep_timer(void)
         .name = "deep_sleep",
     };
     return esp_timer_create(&timer_args, &s_deep_sleep_timer);
+}
+
+/* Long-press the hardware power key (>= 2.5 s) to power off. The PMIC holds the
+ * 3V3 rail on, so we issue an explicit shutdown command; a short click is
+ * ignored because single-click reset is disabled in the PMIC setup. */
+static esp_timer_handle_t s_power_key_timer;
+static int64_t s_power_key_down_us;
+static bool s_power_key_shutdown_sent;
+#define POWER_KEY_SHUTDOWN_HOLD_US (2500LL * 1000LL)
+
+static void power_key_poll_cb(void *arg)
+{
+    (void)arg;
+    if (!board_power_key_pressed()) {
+        s_power_key_down_us = 0;
+        s_power_key_shutdown_sent = false;
+        return;
+    }
+    const int64_t now = esp_timer_get_time();
+    if (s_power_key_down_us == 0) {
+        s_power_key_down_us = now;
+        return;
+    }
+    if (!s_power_key_shutdown_sent && (now - s_power_key_down_us) >= POWER_KEY_SHUTDOWN_HOLD_US) {
+        s_power_key_shutdown_sent = true;
+        ESP_LOGI(TAG, "power key long-press: shutting down");
+        esp_err_t err = board_power_off();
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "power off unsupported (%s): deep sleep instead", esp_err_to_name(err));
+        }
+        vTaskDelay(pdMS_TO_TICKS(60));
+        esp_deep_sleep_start();
+    }
+}
+
+extern void (*g_boot_cue_start_hook)(void);
+static SemaphoreHandle_t s_boot_sound_done;
+static void boot_sound_task(void *arg)
+{
+    (void)arg;
+    g_boot_cue_start_hook = ui_status_start_boot_animation;
+    esp_err_t e = board_speaker_play_boot();
+    if (e != ESP_OK && e != ESP_ERR_NOT_SUPPORTED) {
+        ESP_LOGW(TAG, "boot sound failed: %s", esp_err_to_name(e));
+    }
+    /* Note: do NOT (re)start the boot animation here. It already starts in
+     * ui_status_init; calling again after the sound finishes could restart it a
+     * second time (the boot-layer timer may have cleared s_boot_active by then). */
+    if (s_boot_sound_done) {
+        xSemaphoreGive(s_boot_sound_done);
+    }
+    vTaskDelete(NULL);
+}
+
+static void boot_anim_task(void *arg)
+{
+    (void)arg;
+    /* Let the first frame settle, then start the boot animation from task
+     * context (reliable) exactly once. */
+    vTaskDelay(pdMS_TO_TICKS(80));
+    ui_status_start_boot_animation();
+    vTaskDelete(NULL);
+}
+
+static esp_err_t init_power_key_timer(void)
+{
+    const esp_timer_create_args_t timer_args = {
+        .callback = power_key_poll_cb,
+        .name = "power_key",
+    };
+    esp_err_t err = esp_timer_create(&timer_args, &s_power_key_timer);
+    if (err != ESP_OK) {
+        return err;
+    }
+    return esp_timer_start_periodic(s_power_key_timer, 250 * 1000);
 }
 
 static void battery_refresh_timer_cb(void *arg)
@@ -1607,6 +2712,11 @@ static void update_battery_status(void)
     int level = 0;
     bool charging = false;
     bool usb_powered = false;
+    /* Tell the board layer whether voltage can be trusted right now. Audio,
+     * IMU and OTA all draw current and sag the pack voltage, so sampling SOC
+     * then would make the percentage jump. */
+    board_battery_set_busy(s_audio_stream.capturing || s_imu_stream.active ||
+                           s_ota_updating || voice_ble_ota_is_active());
     esp_err_t err = board_battery_level(&level);
     if (err == ESP_OK) {
         err = board_battery_charging(&charging);
@@ -1620,26 +2730,29 @@ static void update_battery_status(void)
         } else if (level > 100) {
             level = 100;
         }
+        /* CHG_STAT can pulse while the charger tops up. Keep the reported
+         * charging flag stable for the UI/desktop, and use only the stable
+         * USB presence for power-source change decisions. */
+        const bool charging_indicated = charging || (usb_powered && level < 100);
         const bool external_power_changed = !s_battery_valid ||
-                                            (charging != s_battery_charging) ||
                                             (usb_powered != s_usb_powered);
         s_battery_valid = true;
         s_battery_percent = level;
-        s_battery_charging = charging;
+        s_battery_charging = charging_indicated;
         s_usb_powered = usb_powered;
-        ui_status_set_battery(level, charging, usb_powered);
+        ui_status_set_battery(level, charging_indicated, usb_powered);
 
         if (voice_ble_control_ready() &&
             (!s_battery_reported || level != s_last_reported_percent ||
-             charging != s_last_reported_charging || usb_powered != s_last_reported_usb)) {
+             charging_indicated != s_last_reported_charging || usb_powered != s_last_reported_usb)) {
             char data[96];
             snprintf(data, sizeof(data),
                      "{\"percent\":%d,\"charging\":%s,\"usb_powered\":%s}",
-                     level, charging ? "true" : "false", usb_powered ? "true" : "false");
+                     level, charging_indicated ? "true" : "false", usb_powered ? "true" : "false");
             if (voice_ble_send_event("battery.changed", now_timestamp_ms(), data) == ESP_OK) {
                 s_battery_reported = true;
                 s_last_reported_percent = level;
-                s_last_reported_charging = charging;
+                s_last_reported_charging = charging_indicated;
                 s_last_reported_usb = usb_powered;
             }
         }
@@ -1687,10 +2800,17 @@ void app_main(void)
              esp_reset_reason(), esp_sleep_get_wakeup_causes());
 
     ESP_ERROR_CHECK(init_power_management());
+    set_screen_stage(0);  /* hold 240MHz while the screen is active */
     ESP_ERROR_CHECK(board_init());
     s_imu = board_imu();
     ESP_ERROR_CHECK(ui_status_init());
+    /* Start the boot cue together with the boot animation (parallel task so it
+     * does not delay BLE advertising). */
+    s_boot_sound_done = xSemaphoreCreateBinary();
+    xTaskCreate(boot_sound_task, "boot_snd", 6144, NULL, 5, NULL);
+    xTaskCreate(boot_anim_task, "boot_anim", 3072, NULL, 4, NULL);
     ESP_ERROR_CHECK(init_inactivity_timer());
+    ESP_ERROR_CHECK(init_screen_off_timer());
     ESP_ERROR_CHECK(init_handshake_timer());
     ESP_ERROR_CHECK(init_deep_sleep_timer());
     note_activity();
@@ -1699,6 +2819,17 @@ void app_main(void)
     voice_ble_set_control_callback(ble_control_cb);
     voice_ble_set_ota_callback(ble_ota_cb);
     ESP_ERROR_CHECK(init_buttons());
+
+    /* Hold the app on the boot screen until the boot animation AND boot sound
+     * both finish. Starting BLE/WiFi bring-up inside the animation window
+     * starves the LVGL render task (core 0), which made the boot animation be
+     * skipped entirely. Per product decision, a slightly later start is fine. */
+    if (s_boot_sound_done) {
+        (void)xSemaphoreTake(s_boot_sound_done, pdMS_TO_TICKS(4000));
+        vSemaphoreDelete(s_boot_sound_done);
+        s_boot_sound_done = NULL;
+    }
+    vTaskDelay(pdMS_TO_TICKS(60));  /* let the final boot frame settle */
 
     esp_err_t err = voice_ble_init(primary_woke_device());
     if (err != ESP_OK) {
@@ -1717,18 +2848,40 @@ void app_main(void)
     if (err == ESP_OK && !s_pairing_open) {
         ui_status_set_advertising();
     }
+
+    /* Bring up WiFi after BLE is advertising so a WiFi fault never delays the
+       first connectable advertisement. Failures are non-fatal for BLE. */
+    wifi_manager_set_event_callback(wifi_event_cb);
+    esp_err_t wifi_err = wifi_manager_init();
+    if (wifi_err != ESP_OK) {
+        ESP_LOGW(TAG, "wifi init failed: %s", esp_err_to_name(wifi_err));
+    } else {
+        wifi_manager_status_t ws;
+        wifi_manager_get_status(&ws);
+        ui_status_set_wifi_connected(ws.connected);
+    }
+
     ESP_LOGI(TAG, "Voice Stick booted (Protocol v%d)", VOICE_BLE_PROTOCOL_VERSION);
 
     update_battery_status();
     ESP_ERROR_CHECK(init_battery_refresh_timer());
     ESP_ERROR_CHECK(board_power_events_init(power_event_cb));
+    ESP_ERROR_CHECK(init_power_key_timer());
 
 #if CONFIG_FREERTOS_USE_TICKLESS_IDLE
     const esp_pm_config_t pm_config = {
         .max_freq_mhz = CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ,
-        .min_freq_mhz = CONFIG_XTAL_FREQ,
-        .light_sleep_enable = true,
+        .min_freq_mhz = 40,
+        /* Light sleep makes LVGL animations stutter (frames pause while the
+         * chip sleeps and resume in bursts). Keep it off for a smooth UI. */
+        .light_sleep_enable = false,
     };
-    ESP_ERROR_CHECK(esp_pm_configure(&pm_config));
+    esp_err_t pm_err = esp_pm_configure(&pm_config);
+    if (pm_err == ESP_OK) {
+        ESP_LOGI(TAG, "light sleep enabled for connected idle");
+    } else {
+        /* Boards without working automatic light sleep stay connected at higher idle current. */
+        ESP_LOGW(TAG, "light sleep unavailable: %s", esp_err_to_name(pm_err));
+    }
 #endif
 }

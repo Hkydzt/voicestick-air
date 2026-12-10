@@ -5,7 +5,8 @@ How pairing between VoiceStick and the desktop apps works, what went wrong on Wi
 ## How pairing works now
 
 - The device advertises the pairing UUID only in its pairing window. That advertisement is the only discoverable one, so system "add device" lists and the app's Pair dialog only show a device in its pairing window.
-- On boot, paired boards advertise for their saved host every 100 ms for up to 60 seconds. A primary-button press while disconnected opens a 60-second pairing window at the same interval. When the window expires or a normal connection drops, paired boards advertise every 1.8 seconds while awake. Unpaired boards stop advertising when their pairing window expires.
+- On boot, paired boards advertise for their saved host every 100 ms for up to 25 seconds (fast reconnect window). A primary-button press while disconnected opens a 60-second pairing window at the same 100 ms interval. A normal connection drop also reopens a 25-second fast reconnect window; after it expires, paired boards advertise every 500 ms while awake. Unpaired boards stop advertising when their pairing window expires.
+- With the default `VOICE_STICK_CONNECTED_SLEEP_TIMEOUT_S=0`, a connected board stays connected instead of entering deep sleep; BLE modem sleep and light sleep keep idle power low. Set a non-zero timeout only when the host accepts periodic disconnects.
 - The host initiates pairing in the pairing window and restores encryption with its saved bond on reconnection.
 - The Windows app first removes any Windows bond for the device. It then opens the device and waits for the link to come up. About 300 ms later it pairs with `DeviceInformationCustomPairing` (Just Works, no Windows UI). If that fails, it falls back to the system pairing prompt. Only after pairing does it read the encrypted `authorized` characteristic.
 

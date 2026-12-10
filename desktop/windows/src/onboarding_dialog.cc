@@ -186,9 +186,9 @@ LPCDLGTEMPLATE OnboardingDialog::BuildDialogTemplate() {
     AppendDialogData(&dialog_template_, &dialog_template, sizeof(dialog_template));
     AppendDialogWord(&dialog_template_, 0);
     AppendDialogWord(&dialog_template_, 0);
-    AppendDialogWideString(&dialog_template_, L"Set up VoiceStick");
+    AppendDialogWideString(&dialog_template_, L"设置 VoiceStick");
     AppendDialogWord(&dialog_template_, 9);
-    AppendDialogWideString(&dialog_template_, L"Segoe UI");
+    AppendDialogWideString(&dialog_template_, L"Microsoft YaHei UI");
     return reinterpret_cast<LPCDLGTEMPLATE>(dialog_template_.data());
 }
 
@@ -230,12 +230,12 @@ void OnboardingDialog::BuildControls() {
         return control;
     };
 
-    remember(CreateStatic(hwnd_, L"Set up VoiceStick", Dp(28), Dp(22), Dp(300), Dp(30),
+    remember(CreateStatic(hwnd_, L"设置 VoiceStick", Dp(28), Dp(22), Dp(300), Dp(30),
                           instance_));
-    remember(CreateStatic(hwnd_, L"Device", Dp(32), Dp(86), Dp(140), Dp(22), instance_));
-    remember(CreateStatic(hwnd_, L"Voice Recognition", Dp(32), Dp(124), Dp(140), Dp(22),
+    remember(CreateStatic(hwnd_, L"设备", Dp(32), Dp(86), Dp(140), Dp(22), instance_));
+    remember(CreateStatic(hwnd_, L"语音识别", Dp(32), Dp(124), Dp(140), Dp(22),
                           instance_));
-    remember(CreateStatic(hwnd_, L"Ready", Dp(32), Dp(162), Dp(140), Dp(22), instance_));
+    remember(CreateStatic(hwnd_, L"完成", Dp(32), Dp(162), Dp(140), Dp(22), instance_));
 
     const int content_x = Dp(210);
     const int content_y = Dp(76);
@@ -254,66 +254,66 @@ void OnboardingDialog::BuildControls() {
 
     status_label_ = remember(CreateStatic(hwnd_, L"", Dp(28), Dp(374), Dp(430), Dp(22),
                                           instance_));
-    back_button_ = remember(CreateButton(hwnd_, L"Back", Dp(kClientWidth - 250), Dp(400),
+    back_button_ = remember(CreateButton(hwnd_, L"上一步", Dp(kClientWidth - 250), Dp(400),
                                          Dp(76), Dp(30), kIdBack, instance_));
-    next_button_ = remember(CreateButton(hwnd_, step_ == Step::kReady ? L"Finish" : L"Next",
+    next_button_ = remember(CreateButton(hwnd_, step_ == Step::kReady ? L"完成" : L"下一步",
                                          Dp(kClientWidth - 164), Dp(400),
                                          Dp(76), Dp(30), kIdNext, instance_));
-    remember(CreateButton(hwnd_, L"Cancel", Dp(kClientWidth - 78), Dp(400),
+    remember(CreateButton(hwnd_, L"取消", Dp(kClientWidth - 78), Dp(400),
                           Dp(60), Dp(30), kIdCancel, instance_));
 
     EnableWindow(back_button_, step_ != Step::kDevice);
     for (HWND control : controls_) {
         SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
     }
-    if (step_ == Step::kDevice && HasDevice()) SetStatus(L"Device paired. Continue to voice recognition.");
+    if (step_ == Step::kDevice && HasDevice()) SetStatus(L"设备已配对，可以继续设置语音识别。");
     if (step_ == Step::kAsr) LoadConfigIntoControls();
 }
 
 void OnboardingDialog::BuildDeviceStep(int x, int y, int w) {
-    controls_.push_back(CreateStatic(hwnd_, L"Pair your VoiceStick device.", x, y, w, Dp(28),
+    controls_.push_back(CreateStatic(hwnd_, L"配对 VoiceStick 设备。", x, y, w, Dp(28),
                                      instance_));
     controls_.push_back(CreateStatic(hwnd_, DeviceSummary().c_str(), x, y + Dp(42), w, Dp(24),
                                      instance_));
     controls_.push_back(CreateStatic(hwnd_,
-        L"Turn on your StickS3, then use the pairing window to select it.",
+        L"打开 StickS3，在配对窗口中选择它。",
         x, y + Dp(76), w, Dp(40), instance_));
-    controls_.push_back(CreateButton(hwnd_, HasDevice() ? L"Pair Another Device..." : L"Pair Device...",
+    controls_.push_back(CreateButton(hwnd_, HasDevice() ? L"配对另一台设备…" : L"配对设备…",
                                      x, y + Dp(132), Dp(160), Dp(30),
                                      kIdPairDevice, instance_));
 }
 
 void OnboardingDialog::BuildAsrStep(int x, int y, int w) {
-    controls_.push_back(CreateStatic(hwnd_, L"Choose your speech recognition service.", x, y, w,
+    controls_.push_back(CreateStatic(hwnd_, L"选择语音识别服务。", x, y, w,
                                      Dp(24), instance_));
-    controls_.push_back(CreateStatic(hwnd_, L"Provider:", x, y + Dp(48), Dp(92), Dp(22),
+    controls_.push_back(CreateStatic(hwnd_, L"识别服务：", x, y + Dp(48), Dp(92), Dp(22),
                                      instance_, SS_RIGHT));
     provider_combo_ = CreateCombo(hwnd_, x + Dp(104), y + Dp(44), w - Dp(104),
                                   Dp(200), kIdProviderCombo, instance_);
     controls_.push_back(provider_combo_);
-    SendMessageW(provider_combo_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"VoiceStick Cloud"));
-    SendMessageW(provider_combo_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"OpenAI Realtime"));
+    SendMessageW(provider_combo_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"VoiceStick 云端"));
+    SendMessageW(provider_combo_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"OpenAI 实时"));
 
-    controls_.push_back(CreateStatic(hwnd_, L"API Key:", x, y + Dp(88), Dp(92), Dp(22),
+    controls_.push_back(CreateStatic(hwnd_, L"API 密钥：", x, y + Dp(88), Dp(92), Dp(22),
                                      instance_, SS_RIGHT));
     api_key_edit_ = CreateEdit(hwnd_, x + Dp(104), y + Dp(84), w - Dp(222), Dp(24),
                                kIdApiKeyEdit, instance_, ES_PASSWORD);
     SetWindowSubclass(api_key_edit_, PasteApiKey, 1, 0);
     controls_.push_back(api_key_edit_);
-    apply_trial_button_ = CreateButton(hwnd_, L"Apply Trial", x + w - Dp(108),
+    apply_trial_button_ = CreateButton(hwnd_, L"领取试用", x + w - Dp(108),
                                        y + Dp(84), Dp(108), Dp(24),
                                        kIdApplyTrial, instance_);
     controls_.push_back(apply_trial_button_);
 }
 
 void OnboardingDialog::BuildReadyStep(int x, int y, int w) {
-    controls_.push_back(CreateStatic(hwnd_, L"VoiceStick is ready.", x, y, w, Dp(28), instance_));
+    controls_.push_back(CreateStatic(hwnd_, L"VoiceStick 已就绪。", x, y, w, Dp(28), instance_));
     controls_.push_back(CreateStatic(hwnd_, DeviceSummary().c_str(), x, y + Dp(46), w, Dp(24),
                                      instance_));
-    const auto provider = Utf16("ASR: " + AsrProviderDisplayName(config_.asr_provider));
+    const auto provider = Utf16("识别服务：" + AsrProviderDisplayName(config_.asr_provider));
     controls_.push_back(CreateStatic(hwnd_, provider.c_str(), x, y + Dp(82), w, Dp(24), instance_));
     controls_.push_back(CreateStatic(hwnd_,
-        L"Press the front button on your device to dictate into the focused app.",
+        L"按下设备正面按键，即可在当前应用中语音输入。",
         x, y + Dp(124), w, Dp(40), instance_));
 }
 
@@ -342,7 +342,7 @@ void OnboardingDialog::UpdateProviderVisibility() {
 void OnboardingDialog::ApplyTrialApiKey() {
     SaveControlsIntoConfig();
     if (config_.asr_provider != AsrProvider::kVoiceStickCloud) return;
-    SetStatus(L"Applying trial API key...");
+    SetStatus(L"正在领取试用激活码…");
     EnableWindow(apply_trial_button_, FALSE);
     UpdateWindow(hwnd_);
     const auto device_id = config_.paired_device_ids.empty() ? std::string() : config_.paired_device_ids.front();
@@ -351,7 +351,7 @@ void OnboardingDialog::ApplyTrialApiKey() {
     if (!result.api_key.empty()) {
         config_.voicestick_api_key = result.api_key;
         SetWindowTextW(api_key_edit_, Utf16(result.api_key).c_str());
-        SetStatus(L"Trial API key applied.");
+        SetStatus(L"试用激活码已领取。");
         UpdateProviderVisibility();
         return;
     }
@@ -360,15 +360,15 @@ void OnboardingDialog::ApplyTrialApiKey() {
         auto* shell_result = ShellExecuteW(hwnd_, L"open", wide_url.c_str(),
                                            nullptr, nullptr, SW_SHOWNORMAL);
         if (reinterpret_cast<INT_PTR>(shell_result) <= 32) {
-            SetStatus(L"Could not open the trial application page.");
+            SetStatus(L"无法打开试用申请页面。");
             UpdateProviderVisibility();
             return;
         }
-        SetStatus(L"Opened trial application page.");
+        SetStatus(L"已打开试用申请页面。");
         UpdateProviderVisibility();
         return;
     }
-    SetStatus(Utf16(result.error.empty() ? "Could not apply a trial API key." : result.error));
+    SetStatus(Utf16(result.error.empty() ? "无法领取试用激活码。" : result.error));
     UpdateProviderVisibility();
 }
 
@@ -382,7 +382,7 @@ void OnboardingDialog::GoNext() {
     if (step_ == Step::kDevice) {
         config_ = AppConfig::Load();
         if (!HasDevice()) {
-            SetStatus(L"Pair a VoiceStick device first.");
+            SetStatus(L"请先配对 VoiceStick 设备。");
             return;
         }
         step_ = Step::kAsr;
@@ -392,7 +392,7 @@ void OnboardingDialog::GoNext() {
     if (step_ == Step::kAsr) {
         SaveControlsIntoConfig();
         if (!HasApiKey()) {
-            SetStatus(L"Enter an API key or apply a trial key.");
+            SetStatus(L"请输入 API 密钥或领取试用激活码。");
             return;
         }
         step_ = Step::kReady;
@@ -422,8 +422,8 @@ bool OnboardingDialog::HasApiKey() const {
 }
 
 std::wstring OnboardingDialog::DeviceSummary() const {
-    if (config_.paired_device_ids.empty()) return L"Device: Not paired";
-    std::wstring summary = L"Device: VS-";
+    if (config_.paired_device_ids.empty()) return L"设备：未配对";
+    std::wstring summary = L"设备：VS-";
     summary += Utf16(config_.paired_device_ids.front());
     return summary;
 }

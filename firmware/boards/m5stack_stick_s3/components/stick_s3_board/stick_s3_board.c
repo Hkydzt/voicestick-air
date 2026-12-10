@@ -4,6 +4,7 @@
 #include "driver/gpio.h"
 #include "esp_check.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -34,15 +35,24 @@ static i2c_master_dev_handle_t s_pmic_dev;
 #define M5PM1_REG_IRQ_MASK2 0x44
 #define M5PM1_REG_IRQ_MASK3 0x45
 
+#define M5PM1_PWR_CFG_CHG_EN BIT(0)
 #define M5PM1_PWR_CFG_LDO_EN BIT(2)
 #define M5PM1_PWR_CFG_LED_CTRL BIT(4)
 #define M5PM1_HOLD_CFG_LDO_HOLD BIT(5)
 #define M5PM1_GPIO2_L3B_POWER_EN BIT(2)
+#define M5PM1_GPIO3_SPK_EN BIT(3)
 #define M5PM1_GPIO_FUNC_MASK(pin) (0x03 << ((pin) * 2))
 #define M5PM1_GPIO_FUNC_GPIO(pin) (0x00 << ((pin) * 2))
 #define M5PM1_GPIO_FUNC_IRQ(pin)  (0x01 << ((pin) * 2))
 #define M5PM1_IRQ_SYS_5VIN_INSERT BIT(0)
 #define M5PM1_IRQ_SYS_5VIN_REMOVE BIT(1)
+#define M5PM1_REG_SYS_CMD 0x0C
+#define M5PM1_REG_BTN_STATUS 0x48
+#define M5PM1_REG_BTN_CFG_1 0x49
+#define M5PM1_SYS_CMD_KEY 0xA0
+#define M5PM1_SYS_CMD_SHUTDOWN 0x01
+#define M5PM1_BTN_CFG1_SINGLE_RST_DIS BIT(0)
+#define M5PM1_BTN_CFG1_DL_LOCK BIT(7)
 
 /* Battery state-of-charge estimation. StickS3's PMIC only exposes battery
  * voltage, so this is still an estimate; the filtering below keeps it from
@@ -53,6 +63,18 @@ static i2c_master_dev_handle_t s_pmic_dev;
 #define BATTERY_FULL_MV 4150
 #define BATTERY_FULL_RELEASE_MV 4080
 #define BATTERY_LEVEL_HYSTERESIS 2
+/* Only trust a voltage reading when the pack is at rest and the sample spread is
+ * small; otherwise hold the last value. Asymmetric steps keep it from jumping:
+ * it may drop by a little, but only rise when clearly warranted. */
+#define BATTERY_STABLE_SPREAD_MV 25
+/* Bound the change in BOTH directions per update so plug/unplug or a load/rest
+ * transition never makes the shown percentage jump; it eases by at most this
+ * many points per reading. */
+#define BATTERY_MAX_STEP_PER_UPDATE 2
+/* While USB is attached the charger raises the terminal voltage, so raw
+ * voltage is not a usable state-of-charge signal. Advance a conservative
+ * time-based estimate instead, at roughly 1% per minute for a small LiPo. */
+#define BATTERY_CHARGE_PERCENT_INTERVAL_US (60 * 1000000LL)
 
 typedef struct {
     int voltage_mv;
@@ -83,8 +105,11 @@ static size_t s_battery_history_count;
 static size_t s_battery_history_next;
 static int s_battery_percent;
 static bool s_battery_initialized;
+static bool s_battery_busy;
 static bool s_battery_full_latched;
 static bool s_battery_external_power;
+static int64_t s_battery_charge_started_us;
+static int s_battery_charge_estimate_percent;
 
 static bool read_active_low_button(gpio_num_t pin)
 {
@@ -201,7 +226,8 @@ static void init_pmic(uint8_t device_id)
         return;
     }
 
-    const uint8_t new_pwr_cfg = (pwr_cfg | M5PM1_PWR_CFG_LDO_EN) & ~M5PM1_PWR_CFG_LED_CTRL;
+    const uint8_t new_pwr_cfg = (pwr_cfg | M5PM1_PWR_CFG_CHG_EN | M5PM1_PWR_CFG_LDO_EN) &
+                                ~M5PM1_PWR_CFG_LED_CTRL;
     const uint8_t new_hold_cfg = hold_cfg | M5PM1_HOLD_CFG_LDO_HOLD;
 
     ESP_ERROR_CHECK_WITHOUT_ABORT(pmic_write_reg(M5PM1_REG_PWR_CFG, new_pwr_cfg));
@@ -222,12 +248,32 @@ static void init_pmic(uint8_t device_id)
     ESP_ERROR_CHECK_WITHOUT_ABORT(pmic_write_reg(M5PM1_REG_IRQ_STATUS1, 0x00));
     ESP_ERROR_CHECK_WITHOUT_ABORT(pmic_write_reg(M5PM1_REG_IRQ_STATUS2, 0x00));
     ESP_ERROR_CHECK_WITHOUT_ABORT(pmic_write_reg(M5PM1_REG_IRQ_STATUS3, 0x00));
+    /* Disable PMIC single-click reset so a short power-key tap does not reboot;
+     * firmware handles power-off on a long press. */
+    ESP_ERROR_CHECK_WITHOUT_ABORT(pmic_update_reg(M5PM1_REG_BTN_CFG_1, 0,
+                                                  M5PM1_BTN_CFG1_SINGLE_RST_DIS));
+    /* Lock out the PMIC hardware "long-press -> download mode" so the power key
+     * performs a clean shutdown instead of dropping into the ROM bootloader.
+     * DL_LOCK (bit7) stays latched until a power cycle; USB-JTAG flashing and
+     * OTA are unaffected (they do not rely on the power-button path). */
+    ESP_ERROR_CHECK_WITHOUT_ABORT(pmic_update_reg(M5PM1_REG_BTN_CFG_1,
+                                                   M5PM1_BTN_CFG1_DL_LOCK,
+                                                   M5PM1_BTN_CFG1_DL_LOCK));
     ESP_ERROR_CHECK_WITHOUT_ABORT(pmic_write_reg(M5PM1_REG_IRQ_MASK2,
                                                  0x3F & ~(M5PM1_IRQ_SYS_5VIN_INSERT |
                                                           M5PM1_IRQ_SYS_5VIN_REMOVE)));
     ESP_ERROR_CHECK_WITHOUT_ABORT(pmic_update_reg(M5PM1_REG_GPIO_FUNC0,
                                                   M5PM1_GPIO_FUNC_MASK(1),
                                                   M5PM1_GPIO_FUNC_IRQ(1)));
+
+    ESP_ERROR_CHECK_WITHOUT_ABORT(pmic_update_reg(M5PM1_REG_GPIO_FUNC0,
+                                                  M5PM1_GPIO3_SPK_EN, 0));
+    ESP_ERROR_CHECK_WITHOUT_ABORT(pmic_update_reg(M5PM1_REG_GPIO_MODE,
+                                                  0, M5PM1_GPIO3_SPK_EN));
+    ESP_ERROR_CHECK_WITHOUT_ABORT(pmic_update_reg(M5PM1_REG_GPIO_DRV,
+                                                  M5PM1_GPIO3_SPK_EN, 0));
+    ESP_ERROR_CHECK_WITHOUT_ABORT(pmic_update_reg(M5PM1_REG_GPIO_OUT,
+                                                  M5PM1_GPIO3_SPK_EN, 0));
 
     ESP_LOGI(TAG, "M5PM1 id=0x%02x pwr=0x%02x->0x%02x hold=0x%02x->0x%02x l3b_power=on",
              device_id, pwr_cfg, new_pwr_cfg, hold_cfg, new_hold_cfg);
@@ -321,6 +367,11 @@ static int battery_percent_from_voltage(int voltage_mv)
     return 0;
 }
 
+void stick_s3_board_battery_set_busy(bool busy)
+{
+    s_battery_busy = busy;
+}
+
 static void battery_history_reset(int percent)
 {
     for (size_t i = 0; i < BATTERY_HISTORY_SIZE; ++i) {
@@ -361,7 +412,7 @@ static int battery_history_median(void)
     return values[count / 2];
 }
 
-static esp_err_t read_battery_voltage_median(int *voltage_mv)
+static esp_err_t read_battery_voltage_median(int *voltage_mv, int *spread_mv)
 {
     int samples[BATTERY_SAMPLE_COUNT];
     size_t count = 0;
@@ -391,6 +442,9 @@ static esp_err_t read_battery_voltage_median(int *voltage_mv)
     }
 
     *voltage_mv = samples[count / 2];
+    if (spread_mv) {
+        *spread_mv = samples[count - 1] - samples[0];
+    }
     return ESP_OK;
 }
 
@@ -401,29 +455,38 @@ esp_err_t stick_s3_board_battery_level(int *level_percent)
     }
 
     int voltage_mv = 0;
-    esp_err_t err = read_battery_voltage_median(&voltage_mv);
+    int voltage_spread_mv = 0;
+    esp_err_t err = read_battery_voltage_median(&voltage_mv, &voltage_spread_mv);
     if (err != ESP_OK) {
         return err;
     }
 
     bool charging = false;
     bool usb_powered = false;
-    if (stick_s3_board_battery_charging(&charging) != ESP_OK) {
+    const bool charging_read_ok = stick_s3_board_battery_charging(&charging) == ESP_OK;
+    const bool usb_read_ok = stick_s3_board_usb_powered(&usb_powered) == ESP_OK;
+    if (!charging_read_ok) {
         charging = false;
     }
-    if (stick_s3_board_usb_powered(&usb_powered) != ESP_OK) {
+    if (!usb_read_ok) {
         usb_powered = false;
     }
-    const bool external_power = charging || usb_powered;
+    /* USB presence is stable; CHG_STAT can pulse while the charger tops up.
+     * Use CHG_STAT only as a fallback when the VBUS reading itself failed. */
+    const bool external_power = usb_read_ok ? usb_powered : charging;
     const int raw_percent = battery_percent_from_voltage(voltage_mv);
+    const int64_t now_us = esp_timer_get_time();
 
     if (!s_battery_initialized) {
         s_battery_percent = raw_percent;
-        s_battery_full_latched = external_power && voltage_mv >= BATTERY_FULL_MV;
+        s_battery_full_latched = external_power && !charging &&
+                                 voltage_mv >= BATTERY_FULL_MV && raw_percent >= 95;
         if (s_battery_full_latched) {
             s_battery_percent = 100;
         }
         s_battery_external_power = external_power;
+        s_battery_charge_started_us = now_us;
+        s_battery_charge_estimate_percent = s_battery_percent;
         battery_history_reset(s_battery_percent);
         s_battery_initialized = true;
         ESP_LOGI(TAG, "battery init %d mV -> %d%% charging=%d usb=%d",
@@ -436,41 +499,65 @@ esp_err_t stick_s3_board_battery_level(int *level_percent)
     s_battery_external_power = external_power;
 
     if (external_power) {
-        if (voltage_mv >= BATTERY_FULL_MV) {
+        if (external_power_changed || s_battery_charge_started_us == 0) {
+            s_battery_charge_started_us = now_us;
+            s_battery_charge_estimate_percent = s_battery_percent;
+        }
+
+        /* Only latch 100% when we are already essentially full -- a momentary
+         * "not charging" pulse from a charger mid-cycle must not jump us to 100. */
+        if (!charging && usb_powered && voltage_mv >= BATTERY_FULL_MV &&
+            s_battery_percent >= 95) {
             s_battery_full_latched = true;
         }
         if (s_battery_full_latched) {
             s_battery_percent = 100;
+            s_battery_charge_estimate_percent = 100;
+        } else {
+            int64_t elapsed_us = now_us - s_battery_charge_started_us;
+            if (elapsed_us < 0) {
+                elapsed_us = 0;
+            }
+            const int charge_steps =
+                (int)(elapsed_us / BATTERY_CHARGE_PERCENT_INTERVAL_US);
+            int estimate = s_battery_charge_estimate_percent + charge_steps;
+            if (estimate > 99) {
+                estimate = 99;
+            }
+            if (estimate > s_battery_percent) {
+                s_battery_percent = estimate;
+            }
         }
-        /* Otherwise hold the last discharge estimate: charging voltage is
-         * not a usable state-of-charge signal. */
     } else {
+        const bool at_rest = !s_battery_busy && voltage_spread_mv <= BATTERY_STABLE_SPREAD_MV;
         if (external_power_changed) {
+            /* Do not snap to a fresh voltage reading on USB removal: the charging
+             * estimate and the real OCV differ, so snapping is what makes the
+             * number jump. Keep the shown value and let the bounded easing below
+             * walk it toward the true reading. */
+            s_battery_full_latched = false;
+            s_battery_charge_started_us = 0;
+            s_battery_charge_estimate_percent = s_battery_percent;
             battery_history_reset(s_battery_percent);
-        } else {
+        }
+        if (at_rest) {
             battery_history_push(raw_percent);
+            const int target = battery_history_median();
+            int next = s_battery_percent;
+            if (target > next) {
+                next = (target - next > BATTERY_MAX_STEP_PER_UPDATE)
+                           ? next + BATTERY_MAX_STEP_PER_UPDATE : target;
+            } else if (target < next) {
+                next = (next - target > BATTERY_MAX_STEP_PER_UPDATE)
+                           ? next - BATTERY_MAX_STEP_PER_UPDATE : target;
+            }
+            s_battery_percent = next;
         }
-
-        if (s_battery_full_latched) {
-            s_battery_percent = 100;
-            if (voltage_mv < BATTERY_FULL_RELEASE_MV) {
-                s_battery_full_latched = false;
-                battery_history_reset(100);
-            }
-        } else {
-            const int filtered_percent = battery_history_median();
-            int delta = filtered_percent - s_battery_percent;
-            if (delta < 0) {
-                delta = -delta;
-            }
-            if (delta >= BATTERY_LEVEL_HYSTERESIS) {
-                s_battery_percent = filtered_percent;
-            }
-        }
+        /* Busy or noisy (load active): hold the last value, do not update. */
     }
 
-    ESP_LOGD(TAG, "battery %d mV raw=%d -> %d%% charging=%d usb=%d",
-             voltage_mv, raw_percent, s_battery_percent, charging, usb_powered);
+    ESP_LOGD(TAG, "battery %d mV raw=%d -> %d%% ext=%d charging=%d usb=%d",
+             voltage_mv, raw_percent, s_battery_percent, external_power, charging, usb_powered);
     *level_percent = s_battery_percent;
     return ESP_OK;
 }
@@ -526,6 +613,23 @@ esp_err_t stick_s3_board_clear_power_irqs(uint8_t *sys_status)
     return ESP_OK;
 }
 
+esp_err_t stick_s3_board_speaker_enable(bool enable)
+{
+    if (!s_pmic_dev) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    ESP_RETURN_ON_ERROR(pmic_update_reg(M5PM1_REG_GPIO_FUNC0, M5PM1_GPIO3_SPK_EN, 0),
+                        TAG, "configure speaker GPIO function");
+    ESP_RETURN_ON_ERROR(pmic_update_reg(M5PM1_REG_GPIO_MODE, 0, M5PM1_GPIO3_SPK_EN),
+                        TAG, "configure speaker GPIO direction");
+    ESP_RETURN_ON_ERROR(pmic_update_reg(M5PM1_REG_GPIO_DRV, M5PM1_GPIO3_SPK_EN, 0),
+                        TAG, "configure speaker GPIO drive");
+    return pmic_update_reg(M5PM1_REG_GPIO_OUT,
+                           M5PM1_GPIO3_SPK_EN,
+                           enable ? M5PM1_GPIO3_SPK_EN : 0);
+}
+
 void stick_s3_board_prepare_deep_sleep(void)
 {
     if (!s_pmic_dev) {
@@ -533,9 +637,30 @@ void stick_s3_board_prepare_deep_sleep(void)
     }
 
     ESP_ERROR_CHECK_WITHOUT_ABORT(pmic_update_reg(M5PM1_REG_GPIO_OUT,
-                                                  M5PM1_GPIO2_L3B_POWER_EN, 0));
+                                                  M5PM1_GPIO3_SPK_EN | M5PM1_GPIO2_L3B_POWER_EN, 0));
     ESP_ERROR_CHECK_WITHOUT_ABORT(pmic_update_reg(M5PM1_REG_GPIO_DRV,
-                                                  M5PM1_GPIO2_L3B_POWER_EN, 0));
+                                                  M5PM1_GPIO3_SPK_EN | M5PM1_GPIO2_L3B_POWER_EN, 0));
+}
+
+bool stick_s3_board_power_key_pressed(void)
+{
+    if (!s_pmic_dev) {
+        return false;
+    }
+    uint8_t status = 0;
+    if (pmic_read_reg(M5PM1_REG_BTN_STATUS, &status) != ESP_OK) {
+        return false;
+    }
+    return (status & 0x01) != 0;  /* BTN_STATE: 0=release, 1=pressed */
+}
+
+esp_err_t stick_s3_board_power_off(void)
+{
+    if (!s_pmic_dev) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    return pmic_write_reg(M5PM1_REG_SYS_CMD,
+                          (uint8_t)(M5PM1_SYS_CMD_KEY | M5PM1_SYS_CMD_SHUTDOWN));
 }
 
 bool stick_s3_side_button_pressed(void)

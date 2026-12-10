@@ -6,17 +6,20 @@
 
 #include <functional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace voicestick {
 
 class FirmwareUpdateDialog {
 public:
-    FirmwareUpdateDialog(HINSTANCE instance, HWND owner, std::string version);
+    FirmwareUpdateDialog(HINSTANCE instance, HWND owner, std::string detail);
     ~FirmwareUpdateDialog();
 
     void Show();
     HWND hwnd() const { return hwnd_; }
+    void SetTransportLabel(std::wstring label) { transport_label_ = std::move(label); }
+    void SetCancelEnabled(bool enabled);
     void UpdateProgress(const FirmwareUpdateProgress& progress);
     void Finish(bool success, const std::string& message);
 
@@ -44,14 +47,20 @@ private:
     HWND cancel_button_ = nullptr;
     HWND close_button_ = nullptr;
     HFONT ui_font_ = nullptr;
-    std::string version_;
+    std::string detail_;
+    std::wstring transport_label_ = L"蓝牙";
     UINT dpi_ = 96;
     int displayed_percent_ = 0;
+    ULONGLONG last_tick_ms_ = 0;
+    int last_written_ = 0;
+    double speed_bps_ = 0;
+    bool cancelled_ = false;
+    bool cancel_allowed_ = true;
     std::vector<BYTE> dialog_template_;
     std::vector<HWND> all_controls_;
 
     static constexpr int kClientWidth = 440;
-    static constexpr int kClientHeight = 205;
+    static constexpr int kClientHeight = 240;
 };
 
 } // namespace voicestick

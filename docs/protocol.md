@@ -771,3 +771,51 @@ The desktop app owns all BLE connections and exposes an open loopback-only WebSo
   - **Binary IMU sample (36 bytes)**: 20-byte normalized 6-axis motion sample (`01 11`, `uint16 seq`, `uint32 timestamp_ms`, 6 × `int16` accel/gyro) followed by the source device's 16-byte RFC UUID.
   - **Button events (JSON text)**: `{"type":"button","deviceId":"...","button":"primary"|"secondary","action":"down"|"up","timestamp_ms":...}` forwarded for bound devices so games can support full remote menu navigation and in-game controls.
   - **Identify event (JSON text)**: `{"type":"identify","deviceId":"..."}` emitted on short `secondary` clicks (`< 3000 ms`) while a game is bound.
+
+---
+
+## Air-Mouse Data (control type 0x11) and Link Tuning
+
+When the device is in **mouse mode** (entered by double-clicking the primary button), the
+high-rate pointer data is sent as a compact binary frame on the **control_tx** channel
+instead of JSON events. This keeps per-update overhead tiny and latency low.
+
+### Binary Mouse Frame (`type = 0x11`)
+
+Header is the standard 4-byte control frame header; payload is 5 bytes:
+
+```
+type  = 0x11
+payload (5 bytes):
+  uint8  sub    // 1 = move, 2 = wheel
+  int16  a      // move: dx ; wheel: delta (signed wheel notches)
+  int16  b      // move: dy ; wheel: unused (0)
+```
+
+All multi-byte fields are little-endian. Clients that do not understand `0x11` simply
+ignore it; the JSON `mouse.move` / `mouse.wheel` events remain valid for older hosts.
+
+### Button mapping in mouse mode
+
+| Input | Action |
+| --- | --- |
+| Primary single | left click |
+| Primary long | hold left button (drag) |
+| Secondary single | right click |
+| Secondary long (hold) + tilt up/down | continuous wheel scroll |
+| Primary double | toggle mouse mode |
+
+### Link tuning for low-latency pointer input
+
+- **LE 2M PHY** is requested on connect (falls back to 1M if unsupported).
+- **Connection interval: 7.5 ms** (minimum) with latency 0 while in mouse mode.
+- **IMU sample rate: up to 200 Hz** for the air-mouse stream (gyro-driven).
+- Client-side **One Euro filter** smooths pointer motion adaptively (strong at low
+  speed, weak at high speed) to remove jitter without adding perceived lag.
+
+### Output text mode (per device)
+
+Each device has an independent output profile: **原文 / 润色 / 翻译**. The polish (refine)
+step is performed locally with a strict prompt and falls back to the raw transcript if the
+model output looks like a chat reply, so only the transcript is ever pasted.
+

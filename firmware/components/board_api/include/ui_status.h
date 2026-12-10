@@ -12,12 +12,26 @@ void ui_status_set_advertising(void);
 void ui_status_set_pairing(const char *device_name);
 void ui_status_flash_connected(void);
 void ui_status_set_idle_hint(const char *hint);
+/* Live tilt for the center "gyroscope" dot (units of g; gravity rests on +Y). */
+void ui_status_set_attitude(float ax_g, float ay_g);
+/* Pause all continuous LVGL animation and freeze the tick so the chip can
+ * light-sleep while the screen is off; false resumes normal rendering. */
+void ui_status_set_screen_asleep(bool asleep);
+/* Start the boot animation (call it when the boot sound actually begins, so the
+ * two stay in sync). create_status_ui() no longer auto-starts it. */
+void ui_status_start_boot_animation(void);
 void ui_status_set_idle(void);
+/* Mouse-like focus mode screen (double-click primary to toggle). */
+void ui_status_set_mouse_mode(bool on);
+/* While the air-mouse is calibrating, show a "hold still" hint. */
+void ui_status_set_mouse_calibrating(bool calibrating);
 void ui_status_set_idle_dimmed(bool dimmed);
 const char *ui_status_output_kind(void);
 void ui_status_set_output(uint32_t rgb, uint32_t period_ms, bool low_battery_hint, const char *title, const char *text, const char *icon);
 void ui_status_set_recording(uint32_t session_id);
 void ui_status_set_battery(int level_percent, bool charging, bool usb_powered);
+/* WiFi link indicator in the top bar (green = connected, dim = not). */
+void ui_status_set_wifi_connected(bool connected);
 void ui_status_set_partial_text(const char *text);
 void ui_status_set_ota_progress(uint32_t written, uint32_t size);
 void ui_status_set_ota_rebooting(void);

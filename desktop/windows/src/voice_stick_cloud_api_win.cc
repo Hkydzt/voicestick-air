@@ -147,7 +147,7 @@ VoiceStickCloudApplyResult ApplyVoiceStickCloudTrialApiKey(
     VoiceStickCloudApplyResult result;
     const auto apply_url = ApplyUrlFromWebSocketUrl(cloud_websocket_url);
     if (!apply_url.has_value()) {
-        result.error = "Invalid VoiceStick Cloud URL.";
+        result.error = "VoiceStick Cloud 服务地址无效。";
         return result;
     }
 
@@ -158,7 +158,7 @@ VoiceStickCloudApplyResult ApplyVoiceStickCloudTrialApiKey(
     components.dwUrlPathLength = static_cast<DWORD>(-1);
     components.dwExtraInfoLength = static_cast<DWORD>(-1);
     if (!WinHttpCrackUrl(apply_url->c_str(), 0, 0, &components)) {
-        result.error = "Invalid VoiceStick Cloud URL.";
+        result.error = "VoiceStick Cloud 服务地址无效。";
         return result;
     }
 
@@ -168,7 +168,7 @@ VoiceStickCloudApplyResult ApplyVoiceStickCloudTrialApiKey(
                                     WINHTTP_NO_PROXY_BYPASS,
                                     0);
     if (!session) {
-        result.error = "Failed to start VoiceStick Cloud request: " + LastErrorText();
+        result.error = "无法启动 VoiceStick Cloud 请求：" + LastErrorText();
         return result;
     }
     WinHttpSetTimeouts(session, 5000, 5000, 5000, 10000);
@@ -177,7 +177,7 @@ VoiceStickCloudApplyResult ApplyVoiceStickCloudTrialApiKey(
     HINTERNET connect = WinHttpConnect(session, host.c_str(), components.nPort, 0);
     if (!connect) {
         WinHttpCloseHandle(session);
-        result.error = "Failed to connect VoiceStick Cloud: " + LastErrorText();
+        result.error = "无法连接 VoiceStick Cloud：" + LastErrorText();
         return result;
     }
 
@@ -189,7 +189,7 @@ VoiceStickCloudApplyResult ApplyVoiceStickCloudTrialApiKey(
     if (!request) {
         WinHttpCloseHandle(connect);
         WinHttpCloseHandle(session);
-        result.error = "Failed to create VoiceStick Cloud request: " + LastErrorText();
+        result.error = "无法创建 VoiceStick Cloud 请求：" + LastErrorText();
         return result;
     }
     WinHttpSetTimeouts(request, 5000, 5000, 5000, 10000);
@@ -211,7 +211,7 @@ VoiceStickCloudApplyResult ApplyVoiceStickCloudTrialApiKey(
         WinHttpCloseHandle(request);
         WinHttpCloseHandle(connect);
         WinHttpCloseHandle(session);
-        result.error = "VoiceStick Cloud request failed: " + LastErrorText();
+        result.error = "VoiceStick Cloud 请求失败：" + LastErrorText();
         return result;
     }
 
@@ -235,8 +235,8 @@ VoiceStickCloudApplyResult ApplyVoiceStickCloudTrialApiKey(
 
     if (result.error.empty()) {
         result.error = status_code >= 400
-                           ? "VoiceStick Cloud request failed: HTTP " + std::to_string(status_code)
-                           : "VoiceStick Cloud returned an invalid response.";
+                           ? "VoiceStick Cloud 请求失败：HTTP " + std::to_string(status_code)
+                           : "VoiceStick Cloud 返回了无效响应。";
     }
     return result;
 }

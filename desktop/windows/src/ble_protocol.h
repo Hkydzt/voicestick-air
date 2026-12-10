@@ -95,6 +95,8 @@ struct ControlRpcResponse {
     std::optional<std::uint16_t> stream_id;
     std::optional<std::uint32_t> buttons_mask;
     std::optional<DeviceInfoResult> device_info;
+    // Raw (unformatted) JSON object of the RPC "result" payload, when present.
+    std::string result_json;
 };
 
 struct ControlEvent {
@@ -102,6 +104,22 @@ struct ControlEvent {
     std::optional<DeviceBatteryStatus> battery;
     std::optional<std::uint16_t> stream_id;
     std::string reason;
+    // wifi.changed fields.
+    std::string state;
+    std::string ssid;
+    std::string ip;
+    std::string error_code;
+    // ota.progress / ota.done fields.
+    std::optional<std::uint32_t> written;
+    std::optional<std::uint32_t> size;
+    std::optional<std::uint32_t> reboot_ms;
+    // button.gesture fields (button name + gesture name).
+    std::string button;
+    std::string gesture;
+    // mouse.move fields.
+    int move_dx = 0;
+    int move_dy = 0;
+    int wheel_delta = 0;
 };
 
 struct ControlMessage {
@@ -164,6 +182,7 @@ public:
     static constexpr std::uint8_t type_imu = 0x03;
     static constexpr std::uint8_t type_input = 0x04;
     static constexpr std::uint8_t type_control_json = 0x10;
+    static constexpr std::uint8_t type_control_mouse = 0x11;
     static constexpr std::uint8_t type_control_chunk = 0x1F;
 
     static constexpr std::uint8_t ota_type_begin = 0x20;
@@ -191,8 +210,14 @@ public:
                                          int rate_hz, int lease_ms);
     static std::string RpcStreamRenew(std::uint32_t id, std::uint16_t stream_id, int lease_ms);
     static std::string RpcStreamStop(std::uint32_t id, std::uint16_t stream_id);
+    static std::string RpcMouseNet(std::uint32_t id, std::string_view ip, int port);
     static std::string RpcNopWindow(std::uint32_t id, unsigned interval_ms, unsigned lease_ms);
     static std::string RpcDisplaySet(std::uint32_t id, std::string_view scene, std::string_view text, std::string_view output = {}, bool supports_breathe = false);
+    static std::string RpcWifiStatus(std::uint32_t id);
+    static std::string RpcWifiScan(std::uint32_t id);
+    static std::string RpcWifiConnect(std::uint32_t id, std::string_view ssid, std::string_view password);
+    static std::string RpcWifiDisconnect(std::uint32_t id);
+    static std::string RpcWifiOtaStart(std::uint32_t id, std::string_view url, std::string_view sha256, std::uint32_t size);
     static ByteVector LegacyGetDeviceInfoPayload();
     static ByteVector LegacyUiStateReadyPayload();
 

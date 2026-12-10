@@ -237,6 +237,17 @@ void ApplyConfigValue(AppConfig& config, const std::string& key, const std::stri
     if (key == "text_transform") config.default_output_profile.transform = TextTransformFromName(value);
     if (key == "translation_target" && !value.empty()) config.default_output_profile.translation_target = value;
     if (key == "auto_enter") config.auto_enter = BoolValue(value, config.auto_enter);
+    if (key == "mouse_use_wifi") config.mouse_use_wifi = BoolValue(value, config.mouse_use_wifi);
+    if (key == "mouse_sensitivity_x_percent" || key == "mouse_sensitivity_y_percent" ||
+        key == "mouse_sensitivity_percent") {
+        int v = 150;
+        try { v = std::stoi(value); } catch (...) { v = 150; }
+        if (v < 25) v = 25;
+        if (v > 500) v = 500;
+        if (key == "mouse_sensitivity_y_percent") config.mouse_sensitivity_y_percent = v;
+        else if (key == "mouse_sensitivity_x_percent") config.mouse_sensitivity_x_percent = v;
+        else { config.mouse_sensitivity_x_percent = v; config.mouse_sensitivity_y_percent = v; }
+    }
     if (key == "debug_audio_cache") config.debug_audio_cache = BoolValue(value, config.debug_audio_cache);
     if (key == "debug_audio_dir" && !value.empty()) config.debug_audio_directory = std::filesystem::path(value);
     if (key == "paired_device") {
@@ -275,6 +286,19 @@ void LoadButtonGestures(const toml::table& table, ButtonGestureConfig& config) {
     read("secondary_double", config.secondary_double);
     read("secondary_triple", config.secondary_triple);
     read("secondary_long", config.secondary_long);
+}
+
+void LoadTiltGestures(const toml::table& table, TiltGestureConfig& config) {
+    const auto* tilt = table["tilt_gestures"].as_table();
+    if (!tilt) return;
+    if (auto enabled = (*tilt)["enabled"].value<bool>()) config.enabled = *enabled;
+    auto read = [tilt](const char* key, ButtonAction& target) {
+        if (auto value = TomlString(*tilt, key)) target = ButtonActionFromName(*value);
+    };
+    read("left", config.left);
+    read("right", config.right);
+    read("forward", config.forward);
+    read("back", config.back);
 }
 
 OutputProfile ParseOutputProfile(const toml::table& table, const OutputProfile& fallback, bool include_target) {
@@ -321,6 +345,7 @@ AppConfig AppConfig::Load() {
         }
         if (auto value = TomlString(table, "overlay_size")) config.overlay_size = OverlaySizeFromName(*value);
         LoadButtonGestures(table, config.button_gestures);
+    LoadTiltGestures(table, config.tilt_gestures);
         if (auto value = TomlString(table, "output_target")) {
             config.default_output_profile.target = OutputTargetFromName(*value);
         }
@@ -352,6 +377,18 @@ AppConfig AppConfig::Load() {
                          std::end(send_confirmation_options_ms)) {
             config.send_confirmation_ms = *value;
         }
+        auto clamppct = [](int v) { return v < 25 ? 25 : (v > 500 ? 500 : v); };
+        if (const auto v = table["mouse_sensitivity_x_percent"].value<int>(); v && *v >= 25 && *v <= 500) {
+            config.mouse_sensitivity_x_percent = *v;
+        }
+        if (const auto v = table["mouse_sensitivity_y_percent"].value<int>(); v && *v >= 25 && *v <= 500) {
+            config.mouse_sensitivity_y_percent = *v;
+        }
+        if (const auto v = table["mouse_sensitivity_percent"].value<int>(); v && *v >= 25 && *v <= 500) {
+            config.mouse_sensitivity_x_percent = clamppct(*v);
+            config.mouse_sensitivity_y_percent = clamppct(*v);
+        }
+        if (auto value = TomlBool(table, "mouse_use_wifi")) config.mouse_use_wifi = *value;
         if (auto value = TomlBool(table, "auto_enter")) config.auto_enter = *value;
         if (auto value = TomlBool(table, "debug_audio_cache")) config.debug_audio_cache = *value;
         if (auto value = TomlString(table, "debug_audio_dir"); value && !value->empty()) {
@@ -404,6 +441,9 @@ void AppConfig::Save() const {
         device_overlay_positions, paired_device_ids, OverlayPosition::kCenter, OverlayPositionName)) << "\"\n";
     output << "overlay_size = \"" << OverlaySizeName(overlay_size) << "\"\n";
     output << "send_confirmation_ms = " << send_confirmation_ms << "\n";
+    output << "mouse_use_wifi = " << (mouse_use_wifi ? "true" : "false") << "\n";
+    output << "mouse_sensitivity_x_percent = " << mouse_sensitivity_x_percent << "\n";
+    output << "mouse_sensitivity_y_percent = " << mouse_sensitivity_y_percent << "\n";
     output << "auto_enter = " << (auto_enter ? "true" : "false") << "\n";
     output << "debug_audio_cache = " << (debug_audio_cache ? "true" : "false") << "\n";
     output << "debug_audio_dir = \"" << TomlEscape(debug_audio_directory.string()) << "\"\n";
@@ -439,6 +479,13 @@ void AppConfig::Save() const {
     output << "secondary_double = \"" << ButtonActionName(button_gestures.secondary_double) << "\"\n";
     output << "secondary_triple = \"" << ButtonActionName(button_gestures.secondary_triple) << "\"\n";
     output << "secondary_long = \"" << ButtonActionName(button_gestures.secondary_long) << "\"\n";
+
+    output << "\n[tilt_gestures]\n";
+    output << "enabled = " << (tilt_gestures.enabled ? "true" : "false") << "\n";
+    output << "left = \"" << ButtonActionName(tilt_gestures.left) << "\"\n";
+    output << "right = \"" << ButtonActionName(tilt_gestures.right) << "\"\n";
+    output << "forward = \"" << ButtonActionName(tilt_gestures.forward) << "\"\n";
+    output << "back = \"" << ButtonActionName(tilt_gestures.back) << "\"\n";
 }
 
 std::string AppConfig::ActiveApiKey() const {
@@ -532,8 +579,8 @@ std::string AsrProviderName(AsrProvider provider) {
 }
 
 std::string AsrProviderDisplayName(AsrProvider provider) {
-    if (provider == AsrProvider::kOpenAI) return "OpenAI Realtime";
-    return "VoiceStick Cloud";
+    if (provider == AsrProvider::kOpenAI) return "OpenAI 实时";
+    return "VoiceStick 云端";
 }
 
 AsrProvider AsrProviderFromName(std::string_view name) {
@@ -573,14 +620,14 @@ OverlayThemeColor OverlayThemeColorFromName(std::string_view name) {
 
 std::string OverlayThemeColorDisplayName(OverlayThemeColor color) {
     switch (color) {
-    case OverlayThemeColor::kPink: return "Pink";
-    case OverlayThemeColor::kGreen: return "Green";
-    case OverlayThemeColor::kYellow: return "Yellow";
-    case OverlayThemeColor::kBlue: return "Blue";
-    case OverlayThemeColor::kPurple: return "Purple";
+    case OverlayThemeColor::kPink: return "粉色";
+    case OverlayThemeColor::kGreen: return "绿色";
+    case OverlayThemeColor::kYellow: return "黄色";
+    case OverlayThemeColor::kBlue: return "蓝色";
+    case OverlayThemeColor::kPurple: return "紫色";
     case OverlayThemeColor::kWhite:
     default:
-        return "White";
+        return "白色";
     }
 }
 
@@ -606,18 +653,19 @@ OverlayPosition OverlayPositionFromName(std::string_view name) {
 
 std::string OverlayPositionDisplayName(OverlayPosition position) {
     switch (position) {
-    case OverlayPosition::kTopLeft: return "Top Left";
-    case OverlayPosition::kTopRight: return "Top Right";
-    case OverlayPosition::kBottomLeft: return "Bottom Left";
-    case OverlayPosition::kBottomRight: return "Bottom Right";
+    case OverlayPosition::kTopLeft: return "左上";
+    case OverlayPosition::kTopRight: return "右上";
+    case OverlayPosition::kBottomLeft: return "左下";
+    case OverlayPosition::kBottomRight: return "右下";
     case OverlayPosition::kCenter:
     default:
-        return "Center";
+        return "居中";
     }
 }
 
 std::string OverlaySizeName(OverlaySize size) {
     switch (size) {
+    case OverlaySize::kTiny: return "tiny";
     case OverlaySize::kSmall: return "small";
     case OverlaySize::kLarge: return "large";
     case OverlaySize::kExtraLarge: return "extra_large";
@@ -628,6 +676,7 @@ std::string OverlaySizeName(OverlaySize size) {
 }
 
 OverlaySize OverlaySizeFromName(std::string_view name) {
+    if (name == "tiny") return OverlaySize::kTiny;
     if (name == "small") return OverlaySize::kSmall;
     if (name == "large") return OverlaySize::kLarge;
     if (name == "extra_large") return OverlaySize::kExtraLarge;
@@ -636,17 +685,19 @@ OverlaySize OverlaySizeFromName(std::string_view name) {
 
 std::string OverlaySizeDisplayName(OverlaySize size) {
     switch (size) {
-    case OverlaySize::kSmall: return "Small";
-    case OverlaySize::kLarge: return "Large";
-    case OverlaySize::kExtraLarge: return "Extra Large";
+    case OverlaySize::kTiny: return "特小";
+    case OverlaySize::kSmall: return "小";
+    case OverlaySize::kLarge: return "大";
+    case OverlaySize::kExtraLarge: return "特大";
     case OverlaySize::kStandard:
     default:
-        return "Standard";
+        return "标准";
     }
 }
 
 int OverlaySizeScalePercent(OverlaySize size) {
     switch (size) {
+    case OverlaySize::kTiny: return 70;
     case OverlaySize::kSmall: return 85;
     case OverlaySize::kLarge: return 125;
     case OverlaySize::kExtraLarge: return 150;
@@ -665,7 +716,7 @@ OutputTarget OutputTargetFromName(std::string_view name) {
 }
 
 std::string OutputTargetDisplayName(OutputTarget target) {
-    return target == OutputTarget::kSubtitle ? "Subtitle" : "Focused App";
+    return target == OutputTarget::kSubtitle ? "字幕" : "当前应用";
 }
 
 std::string TextTransformName(TextTransform transform) {
@@ -679,8 +730,8 @@ TextTransform TextTransformFromName(std::string_view name) {
 }
 
 std::string TextTransformDisplayName(TextTransform transform) {
-    if (transform == TextTransform::kRefine) return "Refine";
-    return transform == TextTransform::kTranslate ? "Translate" : "Original";
+    if (transform == TextTransform::kRefine) return "润色";
+    return transform == TextTransform::kTranslate ? "翻译" : "原文";
 }
 
 std::vector<std::string> ParseDeviceIdList(std::string_view text) {

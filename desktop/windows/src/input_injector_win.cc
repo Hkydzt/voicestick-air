@@ -1,7 +1,11 @@
 #include "input_injector_win.h"
 
+#include <timeapi.h>
+
 #include <array>
+#include <cmath>
 #include <utility>
+#include <vector>
 
 namespace voicestick {
 
@@ -23,11 +27,162 @@ HWND FocusedControl(HWND window) {
     return focus && GetAncestor(focus, GA_ROOT) == window ? focus : nullptr;
 }
 
+/* Temporary click-through frame drawn around the newly focused input field, so
+ * the user can see where "find / switch input field" moved the caret. */
+constexpr wchar_t kInputHighlightClass[] = L"VoiceStickInputHighlight";
+constexpr COLORREF kInputHighlightKey = RGB(255, 0, 255);
+constexpr COLORREF kInputHighlightBorder = RGB(40, 150, 255);
+
+LRESULT CALLBACK InputHighlightProc(HWND hwnd, UINT message, WPARAM w_param, LPARAM l_param) {
+    switch (message) {
+    case WM_PAINT: {
+        PAINTSTRUCT ps{};
+        HDC dc = BeginPaint(hwnd, &ps);
+        RECT rc{};
+        GetClientRect(hwnd, &rc);
+        HBRUSH key = CreateSolidBrush(kInputHighlightKey);
+        FillRect(dc, &rc, key);
+        DeleteObject(key);
+        HPEN pen = CreatePen(PS_SOLID, 3, kInputHighlightBorder);
+        HGDIOBJ old_pen = SelectObject(dc, pen);
+        HGDIOBJ old_brush = SelectObject(dc, GetStockObject(NULL_BRUSH));
+        Rectangle(dc, 2, 2, rc.right - 2, rc.bottom - 2);
+        SelectObject(dc, old_brush);
+        SelectObject(dc, old_pen);
+        DeleteObject(pen);
+        EndPaint(hwnd, &ps);
+        return 0;
+    }
+    case WM_TIMER:
+        KillTimer(hwnd, static_cast<UINT_PTR>(w_param));
+        ShowWindow(hwnd, SW_HIDE);
+        return 0;
+    case WM_ERASEBKGND:
+        return 1;
+    default:
+        break;
+    }
+    return DefWindowProcW(hwnd, message, w_param, l_param);
+}
+
+void ShowFieldHighlight(const RECT& bounds) {
+    const int width = bounds.right - bounds.left;
+    const int height = bounds.bottom - bounds.top;
+    if (width <= 0 || height <= 0) return;
+
+    static HWND highlight = nullptr;
+    if (!highlight) {
+        WNDCLASSEXW wc{};
+        wc.cbSize = sizeof(wc);
+        wc.lpfnWndProc = InputHighlightProc;
+        wc.hInstance = GetModuleHandleW(nullptr);
+        wc.lpszClassName = kInputHighlightClass;
+        wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
+        RegisterClassExW(&wc);
+        highlight = CreateWindowExW(
+            WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+            kInputHighlightClass, L"", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, wc.hInstance, nullptr);
+        if (!highlight) return;
+        SetLayeredWindowAttributes(highlight, kInputHighlightKey, 0, LWA_COLORKEY);
+    }
+    const int pad = 4;
+    SetWindowPos(highlight, HWND_TOPMOST, bounds.left - pad, bounds.top - pad,
+                 width + pad * 2, height + pad * 2, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    InvalidateRect(highlight, nullptr, TRUE);
+    SetTimer(highlight, 1, 900, nullptr);
+}
+
 } // namespace
 
 bool InputInjectorWin::Paste(const std::string& text, bool press_enter) {
     const auto target = target_;
+    // Without an identifiable focused control/element the Ctrl+V would land
+    // nowhere yet still look like success, silently dropping the draft. Treat it
+    // as failure so the caller can keep the text and offer the retry prompt.
+    if (!target.window || (!target.field && !target.control)) return false;
     return PasteTo(target, text, press_enter, FocusPolicy::kWindow);
+}
+
+bool InputInjectorWin::FocusNextInputField() {
+    IUIAutomation* automation = Automation();
+    if (!automation) return false;
+
+    HWND window = GetForegroundWindow();
+    DWORD pid = 0;
+    if (!window || !GetWindowThreadProcessId(window, &pid) || pid == GetCurrentProcessId()) {
+        window = last_external_.window;  // our overlay is foreground; use last external
+    }
+    if (!window) return false;
+
+    Microsoft::WRL::ComPtr<IUIAutomationElement> root;
+    if (FAILED(automation->ElementFromHandle(window, &root)) || !root) return false;
+
+    /* Only real Edit controls -- the previous TextPattern-based condition also
+     * matched document/page elements (non-input areas), which is why focus
+     * jumped onto them. */
+    VARIANT edit_value{};
+    edit_value.vt = VT_I4;
+    edit_value.lVal = UIA_EditControlTypeId;
+    Microsoft::WRL::ComPtr<IUIAutomationCondition> edit_cond;
+    if (FAILED(automation->CreatePropertyCondition(UIA_ControlTypePropertyId, edit_value, &edit_cond)) ||
+        !edit_cond) {
+        return false;
+    }
+
+    Microsoft::WRL::ComPtr<IUIAutomationElementArray> found;
+    if (FAILED(root->FindAll(TreeScope_Descendants, edit_cond.Get(), &found)) || !found) return false;
+    int count = 0;
+    found->get_Length(&count);
+
+    std::vector<Microsoft::WRL::ComPtr<IUIAutomationElement>> fields;
+    for (int i = 0; i < count; ++i) {
+        Microsoft::WRL::ComPtr<IUIAutomationElement> element;
+        if (FAILED(found->GetElement(i, &element)) || !element) continue;
+        BOOL enabled = FALSE;
+        if (FAILED(element->get_CurrentIsEnabled(&enabled)) || !enabled) continue;
+        VARIANT read_only_value{};
+        bool read_only = false;
+        if (SUCCEEDED(element->GetCurrentPropertyValue(UIA_ValueIsReadOnlyPropertyId, &read_only_value))) {
+            read_only = (read_only_value.vt == VT_BOOL && read_only_value.boolVal == VARIANT_TRUE);
+        }
+        VariantClear(&read_only_value);
+        if (read_only) continue;
+        VARIANT focusable_value{};
+        bool keyboard_focusable = false;
+        if (SUCCEEDED(element->GetCurrentPropertyValue(UIA_IsKeyboardFocusablePropertyId, &focusable_value))) {
+            keyboard_focusable = (focusable_value.vt == VT_BOOL && focusable_value.boolVal == VARIANT_TRUE);
+        }
+        VariantClear(&focusable_value);
+        if (keyboard_focusable) fields.push_back(std::move(element));
+    }
+    if (fields.empty()) return false;
+
+    int start = 0;
+    Microsoft::WRL::ComPtr<IUIAutomationElement> focused;
+    if (SUCCEEDED(automation->GetFocusedElement(&focused)) && focused) {
+        for (int i = 0; i < static_cast<int>(fields.size()); ++i) {
+            BOOL equal = FALSE;
+            if (SUCCEEDED(automation->CompareElements(fields[i].Get(), focused.Get(), &equal)) && equal) {
+                start = (i + 1) % static_cast<int>(fields.size());
+                break;
+            }
+        }
+    }
+    if (GetForegroundWindow() != window) {
+        SetForegroundWindow(window);
+        Sleep(20);
+    }
+    for (int offset = 0; offset < static_cast<int>(fields.size()); ++offset) {
+        auto& element = fields[(start + offset) % fields.size()];
+        if (SUCCEEDED(element->SetFocus())) {
+            RECT bounds{};
+            if (SUCCEEDED(element->get_CurrentBoundingRectangle(&bounds))) {
+                ShowFieldHighlight(bounds);
+            }
+            return true;
+        }
+    }
+    return false;
 }
 
 IUIAutomation* InputInjectorWin::Automation() {
@@ -81,6 +236,184 @@ void InputInjectorWin::CaptureConfirmationTarget() {
     }
 }
 
+void InputInjectorWin::SwitchTask() {
+    // One Alt+Tab: switch to the previous/next background window.
+    std::array<INPUT, 4> sequence{Key(VK_MENU), Key(VK_TAB), Key(VK_TAB, KEYEVENTF_KEYUP),
+                                  Key(VK_MENU, KEYEVENTF_KEYUP)};
+    SendInput(static_cast<UINT>(sequence.size()), sequence.data(), sizeof(INPUT));
+}
+
+void InputInjectorWin::TaskSwitchBegin() {
+    // Hold Alt down and tap Tab once: the switcher appears and STAYS because Alt
+    // is still held. While the button is held the user can press Tab on the real
+    // keyboard to cycle; releasing the button (TaskSwitchEnd) commits.
+    std::array<INPUT, 3> sequence{Key(VK_MENU), Key(VK_TAB), Key(VK_TAB, KEYEVENTF_KEYUP)};
+    SendInput(static_cast<UINT>(sequence.size()), sequence.data(), sizeof(INPUT));
+}
+
+void InputInjectorWin::TaskSwitchEnd() {
+    std::array<INPUT, 1> sequence{Key(VK_MENU, KEYEVENTF_KEYUP)};
+    SendInput(static_cast<UINT>(sequence.size()), sequence.data(), sizeof(INPUT));
+}
+
+void InputInjectorWin::TaskSwitchStep(bool forward) {
+    // Alt is already held (switcher open): just Tab / Shift+Tab to move selection.
+    std::vector<INPUT> sequence;
+    if (!forward) sequence.push_back(Key(VK_SHIFT));
+    sequence.push_back(Key(VK_TAB));
+    sequence.push_back(Key(VK_TAB, KEYEVENTF_KEYUP));
+    if (!forward) sequence.push_back(Key(VK_SHIFT, KEYEVENTF_KEYUP));
+    SendInput(static_cast<UINT>(sequence.size()), sequence.data(), sizeof(INPUT));
+}
+
+void InputInjectorWin::TaskSwitchQuick(bool forward) {
+    // Direct switch to next/previous window: Alt(+Shift)+Tab.
+    std::vector<INPUT> sequence;
+    sequence.push_back(Key(VK_MENU));
+    if (!forward) sequence.push_back(Key(VK_SHIFT));
+    sequence.push_back(Key(VK_TAB));
+    sequence.push_back(Key(VK_TAB, KEYEVENTF_KEYUP));
+    if (!forward) sequence.push_back(Key(VK_SHIFT, KEYEVENTF_KEYUP));
+    sequence.push_back(Key(VK_MENU, KEYEVENTF_KEYUP));
+    SendInput(static_cast<UINT>(sequence.size()), sequence.data(), sizeof(INPUT));
+}
+
+InputInjectorWin::~InputInjectorWin() {
+    mouse_pump_run_ = false;
+    if (mouse_pump_.joinable()) mouse_pump_.join();
+}
+
+void InputInjectorWin::MousePumpLoop() {
+    timeBeginPeriod(1);
+    /* One Euro filter (Casiez et al., CHI 2012) applied to the pointer position:
+     * adaptive low-pass -- strong smoothing at low speed (kills jitter), weak
+     * smoothing at high speed (low lag). Runs at 1 kHz so output is continuous. */
+    const double kMinCutoff = 1.2;  /* Hz: base smoothing when nearly still */
+    const double kBeta = 0.05;      /* speed coefficient for cutoff (per px/s) */
+    const double kDcutoff = 1.0;    /* Hz: derivative low-pass */
+    const double kMaxStep = 60.0;   /* safety clamp px per 1ms tick */
+    const double dt = 0.001;
+    auto alpha = [dt](double fc) {
+        const double tau = 1.0 / (2.0 * 3.14159265358979323846 * fc);
+        return 1.0 / (1.0 + tau / dt);
+    };
+    const double ad = alpha(kDcutoff);
+    bool init = false;
+    double smx = 0, smy = 0, ptx = 0, pty = 0, dhx = 0, dhy = 0, outx = 0, outy = 0;
+    while (mouse_pump_run_) {
+        Sleep(1);
+        int ix = 0, iy = 0;
+        {
+            std::lock_guard lock(mouse_mutex_);
+            const double tx = mouse_pend_x_;  /* target position (accumulated) */
+            const double ty = mouse_pend_y_;
+            if (!init) { smx = tx; smy = ty; ptx = tx; pty = ty; outx = tx; outy = ty; init = true; }
+            const double rawhx = (tx - ptx) / dt;
+            const double rawhy = (ty - pty) / dt;
+            ptx = tx; pty = ty;
+            dhx = ad * rawhx + (1.0 - ad) * dhx;
+            dhy = ad * rawhy + (1.0 - ad) * dhy;
+            const double cutx = kMinCutoff + kBeta * std::fabs(dhx);
+            const double cuty = kMinCutoff + kBeta * std::fabs(dhy);
+            const double ax = alpha(cutx);
+            const double ay = alpha(cuty);
+            smx = ax * tx + (1.0 - ax) * smx;
+            smy = ay * ty + (1.0 - ay) * smy;
+            double stepx = smx - outx;
+            double stepy = smy - outy;
+            if (stepx > kMaxStep) stepx = kMaxStep; else if (stepx < -kMaxStep) stepx = -kMaxStep;
+            if (stepy > kMaxStep) stepy = kMaxStep; else if (stepy < -kMaxStep) stepy = -kMaxStep;
+            ix = static_cast<int>(stepx);
+            iy = static_cast<int>(stepy);
+            outx += ix;
+            outy += iy;
+        }
+        if (ix != 0 || iy != 0) {
+            INPUT in{};
+            in.type = INPUT_MOUSE;
+            in.mi.dx = ix;
+            in.mi.dy = iy;
+            in.mi.dwFlags = MOUSEEVENTF_MOVE;
+            SendInput(1, &in, sizeof(INPUT));
+        }
+    }
+    timeEndPeriod(1);
+}
+
+void InputInjectorWin::MouseMove(int dx, int dy) {
+    if (dx == 0 && dy == 0) return;
+    {
+        std::lock_guard lock(mouse_mutex_);
+        const unsigned long long now = GetTickCount64();
+        if (mouse_last_ms_ != 0) {
+            double dt = static_cast<double>(now - mouse_last_ms_);
+            if (dt < 1.0) dt = 1.0;
+            const double inst_x = dx / dt;  /* px per ms */
+            const double inst_y = dy / dt;
+            mouse_vel_x_ = mouse_vel_x_ * 0.6 + inst_x * 0.4;
+            mouse_vel_y_ = mouse_vel_y_ * 0.6 + inst_y * 0.4;
+        }
+        mouse_last_ms_ = now;
+        mouse_pend_x_ += dx;
+        mouse_pend_y_ += dy;
+    }
+    if (!mouse_pump_started_) {
+        mouse_pump_started_ = true;
+        mouse_pump_run_ = true;
+        mouse_pump_ = std::thread(&InputInjectorWin::MousePumpLoop, this);
+    }
+}
+
+void InputInjectorWin::MouseButton(bool right) {
+    INPUT seq[2]{};
+    seq[0].type = INPUT_MOUSE;
+    seq[0].mi.dwFlags = right ? MOUSEEVENTF_RIGHTDOWN : MOUSEEVENTF_LEFTDOWN;
+    seq[1].type = INPUT_MOUSE;
+    seq[1].mi.dwFlags = right ? MOUSEEVENTF_RIGHTUP : MOUSEEVENTF_LEFTUP;
+    SendInput(2, seq, sizeof(INPUT));
+}
+
+void InputInjectorWin::MouseWheel(int tips) {
+    INPUT in{};
+    in.type = INPUT_MOUSE;
+    in.mi.mouseData = static_cast<DWORD>(tips * WHEEL_DELTA);
+    in.mi.dwFlags = MOUSEEVENTF_WHEEL;
+    SendInput(1, &in, sizeof(INPUT));
+}
+
+void InputInjectorWin::MouseLeftDown() {
+    INPUT in{};
+    in.type = INPUT_MOUSE;
+    in.mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
+    SendInput(1, &in, sizeof(INPUT));
+}
+
+void InputInjectorWin::MouseLeftUp() {
+    INPUT in{};
+    in.type = INPUT_MOUSE;
+    in.mi.dwFlags = MOUSEEVENTF_LEFTUP;
+    SendInput(1, &in, sizeof(INPUT));
+}
+
+void InputInjectorWin::PressEnter() {
+    std::array<INPUT, 2> sequence{Key(VK_RETURN), Key(VK_RETURN, KEYEVENTF_KEYUP)};
+    SendInput(static_cast<UINT>(sequence.size()), sequence.data(), sizeof(INPUT));
+}
+
+void InputInjectorWin::NoteForeground() {
+    // Cheap (no UIA/COM) snapshot of the focused control in the current external
+    // foreground window. Lets a later manual paste recover the window the user
+    // clicked into even if our overlay has since become the foreground window.
+    const HWND fg = GetForegroundWindow();
+    if (!fg) return;
+    DWORD pid = 0;
+    if (!GetWindowThreadProcessId(fg, &pid) || pid == 0 || pid == GetCurrentProcessId()) return;
+    last_external_.window = fg;
+    last_external_.process = pid;
+    last_external_.control = FocusedControl(fg);
+    last_external_.field.Reset();
+}
+
 bool InputInjectorWin::IsTargetFocused(const Target& target) {
     if (GetForegroundWindow() != target.window) return false;
     if (target.field) {
@@ -114,11 +447,29 @@ bool InputInjectorWin::RestoreFocus(const Target& target) {
 
 bool InputInjectorWin::PasteConfirmation(const std::string& text, bool press_enter, bool use_current_field,
                                         const std::function<void()>& conceal) {
-    const auto target = use_current_field ? ForegroundTarget() : target_;
+    Target target;
+    FocusPolicy focus;
+    if (use_current_field) {
+        target = ForegroundTarget();
+        focus = FocusPolicy::kCurrentField;
+        if (!target.window) {
+            // Our own overlay is the foreground window (e.g. the user just clicked
+            // the paste/send button). Fall back to the last external window the
+            // user had focused and paste there, restoring focus first.
+            target = last_external_;
+            focus = FocusPolicy::kOriginalField;
+        }
+    } else {
+        target = target_;
+        focus = FocusPolicy::kOriginalField;
+    }
     if (!target.window || text.empty()) return false;
+    // Require a real editable control (or UIA edit element); otherwise do not
+    // pretend the paste worked -- keep the draft and let the caller show the
+    // "click an input box, then paste here" retry.
+    if (!target.field && !target.control) return false;
     if (conceal) conceal();
-    return PasteTo(target, text, press_enter && !use_current_field,
-                   use_current_field ? FocusPolicy::kCurrentField : FocusPolicy::kOriginalField);
+    return PasteTo(target, text, press_enter, focus);
 }
 
 bool InputInjectorWin::PasteTo(const Target& target, const std::string& text, bool press_enter,

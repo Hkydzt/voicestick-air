@@ -87,7 +87,7 @@ AsrClientWin::~AsrClientWin() {
 bool AsrClientWin::Start(AsrSessionOptions options) {
     SetLastStartError({});
     if (config_.ActiveApiKey().empty()) {
-        SetLastStartError(UsesOpenAI() ? "Missing OpenAI API key" : "Missing ASR API key");
+        SetLastStartError(UsesOpenAI() ? "缺少 OpenAI API Key" : "缺少语音识别 API Key");
         return false;
     }
     if (options.hotwords.empty()) options.hotwords = config_.asr_hotwords;
@@ -99,7 +99,7 @@ bool AsrClientWin::StartReusableSession(AsrSessionOptions options) {
     {
         std::unique_lock lock(mutex_);
         if (session_state_ != SessionState::kIdle) {
-            last_start_error_ = "ASR session already active";
+            last_start_error_ = "语音识别会话已在进行中";
             return false;
         }
         has_ready_websocket = connection_state_ == ConnectionState::kReady && websocket_;
@@ -109,7 +109,7 @@ bool AsrClientWin::StartReusableSession(AsrSessionOptions options) {
             lock.lock();
         }
         if (UsesOpenAI() && !decoder_.Reset()) {
-            last_start_error_ = "Could not initialize the Opus decoder.";
+            last_start_error_ = "无法初始化 Opus 解码器。";
             return false;
         }
         callback_generation_->fetch_add(1);
@@ -161,7 +161,7 @@ bool AsrClientWin::SendStartSession() {
         cloud_text_requested_ = options.cloud_text_profile.has_value();
         frame = AsrProtocol::MakeStartSessionFrame(config_, current_session_id_, options);
     }
-    return SendReusableFrameOrFail(frame, "start ASR session");
+    return SendReusableFrameOrFail(frame, "启动语音识别会话");
 }
 
 void AsrClientWin::SendOggOpusChunk(std::span<const std::uint8_t> data, bool is_last) {
@@ -246,14 +246,14 @@ void AsrClientWin::RunReusableWebSocket() {
     components.dwExtraInfoLength = static_cast<DWORD>(-1);
     const auto url = WinHttpUrlFromWebSocketUrl(config_.ActiveWebsocketUrl());
     if (!url.has_value() || !WinHttpCrackUrl(url->c_str(), 0, 0, &components)) {
-        FailReusableSession("Invalid ASR URL");
+        FailReusableSession("语音识别服务地址无效。");
         return;
     }
 
     HINTERNET session = WinHttpOpen(L"VoiceStick/Windows", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
                                    WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     if (!session) {
-        FailReusableSession("Failed to start ASR network session: " + LastErrorText());
+        FailReusableSession("无法启动语音识别网络会话：" + LastErrorText());
         return;
     }
     SetAsrWinHttpTimeouts(session);
@@ -261,7 +261,7 @@ void AsrClientWin::RunReusableWebSocket() {
     HINTERNET connect = WinHttpConnect(session, host.c_str(), components.nPort, 0);
     if (!connect) {
         CloseHandles(session, nullptr, nullptr, nullptr);
-        FailReusableSession("Failed to connect ASR host: " + LastErrorText());
+        FailReusableSession("无法连接语音识别服务器：" + LastErrorText());
         return;
     }
     const DWORD flags = components.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0;
@@ -277,7 +277,7 @@ void AsrClientWin::RunReusableWebSocket() {
                                            WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, flags);
     if (!request) {
         CloseHandles(session, connect, request, nullptr);
-        FailReusableSession("Failed to create ASR request: " + LastErrorText());
+        FailReusableSession("无法创建语音识别请求：" + LastErrorText());
         return;
     }
     SetAsrWinHttpTimeouts(request);
@@ -296,14 +296,14 @@ void AsrClientWin::RunReusableWebSocket() {
 
     if (!WinHttpSetOption(request, WINHTTP_OPTION_UPGRADE_TO_WEB_SOCKET, nullptr, 0)) {
         CloseHandles(session, connect, request, nullptr);
-        FailReusableSession("Failed to prepare ASR WebSocket upgrade");
+        FailReusableSession("无法准备语音识别 WebSocket 升级。");
         return;
     }
     if (!WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0,
                             WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
         !WinHttpReceiveResponse(request, nullptr)) {
         CloseHandles(session, connect, request, nullptr);
-        FailReusableSession("ASR WebSocket handshake failed");
+        FailReusableSession("语音识别 WebSocket 握手失败。");
         return;
     }
 
@@ -312,8 +312,8 @@ void AsrClientWin::RunReusableWebSocket() {
         const auto status_code = QueryStatusCode(request);
         CloseHandles(session, connect, request, nullptr);
         FailReusableSession(status_code.empty()
-                            ? "ASR WebSocket upgrade failed"
-                            : "ASR WebSocket upgrade failed: HTTP " + status_code);
+                            ? "语音识别 WebSocket 升级失败"
+                            : "语音识别 WebSocket 升级失败：HTTP " + status_code);
         return;
     }
     SetAsrWinHttpTimeouts(websocket);
@@ -341,12 +341,12 @@ void AsrClientWin::RunReusableWebSocket() {
             }
         }
         if (!sent) {
-            FailReusableSession("Could not configure the OpenAI Realtime session.");
+            FailReusableSession("无法配置 OpenAI Realtime 会话。");
         }
     } else if (should_open) {
         connection_options.cloud_text_profile.reset();
         SendReusableFrameOrFail(AsrProtocol::MakeStartConnectionFrame(config_, connection_options),
-                                "start ASR connection");
+                                "启动语音识别连接");
     }
     ByteVector message;
     while (!cancelled_) {
@@ -370,7 +370,7 @@ void AsrClientWin::FlushQueuedAudioChunks() {
     }
     for (const auto& chunk : chunks) {
         if (!SendReusableFrameOrFail(AsrProtocol::MakeTaskRequestFrame(chunk.data, session_id),
-                                     "send ASR audio")) {
+                                     "发送语音识别音频")) {
             return;
         }
         if (chunk.is_last) {
@@ -396,17 +396,17 @@ void AsrClientWin::ReceiveOneReusable(HINTERNET websocket, ByteVector* message) 
     if (result == ERROR_WINHTTP_TIMEOUT) return;
     if (result != ERROR_SUCCESS) {
         if (cancelled_.load()) return;
-        FailReusableSession("ASR WebSocket receive failed: " + std::to_string(result));
+        FailReusableSession("语音识别 WebSocket 接收失败：" + std::to_string(result));
         return;
     }
     if (cancelled_.load()) return;
     if (type == WINHTTP_WEB_SOCKET_CLOSE_BUFFER_TYPE) {
-        FailReusableSession("ASR WebSocket disconnected");
+        FailReusableSession("语音识别 WebSocket 已断开。");
         return;
     }
     constexpr std::size_t kMaxMessageBytes = 1024 * 1024;
     if (message->size() + bytes_read > kMaxMessageBytes) {
-        FailReusableSession("ASR WebSocket message is too large");
+        FailReusableSession("语音识别 WebSocket 消息过大。");
         return;
     }
     message->insert(message->end(), buffer.begin(), buffer.begin() + bytes_read);
@@ -443,7 +443,7 @@ void AsrClientWin::HandleCloudTextMessage(std::string_view message) {
     const auto* text = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(json.get(), "text"));
     const auto* error = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(json.get(), "error"));
     FinishCloudText(session_id, text ? std::optional<std::string>(text) : std::nullopt,
-                    error ? error : "VoiceStick Cloud translation failed.");
+                    error ? error : "VoiceStick Cloud 翻译失败。");
 }
 
 void AsrClientWin::SetSessionTimeout(std::chrono::seconds duration) {
@@ -486,12 +486,12 @@ void AsrClientWin::RunSessionTimeouts(std::stop_token stop) {
         }
         lock.unlock();
         if (state == SessionState::kTransforming) {
-            FinishCloudText(session_id, std::nullopt, "VoiceStick Cloud text processing timed out.");
+            FinishCloudText(session_id, std::nullopt, "VoiceStick Cloud 文本处理超时。");
         } else if (!session_id.empty()) {
             const auto provider = UsesOpenAI() ? "OpenAI Realtime" : "VoiceStick Cloud";
             FailReusableSession(state == SessionState::kStarting
-                                    ? std::string(provider) + " did not start speech recognition in time."
-                                    : std::string(provider) + " did not return a final transcript in time.",
+                                    ? std::string(provider) + " 未能在规定时间内启动语音识别。"
+                                    : std::string(provider) + " 未能在规定时间内返回最终转写。",
                                 {}, session_id, state);
         }
         lock.lock();
@@ -546,7 +546,7 @@ void AsrClientWin::HandleOpenAIEvent(std::string_view message) {
         const auto error = field(cJSON_GetObjectItemCaseSensitive(json.get(), "error"), "message");
         const auto key = config_.ActiveApiKey();
         FailReusableSession(error.empty() || (!key.empty() && error.find(key) != std::string_view::npos)
-                                ? "OpenAI Realtime transcription failed." : std::string(error));
+                                ? "OpenAI Realtime 转写失败。" : std::string(error));
         return;
     }
 
@@ -595,7 +595,7 @@ void AsrClientWin::HandleOpenAIEvent(std::string_view message) {
         const auto error = field(cJSON_GetObjectItemCaseSensitive(json.get(), "error"), "message");
         const auto key = config_.ActiveApiKey();
         FailReusableSession(error.empty() || (!key.empty() && error.find(key) != std::string_view::npos)
-                                ? "OpenAI Realtime transcription failed." : std::string(error), {}, session_id);
+                                ? "OpenAI Realtime 转写失败。" : std::string(error), {}, session_id);
     } else if (type == "conversation.item.input_audio_transcription.delta") {
         PostSessionCallback(generation, [partial = on_partial, text = std::move(text)] {
             if (partial) partial(text);
@@ -625,18 +625,18 @@ void AsrClientWin::SendOpenAIAudio(std::span<const std::uint8_t> data, bool is_l
 
 std::string AsrClientWin::SendOpenAIAudioLocked(std::span<const std::uint8_t> data, bool is_last) {
     const auto pcm = decoder_.Decode(data);
-    if (!pcm) return "Could not decode VoiceStick Opus audio.";
+    if (!pcm) return "无法解码 VoiceStick Opus 音频。";
     if (!pcm->empty()) {
         const auto append = OpenAIAudioAppend(*pcm);
-        if (!SendTextFrame(websocket_, append)) return "Could not send audio to OpenAI Realtime.";
+        if (!SendTextFrame(websocket_, append)) return "无法向 OpenAI Realtime 发送音频。";
         openai_pcm_samples_ += pcm->size();
     }
     if (is_last) {
         if (openai_pcm_samples_ < kOpenAIRealtimeSampleRate / 10) {
-            return "OpenAI Realtime needs at least 100 ms of audio.";
+            return "OpenAI Realtime 至少需要 100 毫秒音频。";
         }
         if (!SendTextFrame(websocket_, R"({"type":"input_audio_buffer.commit"})")) {
-            return "Could not commit audio to OpenAI Realtime.";
+            return "无法向 OpenAI Realtime 提交音频。";
         }
         session_state_ = SessionState::kFinishing;
         SetSessionTimeout(kSessionFinishTimeout);
@@ -652,7 +652,7 @@ bool AsrClientWin::SendTextFrame(HINTERNET websocket, std::string_view json) {
 
 void AsrClientWin::HandleReusableResponse(std::span<const std::uint8_t> data) {
     if (data.size() < 4) {
-        FailReusableSession("Short ASR response");
+        FailReusableSession("语音识别响应过短。");
         return;
     }
     const std::uint8_t message_type = data[1] >> 4;
@@ -683,11 +683,11 @@ void AsrClientWin::HandleReusableResponse(std::span<const std::uint8_t> data) {
     }
 
     case AsrEvent::kConnectionFailed:
-        FailReusableSession(response.payload_text.empty() ? "ASR connection failed" : response.payload_text);
+        FailReusableSession(response.payload_text.empty() ? "语音识别连接失败。" : response.payload_text);
         break;
 
     case AsrEvent::kConnectionFinished:
-        FailReusableSession("ASR connection closed");
+        FailReusableSession("语音识别连接已关闭。");
         break;
 
     case AsrEvent::kSessionStarted: {
@@ -775,7 +775,7 @@ void AsrClientWin::HandleReusableResponse(std::span<const std::uint8_t> data) {
     case AsrEvent::kSessionCanceled:
         if (!response.session_id.empty()) {
             FailReusableSession(response.payload_text.empty()
-                                    ? "VoiceStick Cloud canceled speech recognition."
+                                    ? "VoiceStick Cloud 取消了语音识别。"
                                     : response.payload_text,
                                 {}, response.session_id);
         }
@@ -804,11 +804,11 @@ void AsrClientWin::SendReusableAudio(std::span<const std::uint8_t> data, bool is
         session_id = current_session_id_;
     }
     if (session_id.empty()) {
-        FailReusableSession("ASR WebSocket is not connected");
+        FailReusableSession("语音识别 WebSocket 未连接。");
         return;
     }
     if (!SendReusableFrameOrFail(AsrProtocol::MakeTaskRequestFrame(data, session_id),
-                                 "send ASR audio")) {
+                                 "发送语音识别音频")) {
         return;
     }
     if (is_last) {
@@ -833,7 +833,7 @@ void AsrClientWin::FinishReusableSessionIfNeeded() {
         session_id = current_session_id_;
     }
     SendReusableFrameOrFail(AsrProtocol::MakeFinishSessionFrame(config_, session_id, session_options_),
-                            "finish ASR session");
+                            "结束语音识别会话");
 }
 
 void AsrClientWin::FailReusableSession(const std::string& message, std::optional<std::string> upgrade_url,
@@ -865,7 +865,7 @@ void AsrClientWin::FailReusableSession(const std::string& message, std::optional
 }
 
 bool AsrClientWin::SendReusableFrameOrFail(const ByteVector& frame, const std::string& context) {
-    const auto message = "Failed to " + context;
+    const auto message = "语音识别操作失败：" + context;
     bool should_notify = false;
     std::string partial_text;
     std::uint64_t generation;

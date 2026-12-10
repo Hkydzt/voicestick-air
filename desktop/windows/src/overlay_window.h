@@ -34,6 +34,8 @@ public:
 
     std::function<void()> on_send_confirmation;
     std::function<void()> on_cancel_confirmation;
+    // Fired whenever the user edits the confirmation draft (empty string clears).
+    std::function<void(std::string)> on_draft_edited;
     void ShowError(const std::string& text, std::function<void()> on_complete);
     void Hide(std::function<void()> on_hidden = {});
     void SetThemeColor(OverlayThemeColor color);

@@ -5,9 +5,12 @@
 #include <string.h>
 
 #include "esp_check.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_system.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/idf_additions.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
 #include "opus.h"
@@ -49,6 +52,7 @@ static bool s_initialized;
 static uint16_t s_stream_id;
 static atomic_uint_least32_t s_seq;
 static TaskHandle_t s_audio_task;
+static bool s_audio_task_ext;
 static TaskHandle_t s_tx_task;
 static QueueHandle_t s_tx_queue;
 
@@ -176,7 +180,11 @@ static void audio_task(void *arg)
     ESP_LOGI(TAG, "audio task exit: enqueued=%" PRIu32 " overflow_drops=%" PRIu32,
              enqueued, dropped);
     s_audio_task = NULL;
-    vTaskDelete(NULL);
+    if (s_audio_task_ext) {
+        vTaskDeleteWithCaps(NULL);
+    } else {
+        vTaskDelete(NULL);
+    }
 }
 
 static bool send_packet_with_retry(const audio_packet_t *pkt, TickType_t deadline, bool has_deadline)
@@ -305,8 +313,28 @@ esp_err_t audio_pipeline_start(uint16_t stream_id, uint32_t initial_seq)
         return ESP_ERR_NO_MEM;
     }
 
-    ok = xTaskCreatePinnedToCore(audio_task, "audio_pipeline", AUDIO_TASK_STACK,
-                                 NULL, 5, &s_audio_task, AUDIO_TASK_CORE);
+    /* Opus needs a ~32 KB stack, but after WiFi the largest free INTERNAL block
+     * (~26 KB) is smaller than that, so xTaskCreate(Pinned) fails with NO_MEM.
+     * Put the encoder task's stack in PSRAM (8 MB free) via the ext-mem task API;
+     * fall back to internal memory only if PSRAM allocation fails. */
+    ESP_LOGI(TAG, "audio task create: free_heap=%u internal_largest=%u",
+             (unsigned)esp_get_free_heap_size(),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+    s_audio_task_ext = false;
+    ok = xTaskCreatePinnedToCoreWithCaps(audio_task, "audio_pipeline", AUDIO_TASK_STACK,
+                                         NULL, 5, &s_audio_task, AUDIO_TASK_CORE,
+                                         MALLOC_CAP_SPIRAM);
+    if (ok == pdPASS) {
+        s_audio_task_ext = true;
+        ESP_LOGI(TAG, "audio task started stack=%u (PSRAM)", (unsigned)AUDIO_TASK_STACK);
+    } else {
+        ESP_LOGW(TAG, "audio task PSRAM stack failed; trying internal %u", (unsigned)AUDIO_TASK_STACK);
+        ok = xTaskCreatePinnedToCore(audio_task, "audio_pipeline", AUDIO_TASK_STACK,
+                                     NULL, 5, &s_audio_task, AUDIO_TASK_CORE);
+        if (ok == pdPASS) {
+            ESP_LOGI(TAG, "audio task started stack=%u (internal)", (unsigned)AUDIO_TASK_STACK);
+        }
+    }
     if (ok != pdPASS) {
         atomic_store(&s_running, false);
         s_audio_task = NULL;
@@ -321,7 +349,6 @@ esp_err_t audio_pipeline_start(uint16_t stream_id, uint32_t initial_seq)
         (void)wait_for_tasks_to_exit(pdMS_TO_TICKS(TASK_EXIT_WAIT_MS));
         return ESP_ERR_NO_MEM;
     }
-
     ESP_LOGI(TAG, "start stream=%u seq=%" PRIu32, stream_id, initial_seq);
     return ESP_OK;
 }

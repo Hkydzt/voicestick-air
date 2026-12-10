@@ -1,15 +1,19 @@
 idf_component_register(
-    SRCS "ui_status.c" "ui_status_icons.c"
+    SRCS
+        "ui_status.c"
+        "boot_logo.c"
+        "fonts/ui_font_barlow_12.c"
+        "fonts/ui_font_barlow_56.c"
+        "fonts/ui_font_serif_24.c"
+        "fonts/ui_font_serif_12.c"
+        "fonts/ui_font_sans_10.c"
+        "fonts/ui_font_sans_9.c"
+        "fonts/ui_font_serif_24_cjk.c"
+        "fonts/ui_font_sans_10_cjk.c"
+        "fonts/ui_font_sans_9_cjk.c"
     INCLUDE_DIRS "lcd_include"
-    EMBED_FILES
-        "assets/cat_pairing_argb8888.bin"
-        "assets/cat_ready_argb8888.bin"
-        "assets/cat_listening_argb8888.bin"
-        "assets/cat_thinking_argb8888.bin"
-        "assets/cat_resting_argb8888.bin"
-        "assets/cat_error_argb8888.bin"
     REQUIRES board_api esp_driver_spi esp_lcd
-    PRIV_REQUIRES esp_driver_ledc esp_timer lvgl
+    PRIV_REQUIRES esp_driver_ledc esp_timer lvgl esp_lvgl_port
 )
 
 # The selected board supplies its panel constructor and wiring.

@@ -31,10 +31,10 @@ using Microsoft::WRL::ComPtr;
 
 constexpr const wchar_t* kOverlayFontFamily = L"Microsoft YaHei UI";
 constexpr float kTextLayoutMaxHeight = 10000.0f;
-constexpr wchar_t kSendTitle[] = L"Send [Main]";
-constexpr wchar_t kRetryTitle[] = L"Paste Here";
-constexpr wchar_t kCancelSideTitle[] = L"Cancel [Side]";
-constexpr wchar_t kShakeHintTitle[] = L"Shake: delete last sentence";
+constexpr wchar_t kSendTitle[] = L"发送 [主键]";
+constexpr wchar_t kRetryTitle[] = L"粘贴到这里";
+constexpr wchar_t kCancelSideTitle[] = L"取消 [长按主键]";
+constexpr wchar_t kShakeHintTitle[] = L"摇一摇：删除上一句";
 constexpr int kConfirmationMargin = 24;
 constexpr int kConfirmationButtonGap = 10;
 constexpr COLORREF kConfirmationTextColor = RGB(32, 32, 32);
@@ -349,8 +349,8 @@ void OverlayWindow::ShowPausedFinal(const std::string& text, bool supports_shake
     }
     show_shake_hint_ = supports_shake;
     SetWindowTextW(confirmation_status_, supports_shake ? kShakeHintTitle : L"");
-    SetWindowTextW(send_button_, has_primary_button ? kSendTitle : L"Send");
-    SetWindowTextW(cancel_button_, has_secondary_button ? kCancelSideTitle : L"Cancel");
+    SetWindowTextW(send_button_, has_primary_button ? kSendTitle : L"发送");
+    SetWindowTextW(cancel_button_, has_secondary_button ? kCancelSideTitle : L"取消");
     retrying_paste_ = false;
     mode_ = Mode::kPaused;
     text_ = text_wide;
@@ -404,7 +404,7 @@ void OverlayWindow::ConcealConfirmation() {
 void OverlayWindow::ShowPasteFailure() {
     if (!confirmation_active_) return;
     retrying_paste_ = true;
-    SetWindowTextW(confirmation_status_, L"Click an input field, then Paste Here.");
+    SetWindowTextW(confirmation_status_, L"点击输入框，然后按“粘贴到这里”。");
     SetWindowTextW(send_button_, kRetryTitle);
     LayoutConfirmationControls();
     ShowWindow(confirmation_status_, SW_SHOWNA);
@@ -431,11 +431,11 @@ bool OverlayWindow::CreateConfirmationControls() {
     confirmation_status_ = CreateWindowExW(0, L"STATIC", nullptr,
                                             WS_CHILD | SS_RIGHT | SS_ENDELLIPSIS,
                                             0, 0, 0, 0, hwnd_, nullptr, instance_, nullptr);
-    cancel_button_ = CreateWindowExW(0, L"BUTTON", L"Cancel",
+    cancel_button_ = CreateWindowExW(0, L"BUTTON", L"取消",
                                       WS_CHILD | WS_TABSTOP | BS_OWNERDRAW,
                                       0, 0, 0, 0, hwnd_,
                                       reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDCANCEL)), instance_, nullptr);
-    send_button_ = CreateWindowExW(0, L"BUTTON", L"Send",
+    send_button_ = CreateWindowExW(0, L"BUTTON", L"发送",
                                     WS_CHILD | WS_TABSTOP | BS_OWNERDRAW,
                                     0, 0, 0, 0, hwnd_,
                                     reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDOK)), instance_, nullptr);
@@ -624,6 +624,7 @@ void OverlayWindow::UpdateShadow(int x, int y, int width, int height) {
 
 void OverlayWindow::UpdateConfirmationDraft() {
     const auto content = EditedConfirmationText();
+    if (on_draft_edited && confirmation_active_) on_draft_edited(content.value_or(std::string()));
     EnableWindow(send_button_, content && content->find_first_not_of(" \r\n\t") != std::string::npos);
 }
 

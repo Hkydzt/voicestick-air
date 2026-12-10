@@ -70,6 +70,8 @@ bool voice_ble_ota_is_active(void);
 /* Control plane (JSON-RPC responses and events on control_tx, auto-chunked via 0x1F) */
 esp_err_t voice_ble_send_control_json(const char *json);
 esp_err_t voice_ble_send_event(const char *event_name, uint64_t timestamp_ms, const char *data_json);
+/* Compact binary mouse frame (type 0x11) on the control channel. sub: 1=move(a=dx,b=dy) 2=wheel(a=delta). */
+esp_err_t voice_ble_send_mouse_bin(uint8_t sub, int16_t a, int16_t b);
 
 /* Stream plane (binary frames on stream_tx) */
 esp_err_t voice_ble_send_audio(uint16_t stream_id, uint32_t seq, uint32_t timestamp_ms,

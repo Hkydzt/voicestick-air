@@ -9,6 +9,12 @@ typedef struct {
     int i2s_port;
     i2s_std_gpio_config_t pins;
     float gain_db;
+    esp_err_t (*speaker_enable)(bool enable);
 } es8311_input_board_t;
 
 es8311_input_board_t board_es8311_input_config(void);
+
+/* Plays the short boot chime on boards whose ES8311 output is wired to a speaker. */
+esp_err_t es8311_input_play_boot(void);
+/* Play 16-bit stereo interleaved PCM (blocking). For future sound effects. */
+esp_err_t es8311_input_play_pcm(const int16_t *pcm, size_t frames, uint32_t sample_rate);
