@@ -1,4 +1,4 @@
 ﻿version=0.6.44
-build_time=2026-12-10 18:05:39
-sha256=66EAF9BEFB9154BFE85348F9734A4A6C291A9FBACF2334D7515350BC744ED62C
-note=absolute inactivity deadline + 5s periodic check
+build_time=2026-12-10 21:10:00
+sha256=DA1C00ECDAA69DE7350FFDFAB5044A5A9390ABCBC1D6A1812029FABF79C53F9F
+note=tilt samples only while side button held (20Hz accel local)

@@ -197,6 +197,8 @@ static int64_t s_am_still_us;
 static float s_am_filt_yaw, s_am_filt_pitch;
 static float s_am_pend_x, s_am_pend_y;
 static float s_att_base_ax;         /* accel at the press instant (baseline) */
+static bool s_tilt_local_active;    /* side button held -> local accel sampling for tilt */
+static int64_t s_tilt_local_next_us;
 static float s_att_base_ay;
 
 static esp_pm_lock_handle_t s_cpu_freq_lock;
@@ -635,6 +637,7 @@ static void close_imu_stream(bool emit_closed, const char *reason)
     const uint16_t closed_id = s_imu_stream.stream_id;
     s_imu_stream.active = false;
     s_imu_stream.lease_until_us = 0;
+    s_tilt_local_active = false;
     if (s_imu) {
         (void)s_imu->set_enabled(false, false, 0);
     }
@@ -1069,6 +1072,7 @@ static void handle_rpc_stream_start(bool has_id, double id_num, const cJSON *par
         const uint16_t id = alloc_stream_id();
         const int64_t now = esp_timer_get_time();
         s_imu_stream.active = true;
+        s_tilt_local_active = false;
         s_imu_stream.stream_id = id;
         s_imu_stream.seq = 0;
         s_imu_stream.include_gyro = want_gyro;
@@ -1598,6 +1602,29 @@ static void handle_button_event(const app_event_t *event)
     ESP_LOGI(TAG, "button %s %s mask=0x%" PRIx32,
              s_buttons[idx].name, down ? "down" : "up", s_buttons_mask);
     note_activity();
+
+    /* Side button held -> sample accelerometer locally for tilt only. */
+    const bool is_side = strcmp(s_buttons[idx].name, "secondary") == 0;
+    if (is_side) {
+        if (down) {
+            if (!s_imu_stream.active && !s_mouse_mode && !s_audio_stream.capturing && s_imu &&
+                !s_tilt_local_active) {
+                if (s_imu->set_enabled(true, false, 20) == ESP_OK) {
+                    s_tilt_local_active = true;
+                    s_tilt_local_next_us = 0;
+                }
+            }
+        } else if (s_tilt_local_active) {
+            s_tilt_local_active = false;
+            if (!s_imu_stream.active && s_imu) {
+                (void)s_imu->set_enabled(false, false, 0);
+            }
+            s_side_active = false;
+            s_tilt_reset_req = true;
+            s_att_filt_init = false;
+            ui_status_set_attitude(0.0f, 0.0f);
+        }
+    }
 
     if (!voice_ble_has_active_link()) {
         if (idx == 0 && down && !s_audio_stream.capturing && !s_ota_updating) {
@@ -2200,6 +2227,43 @@ static void ble_ota_cb(voice_ble_ota_event_t event, uint32_t written, uint32_t s
     }
 }
 
+/* Conditional tilt: only while the SIDE button is held (and not recording/
+ * mouse). The pose at press instant is the level baseline. Shared by the BLE
+ * IMU stream path and the local side-hold sampling path. */
+static void process_conditional_tilt(float gx, float gy, int64_t now)
+{
+    const int side_gpio = side_button_gpio();
+    const bool tilt_on = (!s_mouse_mode && !s_audio_stream.capturing && side_gpio >= 0 &&
+                          gpio_get_level((gpio_num_t)side_gpio) == 0);
+    if (tilt_on) {
+        if (!s_side_active) {
+            s_side_active = true;
+            s_att_base_ax = gx;
+            s_att_base_ay = gy;
+            s_att_filt_ax = gx;
+            s_att_filt_ay = gy;
+            s_att_filt_init = true;
+            s_tilt_reset_req = true;
+        } else {
+            const float a = 0.15f;
+            s_att_filt_ax += a * (gx - s_att_filt_ax);
+            s_att_filt_ay += a * (gy - s_att_filt_ay);
+        }
+        const float kTiltGain = 2.0f;
+        const float dh = (-s_att_filt_ay - (-s_att_base_ay)) * kTiltGain;
+        const float dv = (-s_att_filt_ax - (-s_att_base_ax)) * kTiltGain;
+        ui_status_set_attitude(dh, dv);
+        handle_tilt_sample(dh, dv, now);
+    } else {
+        if (s_side_active) {
+            s_side_active = false;
+            s_tilt_reset_req = true;
+        }
+        ui_status_set_attitude(0.0f, 0.0f);
+        s_att_filt_init = false;
+    }
+}
+
 static void app_event_task(void *arg)
 {
     (void)arg;
@@ -2363,43 +2427,7 @@ static void app_event_task(void *arg)
                         } else {
                             am_reset();
                         }
-                        /* Conditional tilt: only while the SIDE button is held
-                         * (and not recording). The pose at the instant of the
-                         * press becomes the LEVEL BASELINE, so tilt is measured
-                         * relative to how you held it when you pressed. */
-                        const int side_gpio = side_button_gpio();
-                        const bool tilt_on = (!s_mouse_mode && !s_audio_stream.capturing &&
-                                              side_gpio >= 0 &&
-                                              gpio_get_level((gpio_num_t)side_gpio) == 0);
-                        if (tilt_on) {
-                            if (!s_side_active) {
-                                s_side_active = true;
-                                s_att_base_ax = gx;
-                                s_att_base_ay = gy;
-                                s_att_filt_ax = gx;
-                                s_att_filt_ay = gy;
-                                s_att_filt_init = true;
-                                s_tilt_reset_req = true;  /* fresh detector */
-                            } else {
-                                const float a = 0.15f;
-                                s_att_filt_ax += a * (gx - s_att_filt_ax);
-                                s_att_filt_ay += a * (gy - s_att_filt_ay);
-                            }
-                            /* 1.5x sensitivity: reach the edge / trigger at ~60 deg
-                             * instead of ~90 deg (applies to dot and detector alike). */
-                            const float kTiltGain = 2.0f;
-                            const float dh = (-s_att_filt_ay - (-s_att_base_ay)) * kTiltGain; /* dot X */
-                            const float dv = (-s_att_filt_ax - (-s_att_base_ax)) * kTiltGain; /* dot Y */
-                            ui_status_set_attitude(dh, dv);
-                            handle_tilt_sample(dh, dv, now);
-                        } else {
-                            if (s_side_active) {
-                                s_side_active = false;
-                                s_tilt_reset_req = true;
-                            }
-                            ui_status_set_attitude(0.0f, 0.0f);
-                            s_att_filt_init = false;
-                        }
+                        process_conditional_tilt(gx, gy, now);
                         if (!s_mouse_mode) {
                             /* Mouse mode sends only compact mouse.move events;
                              * skip the bulky IMU frames to halve BLE traffic. */
@@ -2413,6 +2441,22 @@ static void app_event_task(void *arg)
                 const int64_t remaining = s_imu_stream.next_sample_us - esp_timer_get_time();
                 wait = remaining > 0 ? pdMS_TO_TICKS((remaining + 999) / 1000) : 0;
             }
+        } else if (s_tilt_local_active) {
+            /* Side button held: sample accelerometer locally just for tilt. */
+            const int64_t now = esp_timer_get_time();
+            if (now >= s_tilt_local_next_us) {
+                uint8_t samples[12];
+                if (s_imu->read_samples(false, samples)) {
+                    const int16_t ax_raw = (int16_t)((uint16_t)samples[0] | ((uint16_t)samples[1] << 8));
+                    const int16_t ay_raw = (int16_t)((uint16_t)samples[2] | ((uint16_t)samples[3] << 8));
+                    const float lsb = s_imu->accel_lsb_per_g
+                                          ? (float)s_imu->accel_lsb_per_g : 8192.0f;
+                    process_conditional_tilt((float)ax_raw / lsb, (float)ay_raw / lsb, now);
+                }
+                s_tilt_local_next_us = now + 50000;  /* 20 Hz */
+            }
+            const int64_t rem = s_tilt_local_next_us - esp_timer_get_time();
+            wait = rem > 0 ? pdMS_TO_TICKS((rem + 999) / 1000) : 0;
         }
         if (s_fast_downlink_until_us > 0) {
             const int64_t now = esp_timer_get_time();
@@ -2475,6 +2519,10 @@ static void app_event_task(void *arg)
             }
             break;
         case APP_EVENT_BLE_DISCONNECTED:
+            if (s_tilt_local_active) {
+                s_tilt_local_active = false;
+                if (!s_imu_stream.active && s_imu) (void)s_imu->set_enabled(false, false, 0);
+            }
             s_ota_updating = false;
             s_wifi_ota_active = false;
             s_battery_reported = false;
