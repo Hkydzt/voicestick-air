@@ -110,30 +110,6 @@ bool TrimLastPhrase(std::string& text) {
     return true;
 }
 
-// Remove leading/trailing whitespace and punctuation so a stored deleted phrase
-// can be matched even if the ASR punctuation later differs.
-std::string StripEdges(std::string text) {
-    std::size_t begin = 0, end = text.size();
-    while (begin < end && (text[begin] == ' ' || text[begin] == '\t' || text[begin] == '\r' || text[begin] == '\n')) ++begin;
-    while (end > begin && (text[end - 1] == ' ' || text[end - 1] == '\t' || text[end - 1] == '\r' || text[end - 1] == '\n')) --end;
-    text = text.substr(begin, end - begin);
-    // Strip trailing punctuation (ASCII and common CJK) so matching survives
-    // punctuation differences between live partial and final transcript.
-    static const std::string kPunct[] = {"。", "，", "！", "？", "；", "、", "…", ".", ",", "!", "?", ";", ":"};
-    bool stripped = true;
-    while (stripped && !text.empty()) {
-        stripped = false;
-        for (const auto& p : kPunct) {
-            if (text.size() >= p.size() && text.compare(text.size() - p.size(), p.size(), p) == 0) {
-                text.erase(text.size() - p.size());
-                stripped = true;
-                break;
-            }
-        }
-    }
-    return text;
-}
-
 } // namespace
 
 VoiceStickCoordinator::VoiceStickCoordinator(AppConfig config,
@@ -1232,62 +1208,33 @@ void VoiceStickCoordinator::HandleImuFrame(const ImuStreamFrame& frame, const st
     const auto now = std::chrono::steady_clock::now();
     if (now < shake_ignore_until_) return;
 
+    // Editing/deletion (shake-to-delete) is only allowed AFTER recognition has
+    // finished, i.e. while the confirmation draft is shown. During ASR recording
+    // or finalizing we ignore shakes entirely so the in-progress transcript can
+    // never be edited.
     const bool paused = pending_paste_state_.kind == PendingPasteKind::kPaused;
-    const bool live = (session_state_ == SessionState::kRecording || session_state_ == SessionState::kFinalizing) &&
-                      active_device_id_ == device_id;
-    if (!paused && !live) return;
-    if (live) {
-        bool has_text = false;
-        {
-            std::lock_guard lock(live_text_mutex_);
-            has_text = !live_partial_display_.empty();
-        }
-        if (!has_text) return;
-    }
+    if (!paused) return;
     if (!shake_detector_.Sample(frame.ax, frame.ay, frame.az, it->second.accel_lsb_per_g,
                                 static_cast<std::int64_t>(frame.timestamp_ms) * 1000LL)) {
         return;
     }
 
-    if (paused) {
-        // The edited draft is authoritative: keep user edits made in the
-        // confirmation window, then remove only its last phrase.
-        const auto edited = ui_->EditedConfirmationText();
-        std::string text = edited.value_or(pending_paste_state_.text);
-        if (TrimLastPhrase(text)) {
-            shake_detector_.Reset();
-            shake_ignore_until_ = now + std::chrono::milliseconds(500);
-            if (text.empty()) {
-                LogCoordinatorLine("shake trim cleared draft; dismissing confirmation");
-                DismissPendingConfirmation();
-            } else {
-                LogCoordinatorLine("shake trim dev=VS-" + device_id + " remaining_bytes=" +
-                                   std::to_string(text.size()));
-                EnterPausedConfirmation(text, "shake_trim");
-            }
+    // The edited draft is authoritative: keep user edits made in the
+    // confirmation window, then remove only its last phrase.
+    const auto edited = ui_->EditedConfirmationText();
+    std::string text = edited.value_or(pending_paste_state_.text);
+    if (TrimLastPhrase(text)) {
+        shake_detector_.Reset();
+        shake_ignore_until_ = now + std::chrono::milliseconds(500);
+        if (text.empty()) {
+            LogCoordinatorLine("shake trim cleared draft; dismissing confirmation");
+            DismissPendingConfirmation();
+        } else {
+            LogCoordinatorLine("shake trim dev=VS-" + device_id + " remaining_bytes=" +
+                               std::to_string(text.size()));
+            EnterPausedConfirmation(text, "shake_trim");
         }
-        return;
     }
-
-    std::string display;
-    {
-        std::lock_guard lock(live_text_mutex_);
-        display = live_partial_display_;
-        const std::string before = display;
-        if (!TrimLastPhrase(display)) return;
-        live_partial_display_ = display;
-        ++live_trim_count_;
-        const std::string removed = StripEdges(before.substr(display.size()));
-        if (!removed.empty()) live_deleted_phrases_.push_back(removed);
-    }
-    LogCoordinatorLine("shake trim live dev=VS-" + device_id + " remaining_bytes=" +
-                       std::to_string(display.size()));
-    ui_->ShowPartial(display, device_id);
-    if (ShouldSendPartialToDevice()) {
-        SendUiStateForActiveDevice("thinking", display);
-    }
-    shake_detector_.Reset();
-    shake_ignore_until_ = now + std::chrono::milliseconds(500);
 }
 
 void VoiceStickCoordinator::HandleStreamClosed(const std::string& device_id,

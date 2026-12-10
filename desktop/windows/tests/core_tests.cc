@@ -1464,7 +1464,7 @@ void TestCoordinatorKeepsPartialForManualConfirmationAfterAsrError() {
     assert(ui.paused_finals.back() == "already recognized");
 }
 
-void TestCoordinatorShakeDeletesLastPhraseWhileRecording() {
+void TestCoordinatorShakeIgnoredWhileRecording() {
     auto config = AppConfig::Defaults();
     config.send_confirmation_ms = -1;
     auto ble = std::make_unique<FakeBleCentral>();
@@ -1486,21 +1486,20 @@ void TestCoordinatorShakeDeletesLastPhraseWhileRecording() {
     asr_ptr->on_partial("第一句。第二句。");
     assert(ui.partials.back() == "第一句。第二句。");
     EmitShakeSamples(*ble_ptr, "5A74");
-    assert(ui.partials.back() == "第一句。");
+    // While ASR is recording, shake must be ignored: transcript unchanged.
+    assert(ui.partials.back() == "第一句。第二句。");
     assert(ui.paused_finals.empty());
     assert(ble_ptr->stopped_imu.empty());
 
-    // The next cumulative ASR partial must not bring the deleted sentence back.
     asr_ptr->on_partial("第一句。第二句。第三句。");
-    assert(ui.partials.back() == "第一句。第三句。");
-    // The detector ignores a second shake within 500 ms to avoid double-deleting.
+    assert(ui.partials.back() == "第一句。第二句。第三句。");
     std::this_thread::sleep_for(std::chrono::milliseconds(520));
     EmitShakeSamples(*ble_ptr, "5A74");
-    assert(ui.partials.back() == "第一句。");
+    assert(ui.partials.back() == "第一句。第二句。第三句。");
 
     ble_ptr->on_audio_frame("5A74", EmptyEndFrame(1, 3, 1600));
     asr_ptr->on_final({"第一句。第二句。第三句。"});
-    assert(ui.paused_finals.back() == "第一句。");
+    assert(ui.paused_finals.back() == "第一句。第二句。第三句。");
 }
 
 void TestCoordinatorCloudUpgradeRecoversDeviceAfterAsrError() {
@@ -1553,7 +1552,7 @@ int main() {
     TestRapidTapControlQueue();
     TestLostAudioReplies();
     TestCoordinatorPrimaryPausesAndShakeDeletesLastPhrase();
-    TestCoordinatorShakeDeletesLastPhraseWhileRecording();
+    TestCoordinatorShakeIgnoredWhileRecording();
     TestCoordinatorCloudOutputWithManualAndImmediateConfirmation();
     TestCoordinatorOtherDeviceDuringRecordingGetsReady();
     TestCoordinatorSubtitleOutputSkipsPaste();
