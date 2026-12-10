@@ -754,7 +754,7 @@ std::vector<std::string> ParseHotwordList(std::string_view text) {
     std::vector<std::string> hotwords;
     std::size_t start = 0;
     while (start <= text.size()) {
-        auto end = text.find_first_of(",\r\n", start);
+        auto end = text.find_first_of(",\r\n\t ", start);
         const auto part = text.substr(start, end == std::string_view::npos ? text.size() - start : end - start);
         auto hotword = Trim(std::string(part));
         if (!hotword.empty() && std::find(hotwords.begin(), hotwords.end(), hotword) == hotwords.end()) {

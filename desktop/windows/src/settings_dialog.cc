@@ -81,7 +81,7 @@ std::wstring GetWindowText(HWND hwnd) {
 std::string JoinHotwords(const std::vector<std::string>& hotwords) {
     std::string text;
     for (const auto& hotword : hotwords) {
-        if (!text.empty()) text += "\r\n";
+        if (!text.empty()) text += ", ";
         text += hotword;
     }
     return text;
@@ -199,12 +199,12 @@ void SuggestHotwordsFromHistory(HWND edit) {
     std::string add;
     int n = 0;
     for (std::size_t i = 0; i < ranked.size() && n < 20; ++i) {
-        if (!add.empty()) add += "\r\n";
+        if (!add.empty()) add += ", ";
         add += ranked[i].second;
         ++n;
     }
     const std::string cur = Utf8(GetWindowText(edit));
-    const std::string combined = cur.empty() ? add : (cur + "\r\n" + add);
+    const std::string combined = cur.empty() ? add : (cur + ", " + add);
     SetWindowTextW(edit, Utf16(combined).c_str());
     MessageBoxW(edit, (L"已追加 " + std::to_wstring(n) + L" 个候选热词，请检查后点“保存”。").c_str(),
                 L"从历史生成热词", MB_OK | MB_ICONINFORMATION);
@@ -534,10 +534,10 @@ void SettingsDialog::BuildControls() {
 
     remember_label(CreateLabel(hwnd_, L"热词：", Dp(10), y + Dp(3), label_w,
                                Dp(20), instance_));
-    hotwords_edit_ = remember(CreateMultilineEdit(hwnd_, ctrl_x, y, ctrl_w, Dp(56),
+    hotwords_edit_ = remember(CreateMultilineEdit(hwnd_, ctrl_x, y, ctrl_w, Dp(96),
                                                   kIdHotwordsEdit, instance_));
-    y += Dp(62);
-    remember_label(CreateLeftLabel(hwnd_, L"热词之间用逗号或换行分隔。",
+    y += Dp(102);
+    remember_label(CreateLeftLabel(hwnd_, L"热词之间用空格或逗号分隔。",
                                    ctrl_x, y, ctrl_w, Dp(16), instance_));
     y += Dp(18);
     remember(CreateButton(hwnd_, L"从历史生成热词…", ctrl_x, y, Dp(160), Dp(24),
