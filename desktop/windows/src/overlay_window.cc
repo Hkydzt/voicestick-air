@@ -295,6 +295,14 @@ void OverlayWindow::ShowPartial(const std::string& text, std::string output_mode
     Show(Mode::kListening, text.empty() ? "正在聆听…" : text, output_mode);
 }
 
+void OverlayWindow::ShowWorking() {
+    if (mode_ == Mode::kHidden) return;
+    mode_ = Mode::kWorking;
+    InvalidateStaticLayer();
+    SetTimer(hwnd_, kAnimationTimerId, kAnimationStepMs, nullptr);
+    InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
 void OverlayWindow::ShowFinalCountdown(const std::string& text, int duration_ms,
                                        std::function<void()> on_complete) {
     countdown_duration_ms_ = duration_ms;
@@ -738,7 +746,7 @@ void OverlayWindow::OnTimer(UINT_PTR timer_id) {
         }
         Hide(std::move(pending_callback_));
     } else if (timer_id == kAnimationTimerId) {
-        if (mode_ == Mode::kListening || mode_ == Mode::kCountdown) {
+        if (mode_ == Mode::kListening || mode_ == Mode::kWorking || mode_ == Mode::kCountdown) {
             InvalidateRect(hwnd_, nullptr, FALSE);
         } else {
             KillTimer(hwnd_, kAnimationTimerId);
@@ -776,7 +784,7 @@ void OverlayWindow::Show(Mode mode, const std::string& text, const std::string& 
     InvalidateStaticLayer();
     Reposition();
 
-    if (mode == Mode::kListening || mode == Mode::kCountdown) {
+    if (mode == Mode::kListening || mode == Mode::kWorking || mode == Mode::kCountdown) {
         SetTimer(hwnd_, kAnimationTimerId, kAnimationStepMs, nullptr);
     } else {
         KillTimer(hwnd_, kAnimationTimerId);
@@ -1135,6 +1143,20 @@ void OverlayWindow::PaintIndicator(Gdiplus::Graphics& graphics, int x, int y, in
             int by = cy - bar_h / 2;
             graphics.FillRectangle(&bar_brush, bx, by, bar_width, bar_h);
         }
+    } else if (mode_ == Mode::kWorking) {
+        Gdiplus::Pen track_pen(Gdiplus::Color(kIndicatorTrackAlpha, kInkRgb, kInkRgb, kInkRgb), DpF(3));
+        Gdiplus::Pen arc_pen(Gdiplus::Color(kIndicatorAlpha, kInkRgb, kInkRgb, kInkRgb), DpF(3));
+        arc_pen.SetStartCap(Gdiplus::LineCapRound);
+        arc_pen.SetEndCap(Gdiplus::LineCapRound);
+        const int inset = Dp(5);
+        Gdiplus::RectF ring_rect(static_cast<Gdiplus::REAL>(x + inset),
+                                 static_cast<Gdiplus::REAL>(y + inset),
+                                 static_cast<Gdiplus::REAL>(size - inset * 2),
+                                 static_cast<Gdiplus::REAL>(size - inset * 2));
+        graphics.DrawEllipse(&track_pen, ring_rect);
+        const double elapsed = static_cast<double>(GetTickCount64() % 100000) / 1000.0;
+        const float start = -90.0f + static_cast<float>(std::fmod(elapsed * 360.0, 360.0));
+        graphics.DrawArc(&arc_pen, ring_rect, start, 90.0f);
     } else if (mode_ == Mode::kCountdown || mode_ == Mode::kPaused) {
         Gdiplus::Pen track_pen(Gdiplus::Color(kIndicatorTrackAlpha, kInkRgb,
                                               kInkRgb, kInkRgb), DpF(3));

@@ -23,6 +23,7 @@ public:
 
     void ShowListening(std::string output_mode);
     void ShowPartial(const std::string& text, std::string output_mode);
+    void ShowWorking();  /* keep current text, show a spinning ring indicator */
     void ShowFinalCountdown(const std::string& text, int duration_ms, std::function<void()> on_complete);
     void ShowPausedFinal(const std::string& text, bool supports_shake,
                          bool has_secondary_button, bool has_primary_button);
@@ -48,7 +49,7 @@ public:
     void OnDpiChanged(UINT new_dpi, const RECT* suggested_rect);
 
 private:
-    enum class Mode { kListening, kCountdown, kPaused, kError, kHidden };
+    enum class Mode { kListening, kWorking, kCountdown, kPaused, kError, kHidden };
 
     void Show(Mode mode, const std::string& text, const std::string& output_mode = "");
     void Reposition();
