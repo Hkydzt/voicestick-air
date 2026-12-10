@@ -36,15 +36,15 @@
 static const char *TAG = "voice_stick";
 
 #define BATTERY_REFRESH_FALLBACK_US (10 * 1000000ULL)
-#define ACTIVE_WINDOW_TIMEOUT_MS (30 * 1000)
+#define ACTIVE_WINDOW_TIMEOUT_MS (15 * 1000)
 #define ACTIVE_WINDOW_TIMEOUT_US (ACTIVE_WINDOW_TIMEOUT_MS * 1000ULL)
 #define HANDSHAKE_WINDOW_TIMEOUT_US (3 * 1000000ULL)
 #define FAST_DOWNLINK_WINDOW_US (1500 * 1000LL)
 #define FAST_DOWNLINK_NOP_INTERVAL_MS 180
 #define FAST_DOWNLINK_NOP_INTERVAL_US (FAST_DOWNLINK_NOP_INTERVAL_MS * 1000LL)
-#define DISPLAY_ACTIVE_BRIGHTNESS 128
-#define DISPLAY_DIM_BRIGHTNESS 32
-#define SCREEN_OFF_TIMEOUT_US (60LL * 1000 * 1000)
+#define DISPLAY_ACTIVE_BRIGHTNESS 112
+#define DISPLAY_DIM_BRIGHTNESS 12
+#define SCREEN_OFF_TIMEOUT_US (20LL * 1000 * 1000)
 #define DEEP_SLEEP_TIMEOUT_US (CONFIG_VOICE_STICK_DEEP_SLEEP_TIMEOUT_S * 1000000ULL)
 #define DISCONNECTED_SLEEP_TIMEOUT_US (CONFIG_VOICE_STICK_DISCONNECTED_SLEEP_TIMEOUT_S * 1000000ULL)
 #define CONNECTED_SLEEP_TIMEOUT_US (CONFIG_VOICE_STICK_CONNECTED_SLEEP_TIMEOUT_S * 1000000ULL)
@@ -270,6 +270,13 @@ static esp_err_t init_power_management(void)
 #endif
 }
 
+static void set_wifi_low_latency(bool on)
+{
+    if (wifi_manager_ready()) {
+        (void)wifi_manager_set_low_latency(on);
+    }
+}
+
 static esp_err_t acquire_recording_pm_locks(void)
 {
     if (s_recording_pm_locked) {
@@ -302,6 +309,7 @@ static esp_err_t acquire_ota_pm_locks(void)
         return err;
     }
     s_ota_pm_locked = true;
+    set_wifi_low_latency(true);  /* WiFi OTA needs full-speed radio */
     return ESP_OK;
 }
 
@@ -312,6 +320,7 @@ static void release_ota_pm_locks(void)
     }
     (void)esp_pm_lock_release(s_cpu_freq_lock);
     s_ota_pm_locked = false;
+    set_wifi_low_latency(false);  /* back to modem power-save */
 }
 
 static void restart_inactivity_timer(void)
