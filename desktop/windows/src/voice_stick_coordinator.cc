@@ -235,6 +235,10 @@ void VoiceStickCoordinator::Start() {
         if (is_shutdown_) return;
         if (input_injector_) input_injector_->MouseWheel(delta);
     };
+    ble_->on_power_stats = [this](std::string, int ma, double mah, int pct, std::string state) {
+        if (is_shutdown_) return;
+        if (ui_) ui_->SetPowerStats(ma, mah, pct, state);
+    };
     ble_->on_mouse_down = [this](std::string) {
         if (is_shutdown_) return;
         if (input_injector_) input_injector_->MouseLeftDown();

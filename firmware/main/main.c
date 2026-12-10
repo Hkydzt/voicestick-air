@@ -157,6 +157,11 @@ static bool s_recording_pm_locked;
 static bool s_ota_pm_locked;
 
 static bool s_battery_valid;
+static bool s_wifi_low_latency;
+static double s_power_session_mah;
+static float s_power_est_ma;
+static uint32_t s_power_uptime_s;
+static esp_timer_handle_t s_power_stats_timer;
 static int s_battery_percent;
 static bool s_battery_charging;
 static bool s_usb_powered;
@@ -272,9 +277,98 @@ static esp_err_t init_power_management(void)
 
 static void set_wifi_low_latency(bool on)
 {
+    s_wifi_low_latency = on;
     if (wifi_manager_ready()) {
         (void)wifi_manager_set_low_latency(on);
     }
+}
+
+/* ---- Rough power model (B): classify state each second and integrate mAh.
+ * Coefficients are typical values; calibrate with a USB power meter. ---- */
+#define PS_BASE_MA 26.0f
+#define PS_BLE_SLOW_MA 2.0f
+#define PS_BLE_FAST_MA 6.0f
+#define PS_BLE_GAME_MA 12.0f
+#define PS_WIFI_IDLE_MA 9.0f
+#define PS_WIFI_ACTIVE_MA 95.0f
+#define PS_SCREEN_BRIGHT_MA 28.0f
+#define PS_SCREEN_DIM_MA 7.0f
+#define PS_AUDIO_REC_MA 55.0f
+#define PS_MOUSE_MA 18.0f
+
+static const char *power_state_name(void)
+{
+    static char buf[72];
+    const char *screen = s_screen_off ? "off" : (s_display_dimmed ? "dim" : "on");
+    snprintf(buf, sizeof(buf), "%s%s%s%s|%s|%s",
+             s_ota_updating ? "ota," : "",
+             s_audio_stream.capturing ? "rec," : "",
+             s_mouse_mode ? "mouse," : "",
+             s_imu_stream.active ? "imu," : "",
+             screen, s_wifi_low_latency ? "wifi_active" : "wifi_idle");
+    return buf;
+}
+
+static float power_est_ma_now(void)
+{
+    float ma = PS_BASE_MA;
+    if (wifi_manager_ready()) ma += s_wifi_low_latency ? PS_WIFI_ACTIVE_MA : PS_WIFI_IDLE_MA;
+    if (!s_screen_off) ma += s_display_dimmed ? PS_SCREEN_DIM_MA : PS_SCREEN_BRIGHT_MA;
+    if (s_audio_stream.capturing) ma += PS_AUDIO_REC_MA;
+    if (s_mouse_mode) ma += PS_MOUSE_MA;
+    if (s_audio_stream.capturing) ma += PS_BLE_FAST_MA;
+    else if (s_imu_stream.active) ma += PS_BLE_GAME_MA;
+    else ma += PS_BLE_SLOW_MA;
+    return ma;
+}
+
+static cJSON *build_power_stats_json(void)
+{
+    cJSON *o = cJSON_CreateObject();
+    if (!o) return NULL;
+    cJSON_AddNumberToObject(o, "est_ma", (int)(s_power_est_ma + 0.5f));
+    cJSON_AddNumberToObject(o, "session_mah", ((int)(s_power_session_mah * 100.0)) / 100.0);
+    cJSON_AddNumberToObject(o, "uptime_s", s_power_uptime_s);
+    if (s_battery_valid) {
+        cJSON_AddNumberToObject(o, "battery_percent", s_battery_percent);
+        cJSON_AddBoolToObject(o, "charging", s_battery_charging);
+    }
+    cJSON_AddStringToObject(o, "state", power_state_name());
+    return o;
+}
+
+static void power_stats_tick_cb(void *arg)
+{
+    (void)arg;
+    s_power_est_ma = power_est_ma_now();
+    s_power_session_mah += (double)s_power_est_ma / 3600.0;
+    s_power_uptime_s++;
+    if ((s_power_uptime_s % 60) == 0) {
+        cJSON *o = build_power_stats_json();
+        if (o) {
+            if (voice_ble_is_ready()) {
+                char *p = cJSON_PrintUnformatted(o);
+                if (p) {
+                    (void)voice_ble_send_event("power.stats", now_timestamp_ms(), p);
+                    cJSON_free(p);
+                }
+            }
+            cJSON_Delete(o);
+        }
+        ESP_LOGI(TAG, "power est=%.0f mA session=%.2f mAh state=%s",
+                 s_power_est_ma, s_power_session_mah, power_state_name());
+    }
+}
+
+static esp_err_t init_power_stats(void)
+{
+    const esp_timer_create_args_t args = {
+        .callback = power_stats_tick_cb,
+        .name = "power_stats",
+    };
+    esp_err_t err = esp_timer_create(&args, &s_power_stats_timer);
+    if (err != ESP_OK) return err;
+    return esp_timer_start_periodic(s_power_stats_timer, 1000000ULL);
 }
 
 static esp_err_t acquire_recording_pm_locks(void)
@@ -1432,6 +1526,11 @@ static void handle_control_rpc(const char *json)
             s_mouse_udp_ready = false;
             send_rpc_error(has_id, id_num, "internal", "udp setup failed");
         }
+        return;
+    } else if (strcmp(method, "power.get_stats") == 0 && has_id) {
+        cJSON *o = build_power_stats_json();
+        if (o) send_rpc_result(has_id, id_num, o);
+        else send_rpc_error(has_id, id_num, "internal", "power stats unavailable");
         return;
     } else if (strcmp(method, "output.set") == 0 && has_id) {
         const char *kind = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(params, "kind"));
@@ -2906,6 +3005,7 @@ void app_main(void)
 
     update_battery_status();
     ESP_ERROR_CHECK(init_battery_refresh_timer());
+    ESP_ERROR_CHECK(init_power_stats());
     ESP_ERROR_CHECK(board_power_events_init(power_event_cb));
     ESP_ERROR_CHECK(init_power_key_timer());
 

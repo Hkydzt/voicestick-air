@@ -161,6 +161,7 @@ public:
     std::function<void(std::string)> on_mouse_up;
     std::function<void(std::string, int, int)> on_mouse_move;
     std::function<void(std::string, int)> on_mouse_wheel;
+    std::function<void(std::string, int, double, int, std::string)> on_power_stats;
     std::function<void(std::string, bool)> on_mouse_mode;
     std::function<void(std::string)> on_input_gap;
     std::function<void(std::string, AudioStreamFrame)> on_audio_frame;
@@ -187,6 +188,8 @@ class VoiceStickUi {
 public:
     virtual ~VoiceStickUi() = default;
     virtual void SetStatus(const std::string& status) = 0;
+    virtual void SetPowerStats(int est_ma, double session_mah, int battery_percent,
+                               const std::string& state) {}
     virtual void SetConnectedDevices(const std::vector<ConnectedDevice>& devices) = 0;
     virtual void SetDeviceInfo(const DeviceInfo& info) = 0;
     virtual void SetDeviceBatteryStatus(const std::string& device_id, const DeviceBatteryStatus& status) = 0;

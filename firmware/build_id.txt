@@ -1,4 +1,4 @@
 ﻿version=0.6.44
-build_time=2026-12-10 15:00:13
-sha256=968AE42C6458D213E405159495BE1C9B0480F4931B52EDFFDDDB271CCEEB851C
-note=power: wifi min-modem idle / none OTA; faster dim/off
+build_time=2026-12-10 15:08:21
+sha256=0AF9E72158CDB27522420E5A59C7576C57C87EB61E991086371BBF1E27D127BC
+note=power stats model + power.get_stats / power.stats

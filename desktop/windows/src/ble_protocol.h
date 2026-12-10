@@ -120,6 +120,11 @@ struct ControlEvent {
     int move_dx = 0;
     int move_dy = 0;
     int wheel_delta = 0;
+    // power.stats fields.
+    int power_est_ma = 0;
+    double power_session_mah = 0.0;
+    int power_battery_percent = -1;
+    std::string power_state;
 };
 
 struct ControlMessage {

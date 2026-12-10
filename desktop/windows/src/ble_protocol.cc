@@ -386,6 +386,17 @@ std::optional<ControlMessage> BleProtocol::ParseControlMessage(std::string_view 
             if (!data) return std::nullopt;
             const cJSON* dj = cJSON_GetObjectItemCaseSensitive(data, "delta");
             msg.control_event.wheel_delta = cJSON_IsNumber(dj) ? dj->valueint : 0;
+        } else if (event_name == "power.stats") {
+            if (data) {
+                const cJSON* ma = cJSON_GetObjectItemCaseSensitive(data, "est_ma");
+                const cJSON* mah = cJSON_GetObjectItemCaseSensitive(data, "session_mah");
+                const cJSON* pct = cJSON_GetObjectItemCaseSensitive(data, "battery_percent");
+                const cJSON* st = cJSON_GetObjectItemCaseSensitive(data, "state");
+                msg.control_event.power_est_ma = cJSON_IsNumber(ma) ? ma->valueint : 0;
+                msg.control_event.power_session_mah = cJSON_IsNumber(mah) ? mah->valuedouble : 0.0;
+                msg.control_event.power_battery_percent = cJSON_IsNumber(pct) ? pct->valueint : -1;
+                if (const char* s = cJSON_GetStringValue(st)) msg.control_event.power_state = s;
+            }
         }
         return msg;
     }

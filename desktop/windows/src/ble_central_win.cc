@@ -1885,6 +1885,11 @@ void BleCentralWin::HandleControlMessage(const std::string& device_id,
         if (on_mouse_mode) on_mouse_mode(device_id, true);
     } else if (ev.event == "mouse.mode.off") {
         if (on_mouse_mode) on_mouse_mode(device_id, false);
+    } else if (ev.event == "power.stats") {
+        if (on_power_stats) {
+            on_power_stats(device_id, ev.power_est_ma, ev.power_session_mah,
+                           ev.power_battery_percent, ev.power_state);
+        }
     }
 }
 

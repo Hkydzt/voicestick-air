@@ -1444,6 +1444,17 @@ void Win32App::ApplyOverlayStyle(const std::optional<std::string>& device_id) {
     overlay_->SetSize(config_.overlay_size);
 }
 
+void Win32App::SetPowerStats(int est_ma, double session_mah, int battery_percent,
+                              const std::string& state) {
+    DispatchToUi([this, est_ma, session_mah, battery_percent, state] {
+        power_est_ma_ = est_ma;
+        power_session_mah_ = session_mah;
+        power_battery_percent_ = battery_percent;
+        power_state_ = state;
+        RebuildTooltip();
+    });
+}
+
 void Win32App::RebuildTooltip() {
     NOTIFYICONDATAW data{};
     data.cbSize = sizeof(data);
@@ -1455,6 +1466,10 @@ void Win32App::RebuildTooltip() {
     if (connected_devices_.size() == 1) {
         const auto battery = battery_status_by_device_id_.find(connected_devices_.front().id);
         if (battery != battery_status_by_device_id_.end()) tip += L" - " + BatteryStatusText(battery->second);
+    }
+    if (power_est_ma_ >= 0) {
+        tip += Utf16(" - 功耗≈" + std::to_string(power_est_ma_) + "mA/本次" +
+                     std::to_string(static_cast<int>(power_session_mah_ * 10) / 10.0) + "mAh");
     }
     wcsncpy_s(data.szTip, tip.c_str(), _TRUNCATE);
     Shell_NotifyIconW(NIM_MODIFY, &data);

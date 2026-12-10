@@ -32,6 +32,8 @@ public:
     void SetConnectedDevices(const std::vector<ConnectedDevice>& devices) override;
     void SetDeviceInfo(const DeviceInfo& info) override;
     void SetDeviceBatteryStatus(const std::string& device_id, const DeviceBatteryStatus& status) override;
+    void SetPowerStats(int est_ma, double session_mah, int battery_percent,
+                       const std::string& state) override;
     void SetFirmwareInfo(const std::map<std::string, DeviceFirmwareInfo>& info_by_device_id,
                          std::uint64_t revision) override;
     void SetPairingError(const std::string& device_id, const std::string& message) override;
@@ -112,6 +114,10 @@ private:
     std::unique_ptr<SubtitleWindow> subtitles_;
     class BleCentralWin* ble_central_ = nullptr;
     std::string status_ = "Ready";
+    int power_est_ma_ = -1;
+    double power_session_mah_ = 0.0;
+    int power_battery_percent_ = -1;
+    std::string power_state_;
     std::vector<ConnectedDevice> connected_devices_;
     std::vector<std::string> paired_device_ids_;
     std::set<std::string> reconnecting_devices_;
