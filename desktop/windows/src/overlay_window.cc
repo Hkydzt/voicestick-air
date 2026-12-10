@@ -777,10 +777,11 @@ void OverlayWindow::OnTimer(UINT_PTR timer_id) {
             }
             ApplyLayeredAlpha();
         }
-        if (working_ || mode_ == Mode::kListening || mode_ == Mode::kWorking ||
-            mode_ == Mode::kPaused || mode_ == Mode::kCountdown) {
+        const bool need_anim = working_ || mode_ == Mode::kListening || mode_ == Mode::kWorking;
+        if (need_anim) {
             InvalidateRect(hwnd_, nullptr, FALSE);
-        } else {
+        }
+        if (!need_anim && !alpha_animating_) {
             KillTimer(hwnd_, kAnimationTimerId);
         }
     }
@@ -1233,42 +1234,19 @@ void OverlayWindow::PaintIndicator(Gdiplus::Graphics& graphics, int x, int y, in
         const double elapsed = static_cast<double>(GetTickCount64() % 100000) / 1000.0;
         const float start = -90.0f + static_cast<float>(std::fmod(elapsed * 360.0, 360.0));
         graphics.DrawArc(&arc_pen, ring_rect, start, 90.0f);
-    } else if (mode_ == Mode::kPaused) {
-        /* Waiting for user confirm: keep an indeterminate spinning ring so it
-         * never looks stuck. */
-        Gdiplus::Pen track_pen(Gdiplus::Color(track_a, ar, ag, ab), DpF(3));
-        Gdiplus::Pen arc_pen(Gdiplus::Color(main_a, ar, ag, ab), DpF(3));
-        arc_pen.SetStartCap(Gdiplus::LineCapRound);
-        arc_pen.SetEndCap(Gdiplus::LineCapRound);
-        const int inset = Dp(5);
-        Gdiplus::RectF ring_rect(static_cast<Gdiplus::REAL>(x + inset),
-                                 static_cast<Gdiplus::REAL>(y + inset),
-                                 static_cast<Gdiplus::REAL>(size - inset * 2),
-                                 static_cast<Gdiplus::REAL>(size - inset * 2));
-        graphics.DrawEllipse(&track_pen, ring_rect);
-        const double elapsed = static_cast<double>(GetTickCount64() % 100000) / 1000.0;
-        const float start = -90.0f + static_cast<float>(std::fmod(elapsed * 360.0, 360.0));
-        graphics.DrawArc(&arc_pen, ring_rect, start, 100.0f);
-    } else if (mode_ == Mode::kCountdown) {
-        Gdiplus::Pen track_pen(Gdiplus::Color(track_a, ar, ag, ab), DpF(3));
-        Gdiplus::Pen ring_pen(Gdiplus::Color(main_a, ar, ag, ab), DpF(3));
-        ring_pen.SetStartCap(Gdiplus::LineCapRound);
-        ring_pen.SetEndCap(Gdiplus::LineCapRound);
-        const int inset = Dp(5);
-        Gdiplus::RectF ring_rect(static_cast<Gdiplus::REAL>(x + inset),
-                                 static_cast<Gdiplus::REAL>(y + inset),
-                                 static_cast<Gdiplus::REAL>(size - inset * 2),
-                                 static_cast<Gdiplus::REAL>(size - inset * 2));
-        graphics.DrawEllipse(&track_pen, ring_rect);
-
-        const ULONGLONG elapsed_ms = countdown_started_at_ms_ == 0
-            ? 0
-            : GetTickCount64() - countdown_started_at_ms_;
-        const float remaining = std::clamp(
-            1.0f - static_cast<float>(elapsed_ms) / static_cast<float>(countdown_duration_ms_), 0.0f, 1.0f);
-        if (remaining > 0.0f) {
-            graphics.DrawArc(&ring_pen, ring_rect, -90.0f, -360.0f * remaining);
-        }
+    } else if (mode_ == Mode::kPaused || mode_ == Mode::kCountdown) {
+        /* Recognition finished / waiting to send: show a green check mark. */
+        Gdiplus::Pen check(Gdiplus::Color(255, 76, 217, 100), DpF(4));
+        check.SetStartCap(Gdiplus::LineCapRound);
+        check.SetEndCap(Gdiplus::LineCapRound);
+        const float x0 = static_cast<float>(x) + size * 0.22f;
+        const float y0 = static_cast<float>(y) + size * 0.52f;
+        const float x1 = static_cast<float>(x) + size * 0.42f;
+        const float y1 = static_cast<float>(y) + size * 0.72f;
+        const float x2 = static_cast<float>(x) + size * 0.78f;
+        const float y2 = static_cast<float>(y) + size * 0.28f;
+        graphics.DrawLine(&check, x0, y0, x1, y1);
+        graphics.DrawLine(&check, x1, y1, x2, y2);
     } else if (mode_ == Mode::kError) {
         Gdiplus::Pen ring_pen(Gdiplus::Color(255, 200, 60, 60), DpF(3));
         const int inset = Dp(5);
