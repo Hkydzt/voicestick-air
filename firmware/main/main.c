@@ -208,6 +208,7 @@ static esp_pm_lock_handle_t s_button_no_light_sleep;
 static bool s_button_pm_locked[MAX_BUTTONS];
 #endif
 static esp_timer_handle_t s_inactivity_timer;
+static int64_t s_last_activity_us;
 static esp_timer_handle_t s_handshake_timer;
 static esp_timer_handle_t s_deep_sleep_timer;
 static esp_timer_handle_t s_battery_refresh_timer;
@@ -425,16 +426,10 @@ static void release_ota_pm_locks(void)
 
 static void restart_inactivity_timer(void)
 {
-    if (!s_inactivity_timer) {
-        return;
-    }
-    (void)esp_timer_stop(s_inactivity_timer);
-    if (!s_audio_stream.capturing && !s_imu_stream.active && !s_ota_updating) {
-        esp_err_t err = esp_timer_start_once(s_inactivity_timer, ACTIVE_WINDOW_TIMEOUT_US);
-        if (err != ESP_OK) {
-            ESP_LOGW(TAG, "start inactivity timer failed: %s", esp_err_to_name(err));
-        }
-    }
+    /* Record the last activity time; a periodic checker (not a one-shot timer)
+     * decides when to dim/off. This survives busy periods (audio/IMU/OTA) and
+     * can never be "lost" like a stopped one-shot timer. */
+    s_last_activity_us = esp_timer_get_time();
 }
 
 static void restart_deep_sleep_timer(void)
@@ -2521,11 +2516,7 @@ static void app_event_task(void *arg)
             break;
         case APP_EVENT_INACTIVITY_TIMEOUT:
             if (s_audio_stream.capturing || s_imu_stream.active || s_ota_updating) {
-                /* Busy: never drop the timeout -- retry shortly after it clears. */
-                if (s_inactivity_timer) {
-                    (void)esp_timer_stop(s_inactivity_timer);
-                    (void)esp_timer_start_once(s_inactivity_timer, 3 * 1000 * 1000ULL);
-                }
+                /* Busy: the periodic checker will retry; do nothing here. */
                 break;
             }
             if (!s_display_dimmed && !s_screen_off) {
@@ -2713,7 +2704,19 @@ static esp_err_t init_buttons(void)
 static void inactivity_timer_cb(void *arg)
 {
     (void)arg;
-    queue_app_event(APP_EVENT_INACTIVITY_TIMEOUT);
+    if (s_audio_stream.capturing || s_imu_stream.active || s_ota_updating) {
+        return;  /* busy: check again next tick */
+    }
+    const int64_t idle_us = esp_timer_get_time() - s_last_activity_us;
+    if (!s_display_dimmed && !s_screen_off) {
+        if (idle_us >= ACTIVE_WINDOW_TIMEOUT_US) {
+            queue_app_event(APP_EVENT_INACTIVITY_TIMEOUT);
+        }
+    } else if (s_display_dimmed && !s_screen_off) {
+        if (idle_us >= ACTIVE_WINDOW_TIMEOUT_US + SCREEN_OFF_TIMEOUT_US) {
+            queue_app_event(APP_EVENT_SCREEN_OFF);
+        }
+    }
 }
 
 static esp_err_t init_inactivity_timer(void)
@@ -2722,7 +2725,10 @@ static esp_err_t init_inactivity_timer(void)
         .callback = inactivity_timer_cb,
         .name = "inactivity",
     };
-    return esp_timer_create(&timer_args, &s_inactivity_timer);
+    esp_err_t err = esp_timer_create(&timer_args, &s_inactivity_timer);
+    if (err != ESP_OK) return err;
+    s_last_activity_us = esp_timer_get_time();
+    return esp_timer_start_periodic(s_inactivity_timer, 5 * 1000 * 1000ULL);
 }
 
 static void screen_off_timer_cb(void *arg)

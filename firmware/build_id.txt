@@ -1,4 +1,4 @@
 ﻿version=0.6.44
-build_time=2026-12-10 16:32:26
-sha256=CFC091D2D36445CFB80CBC9BCE9B1C32A2973BA805579F7D98A168F880544320
-note=screen timeout retries when busy/lost
+build_time=2026-12-10 18:05:39
+sha256=66EAF9BEFB9154BFE85348F9734A4A6C291A9FBACF2334D7515350BC744ED62C
+note=absolute inactivity deadline + 5s periodic check
