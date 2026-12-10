@@ -1020,7 +1020,7 @@ static void create_texts(void)
     lv_obj_align(s_timer_label, LV_ALIGN_TOP_MID, 0, 195);
     lv_obj_add_flag(s_timer_label, LV_OBJ_FLAG_HIDDEN);
 
-    s_hint_label = make_label(s_screen, "单击主键 · 说话", &ui_font_sans_10, COLOR_MUTED);
+    s_hint_label = make_label(s_screen, "单击主键 · 说话", &ui_font_serif_12, COLOR_MUTED);
     lv_obj_set_width(s_hint_label, s_width - 16);
     lv_label_set_long_mode(s_hint_label, LV_LABEL_LONG_DOT);
     lv_obj_align(s_hint_label, LV_ALIGN_BOTTOM_MID, 0, s_compact ? -2 : -6);
@@ -1228,8 +1228,9 @@ static void create_mouse_layer(void)
 void ui_status_set_mouse_mode(bool on)
 {
     if (on) {
-        set_scene(UI_SCENE_MOUSE, "鼠标模式",
-                  s_mouse_calibrating ? "校准中 · 请保持静止" : "倾斜移动 · 主键点击/拖动 · 长按侧键滚动");
+        set_scene(UI_SCENE_MOUSE,
+                  s_mouse_calibrating ? "校准中" : "鼠标模式",
+                  s_mouse_calibrating ? "请保持静止 · 正在校准" : "倾斜移动 · 主键点击/拖动 · 长按侧键滚动");
     } else {
         ui_status_set_idle();
     }
@@ -1240,8 +1241,9 @@ void ui_status_set_mouse_calibrating(bool calibrating)
     s_mouse_calibrating = calibrating;
     _lock_acquire(&s_lvgl_lock);
     if (s_scene == UI_SCENE_MOUSE) {
+        strlcpy(s_status_text, calibrating ? "校准中" : "鼠标模式", sizeof(s_status_text));
         strlcpy(s_hint_text,
-                calibrating ? "校准中 · 请保持静止" : "倾斜移动 · 主键点击/拖动 · 长按侧键滚动",
+                calibrating ? "请保持静止 · 正在校准" : "倾斜移动 · 主键点击/拖动 · 长按侧键滚动",
                 sizeof(s_hint_text));
         update_texts_locked();
     }
