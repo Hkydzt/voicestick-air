@@ -1793,6 +1793,81 @@ void VoiceStickCoordinator::ShowSubtitleText(const std::string& text,
     });
 }
 
+static std::vector<std::uint32_t> DecodeCp(const std::string& s) {
+    std::vector<std::uint32_t> out;
+    std::size_t i = 0;
+    while (i < s.size()) {
+        const unsigned char c = static_cast<unsigned char>(s[i]);
+        if (c < 0x80) { out.push_back(c); i += 1; }
+        else if ((c >> 5) == 0x6 && i + 1 < s.size()) { out.push_back(((c & 0x1F) << 6) | (s[i + 1] & 0x3F)); i += 2; }
+        else if ((c >> 4) == 0xE && i + 2 < s.size()) { out.push_back(((c & 0x0F) << 12) | ((s[i + 1] & 0x3F) << 6) | (s[i + 2] & 0x3F)); i += 3; }
+        else if ((c >> 3) == 0x1E && i + 3 < s.size()) { out.push_back(((c & 0x07) << 18) | ((s[i + 1] & 0x3F) << 12) | ((s[i + 2] & 0x3F) << 6) | (s[i + 3] & 0x3F)); i += 4; }
+        else { i += 1; }
+    }
+    return out;
+}
+
+static std::string EncodeCp(const std::vector<std::uint32_t>& cp) {
+    std::string o;
+    for (std::uint32_t c : cp) {
+        if (c < 0x80) { o += static_cast<char>(c); }
+        else if (c < 0x800) { o += static_cast<char>(0xC0 | (c >> 6)); o += static_cast<char>(0x80 | (c & 0x3F)); }
+        else if (c < 0x10000) {
+            o += static_cast<char>(0xE0 | (c >> 12));
+            o += static_cast<char>(0x80 | ((c >> 6) & 0x3F));
+            o += static_cast<char>(0x80 | (c & 0x3F));
+        } else {
+            o += static_cast<char>(0xF0 | (c >> 18));
+            o += static_cast<char>(0x80 | ((c >> 12) & 0x3F));
+            o += static_cast<char>(0x80 | ((c >> 6) & 0x3F));
+            o += static_cast<char>(0x80 | (c & 0x3F));
+        }
+    }
+    return o;
+}
+
+/* Key-free polish: drop obvious fillers and collapse immediate word/phrase
+ * repetitions ("因为 因为", "测试测试", "我觉得我觉得"). Deterministic and safe;
+ * used when no LLM key is configured or the model call fails. */
+static std::string RefineLocally(const std::string& in) {
+    auto cp = DecodeCp(in);
+    std::vector<std::uint32_t> f;
+    for (std::size_t i = 0; i < cp.size();) {
+        const std::uint32_t c = cp[i];
+        if (c == 0x55EF || c == 0x5443) { ++i; continue; }  /* 嗯 呃 */
+        if (c == 0x5C31 && i + 2 < cp.size() && cp[i + 1] == 0x662F && cp[i + 2] == 0x8BF4) {
+            i += 3; continue;  /* 就是说 */
+        }
+        f.push_back(c);
+        ++i;
+    }
+    std::vector<std::uint32_t> out;
+    std::size_t i = 0;
+    while (i < f.size()) {
+        bool collapsed = false;
+        for (std::size_t p = 1; p <= 8 && i + 2 * p <= f.size(); ++p) {
+            if (std::equal(f.begin() + i, f.begin() + i + p, f.begin() + i + p)) {
+                i += p;  /* skip the duplicated copy */
+                collapsed = true;
+                break;
+            }
+        }
+        if (!collapsed) { out.push_back(f[i]); ++i; }
+    }
+    std::string s = EncodeCp(out);
+    /* Collapse runs of spaces and trim ends. */
+    std::string r;
+    bool prev_space = false;
+    for (char ch : s) {
+        const bool is_space = (ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n');
+        if (is_space) { if (!prev_space) r += ' '; prev_space = true; }
+        else { r += ch; prev_space = false; }
+    }
+    const auto first = r.find_first_not_of(' ');
+    const auto last = r.find_last_not_of(' ');
+    return first == std::string::npos ? std::string() : r.substr(first, last - first + 1);
+}
+
 static bool RefineResultSuspicious(const std::string& out, const std::string& src) {
     if (out.empty()) return true;
     static const char* kBanned[] = {
@@ -1815,16 +1890,25 @@ void VoiceStickCoordinator::TransformText(const std::string& text,
         completion(true, text);
         return;
     }
+    if (profile.transform == TextTransform::kRefine) {
+        const bool has_llm = config_.asr_provider == AsrProvider::kOpenAI
+            ? !config_.ActiveApiKey().empty()
+            : config_.llm_api_key.find_first_not_of(" \t\r\n") != std::string::npos;
+        if (!has_llm) {
+            /* No LLM configured: use deterministic local de-duplication. */
+            completion(true, RefineLocally(text));
+            return;
+        }
+    }
     translator_.Transform(text, profile, config_.asr_hotwords,
                           [alive = alive_, post_to_ui = post_to_ui_, transform = profile.transform,
                            original = text, completion = std::move(completion)](bool ok, std::string result) mutable {
         if (!alive->load()) return;
         if (transform == TextTransform::kRefine) {
             if (!ok || RefineResultSuspicious(result, original)) {
-                /* Never let polish surface a chat-style reply: fall back to the
-                 * exact transcript when the model misbehaves or fails. */
+                /* Model failed or misbehaved: fall back to local de-duplication. */
                 ok = true;
-                result = original;
+                result = RefineLocally(original);
             }
         }
         auto deliver = [alive, ok, result = std::move(result), completion = std::move(completion)]() mutable {
