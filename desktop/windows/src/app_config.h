@@ -110,6 +110,8 @@ struct AppConfig {
     int mouse_sensitivity_x_percent = 150;  /* horizontal air-mouse gain % */
     int mouse_sensitivity_y_percent = 150;  /* vertical air-mouse gain % */
     bool mouse_use_wifi = false;            /* false=BLE (default), true=WiFi UDP */
+    std::string ui_font_family = "Microsoft YaHei UI";
+    int ui_font_scale_percent = 100;
     bool debug_audio_cache = false;
     std::filesystem::path debug_audio_directory;
 

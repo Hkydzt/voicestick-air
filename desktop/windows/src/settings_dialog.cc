@@ -252,6 +252,10 @@ HWND CreateCombo(HWND parent, int x, int y, int w, int h, UINT id, HINSTANCE ins
 
 constexpr int kMouseSensitivityPercents[] = {75, 100, 150, 200, 250, 300, 400};
 
+constexpr const wchar_t* kUiFontChoices[] = {
+    L"Microsoft YaHei UI", L"微软雅黑", L"等线", L"宋体", L"Segoe UI", L"Arial"};
+constexpr int kUiFontScaleChoices[] = {80, 90, 100, 110, 120, 130, 150};
+
 constexpr ButtonAction kButtonActions[] = {
     ButtonAction::kNone,
     ButtonAction::kCancelRestore,
@@ -429,6 +433,8 @@ INT_PTR SettingsDialog::HandleMessage(UINT message, WPARAM w_param, LPARAM l_par
     llm_base_edit_ = nullptr;
     llm_model_edit_ = nullptr;
     llm_key_edit_ = nullptr;
+    ui_font_combo_ = nullptr;
+    ui_font_size_combo_ = nullptr;
         overlay_size_combo_ = nullptr;
         debug_audio_check_ = nullptr;
         debug_dir_edit_ = nullptr;
@@ -490,6 +496,8 @@ void SettingsDialog::DestroyControls() {
     llm_base_edit_ = nullptr;
     llm_model_edit_ = nullptr;
     llm_key_edit_ = nullptr;
+    ui_font_combo_ = nullptr;
+    ui_font_size_combo_ = nullptr;
     overlay_size_combo_ = nullptr;
     debug_audio_check_ = nullptr;
     debug_dir_edit_ = nullptr;
@@ -562,6 +570,20 @@ void SettingsDialog::BuildControls() {
                                         instance_, ES_PASSWORD));
     y += row_h + Dp(6);
 
+    remember_label(CreateLabel(hwnd_, L"界面字体：", Dp(10), y + Dp(3), label_w, Dp(20), instance_));
+    ui_font_combo_ = remember(CreateCombo(hwnd_, ctrl_x, y, half - Dp(4), Dp(200),
+                                          kIdUiFontCombo, instance_));
+    ui_font_size_combo_ = remember(CreateCombo(hwnd_, ctrl_x + half + Dp(4), y, half - Dp(4),
+                                               Dp(200), kIdUiFontSizeCombo, instance_));
+    for (const wchar_t* face : kUiFontChoices) {
+        SendMessageW(ui_font_combo_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(face));
+    }
+    for (int pct : kUiFontScaleChoices) {
+        const std::wstring label = L"字号 " + std::to_wstring(pct) + L"%";
+        SendMessageW(ui_font_size_combo_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
+    }
+    y += row_h + Dp(6);
+
     remember_label(CreateLabel(hwnd_, L"输入框大小：", Dp(10), y + Dp(3), label_w,
                                Dp(20), instance_));
     overlay_size_combo_ = remember(CreateCombo(hwnd_, ctrl_x, y, ctrl_w, Dp(200),
@@ -627,6 +649,18 @@ void SettingsDialog::LoadConfigIntoControls() {
     SetWindowTextW(llm_base_edit_, Utf16(config_.llm_base_url).c_str());
     SetWindowTextW(llm_model_edit_, Utf16(config_.llm_model).c_str());
     SetWindowTextW(llm_key_edit_, Utf16(config_.llm_api_key).c_str());
+    {
+        int fsel = 0;
+        for (int i = 0; i < static_cast<int>(std::size(kUiFontChoices)); ++i) {
+            if (Utf8(std::wstring(kUiFontChoices[i])) == config_.ui_font_family) { fsel = i; break; }
+        }
+        SendMessageW(ui_font_combo_, CB_SETCURSEL, static_cast<WPARAM>(fsel), 0);
+        int ssel = 2;
+        for (int i = 0; i < static_cast<int>(std::size(kUiFontScaleChoices)); ++i) {
+            if (kUiFontScaleChoices[i] == config_.ui_font_scale_percent) { ssel = i; break; }
+        }
+        SendMessageW(ui_font_size_combo_, CB_SETCURSEL, static_cast<WPARAM>(ssel), 0);
+    }
 
     SendMessageW(overlay_size_combo_, CB_SETCURSEL, static_cast<WPARAM>(config_.overlay_size), 0);
 
@@ -662,6 +696,16 @@ void SettingsDialog::SaveSettings() {
         const auto llm_model = Utf8(GetWindowText(llm_model_edit_));
         if (!llm_model.empty()) updated.llm_model = llm_model;
         updated.llm_api_key = Utf8(GetWindowText(llm_key_edit_));
+    }
+    {
+        const auto fsel = SendMessageW(ui_font_combo_, CB_GETCURSEL, 0, 0);
+        if (fsel >= 0 && fsel < static_cast<LPARAM>(std::size(kUiFontChoices))) {
+            updated.ui_font_family = Utf8(std::wstring(kUiFontChoices[fsel]));
+        }
+        const auto ssel = SendMessageW(ui_font_size_combo_, CB_GETCURSEL, 0, 0);
+        if (ssel >= 0 && ssel < static_cast<LPARAM>(std::size(kUiFontScaleChoices))) {
+            updated.ui_font_scale_percent = kUiFontScaleChoices[ssel];
+        }
     }
     updated.button_gestures = config_.button_gestures;
     updated.tilt_gestures = config_.tilt_gestures;

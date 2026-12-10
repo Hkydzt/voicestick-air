@@ -108,6 +108,8 @@ private:
     HWND llm_base_edit_ = nullptr;
     HWND llm_model_edit_ = nullptr;
     HWND llm_key_edit_ = nullptr;
+    HWND ui_font_combo_ = nullptr;
+    HWND ui_font_size_combo_ = nullptr;
     HWND debug_audio_check_ = nullptr;
     HWND debug_dir_edit_ = nullptr;
     HFONT ui_font_ = nullptr;
@@ -116,7 +118,7 @@ private:
     std::vector<HWND> label_controls_;
 
     static constexpr int kClientWidth = 640;
-    static constexpr int kClientHeight = 540;
+    static constexpr int kClientHeight = 580;
     static constexpr UINT kIdProviderCombo = 2001;
     static constexpr UINT kIdApiKeyEdit = 2002;
     static constexpr UINT kIdHotwordsEdit = 2004;
@@ -135,6 +137,8 @@ private:
     static constexpr UINT kIdLlmBaseUrl = 2021;
     static constexpr UINT kIdLlmModel = 2022;
     static constexpr UINT kIdLlmApiKey = 2023;
+    static constexpr UINT kIdUiFontCombo = 2024;
+    static constexpr UINT kIdUiFontSizeCombo = 2025;
 };
 
 } // namespace voicestick

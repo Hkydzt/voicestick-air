@@ -40,6 +40,7 @@ public:
     void ShowError(const std::string& text, std::function<void()> on_complete);
     void Hide(std::function<void()> on_hidden = {});
     void SetThemeColor(OverlayThemeColor color);
+    void ReloadThemeFont();
     void SetPosition(OverlayPosition position);
     void SetSize(OverlaySize size);
 

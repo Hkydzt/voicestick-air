@@ -1,4 +1,5 @@
 #include "win32_app.h"
+#include "ui_theme.h"
 
 #include "asr_client_win.h"
 #include "ble_central_win.h"
@@ -364,6 +365,7 @@ std::string OverlayOutputMode(const OutputProfile& profile) {
 } // namespace
 
 Win32App::Win32App(HINSTANCE instance) : instance_(instance), config_(AppConfig::Load()) {
+    SetUiFont(Utf16(config_.ui_font_family), config_.ui_font_scale_percent);
     paired_device_ids_ = config_.paired_device_ids;
     for (const auto& entry : config_.paired_devices) {
         if (entry.device_id.empty()) continue;
@@ -1514,8 +1516,9 @@ void Win32App::ShowSettings() {
         settings_dialog_ = std::make_unique<SettingsDialog>(instance_, hwnd_, config_);
         settings_dialog_->on_config_changed = [this](AppConfig new_config) {
             config_ = std::move(new_config);
+            SetUiFont(Utf16(config_.ui_font_family), config_.ui_font_scale_percent);
             if (coordinator_) coordinator_->UpdateConfig(config_);
-            if (overlay_) overlay_->SetSize(config_.overlay_size);
+            if (overlay_) { overlay_->SetSize(config_.overlay_size); overlay_->ReloadThemeFont(); }
             LogLine("Settings saved");
         };
     }

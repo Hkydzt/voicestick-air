@@ -1,4 +1,5 @@
 #include "subtitle_window.h"
+#include "ui_theme.h"
 
 #include "ble_protocol.h"
 #include "dpi_util.h"
@@ -97,10 +98,11 @@ ComPtr<IDWriteTextFormat> CreateTextFormat(float font_size,
     auto* factory = SharedDwriteFactory();
     if (!factory) return format;
 
-    if (FAILED(factory->CreateTextFormat(kSubtitleFontFamily, nullptr, weight,
+    const float scaled = font_size * static_cast<float>(UiFontScalePercent()) / 100.0f;
+    if (FAILED(factory->CreateTextFormat(UiFontFamily().c_str(), nullptr, weight,
                                          DWRITE_FONT_STYLE_NORMAL,
                                          DWRITE_FONT_STRETCH_NORMAL,
-                                         font_size, L"zh-cn", &format))) {
+                                         scaled, L"zh-cn", &format))) {
         return {};
     }
     format->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);

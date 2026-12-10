@@ -238,6 +238,12 @@ void ApplyConfigValue(AppConfig& config, const std::string& key, const std::stri
     if (key == "translation_target" && !value.empty()) config.default_output_profile.translation_target = value;
     if (key == "auto_enter") config.auto_enter = BoolValue(value, config.auto_enter);
     if (key == "mouse_use_wifi") config.mouse_use_wifi = BoolValue(value, config.mouse_use_wifi);
+    if (key == "ui_font_family" && !value.empty()) config.ui_font_family = value;
+    if (key == "ui_font_scale_percent") {
+        try { config.ui_font_scale_percent = std::stoi(value); } catch (...) {}
+        if (config.ui_font_scale_percent < 70) config.ui_font_scale_percent = 70;
+        if (config.ui_font_scale_percent > 200) config.ui_font_scale_percent = 200;
+    }
     if (key == "mouse_sensitivity_x_percent" || key == "mouse_sensitivity_y_percent" ||
         key == "mouse_sensitivity_percent") {
         int v = 150;
@@ -389,6 +395,12 @@ AppConfig AppConfig::Load() {
             config.mouse_sensitivity_y_percent = clamppct(*v);
         }
         if (auto value = TomlBool(table, "mouse_use_wifi")) config.mouse_use_wifi = *value;
+        if (auto value = TomlString(table, "ui_font_family"); value && !value->empty()) {
+            config.ui_font_family = *value;
+        }
+        if (const auto v = table["ui_font_scale_percent"].value<int>(); v && *v >= 70 && *v <= 200) {
+            config.ui_font_scale_percent = *v;
+        }
         if (auto value = TomlBool(table, "auto_enter")) config.auto_enter = *value;
         if (auto value = TomlBool(table, "debug_audio_cache")) config.debug_audio_cache = *value;
         if (auto value = TomlString(table, "debug_audio_dir"); value && !value->empty()) {
@@ -442,6 +454,8 @@ void AppConfig::Save() const {
     output << "overlay_size = \"" << OverlaySizeName(overlay_size) << "\"\n";
     output << "send_confirmation_ms = " << send_confirmation_ms << "\n";
     output << "mouse_use_wifi = " << (mouse_use_wifi ? "true" : "false") << "\n";
+    output << "ui_font_family = \"" << TomlEscape(ui_font_family) << "\"\n";
+    output << "ui_font_scale_percent = " << ui_font_scale_percent << "\n";
     output << "mouse_sensitivity_x_percent = " << mouse_sensitivity_x_percent << "\n";
     output << "mouse_sensitivity_y_percent = " << mouse_sensitivity_y_percent << "\n";
     output << "auto_enter = " << (auto_enter ? "true" : "false") << "\n";

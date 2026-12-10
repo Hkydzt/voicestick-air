@@ -1,5 +1,6 @@
 #include "overlay_window.h"
 #include "dpi_util.h"
+#include "ui_theme.h"
 
 #include <algorithm>
 #include <cmath>
@@ -37,7 +38,7 @@ constexpr wchar_t kCancelSideTitle[] = L"取消 [长按主键]";
 constexpr wchar_t kShakeHintTitle[] = L"摇一摇：删除上一句";
 constexpr int kConfirmationMargin = 24;
 constexpr int kConfirmationButtonGap = 10;
-constexpr COLORREF kConfirmationTextColor = RGB(32, 32, 32);
+constexpr COLORREF kConfirmationTextColor = RGB(235, 238, 243);
 
 void SetDraftTextColor(HWND edit, WPARAM scope) {
     CHARFORMATW format{};
@@ -148,10 +149,11 @@ ComPtr<IDWriteTextFormat> CreateTextFormat(float font_size,
     auto* factory = SharedDwriteFactory();
     if (!factory) return format;
 
-    if (FAILED(factory->CreateTextFormat(kOverlayFontFamily, nullptr, weight,
+    const float scaled_size = font_size * static_cast<float>(UiFontScalePercent()) / 100.0f;
+    if (FAILED(factory->CreateTextFormat(UiFontFamily().c_str(), nullptr, weight,
                                          DWRITE_FONT_STYLE_NORMAL,
                                          DWRITE_FONT_STRETCH_NORMAL,
-                                         font_size, L"zh-cn", &format))) {
+                                         scaled_size, L"zh-cn", &format))) {
         return {};
     }
     format->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
@@ -487,8 +489,9 @@ void OverlayWindow::SetConfirmationFonts() {
     confirmation_font_dpi_ = dpi_;
     confirmation_font_size_ = overlay_size_;
     const auto set_font = [&](HFONT& font, int size, int weight, BYTE quality, HWND first, HWND second = nullptr) {
-        const auto new_font = CreateFontW(-Dp(size), 0, 0, 0, weight, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
-                                          0, 0, quality, 0, kOverlayFontFamily);
+        const auto new_font = CreateFontW(-MulDiv(Dp(size), UiFontScalePercent(), 100), 0, 0, 0,
+                                          weight, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                                          0, 0, quality, 0, UiFontFamily().c_str());
         if (!new_font) return;
         if (first) SendMessageW(first, WM_SETFONT, reinterpret_cast<WPARAM>(new_font), FALSE);
         if (second) SendMessageW(second, WM_SETFONT, reinterpret_cast<WPARAM>(new_font), FALSE);
@@ -648,9 +651,9 @@ void OverlayWindow::PaintConfirmationButton(const DRAWITEMSTRUCT& item) {
                                    static_cast<float>(rect.bottom - rect.top - 1));
         Gdiplus::GraphicsPath path;
         AddRoundedRect(path, frame, DpF(9));
-        Gdiplus::SolidBrush fill(pressed ? Gdiplus::Color(232, 232, 232)
-                                         : Gdiplus::Color(252, 252, 252));
-        Gdiplus::Pen border(Gdiplus::Color(215, 215, 215), DpF(1));
+        Gdiplus::SolidBrush fill(pressed ? Gdiplus::Color(56, 64, 78)
+                                         : Gdiplus::Color(38, 44, 54));
+        Gdiplus::Pen border(Gdiplus::Color(72, 82, 98), DpF(1));
         graphics.FillPath(&fill, &path);
         graphics.DrawPath(&border, &path);
     }
@@ -659,7 +662,7 @@ void OverlayWindow::PaintConfirmationButton(const DRAWITEMSTRUCT& item) {
     const auto previous_font = SelectObject(item.hDC, action_font_);
     SetBkMode(item.hDC, TRANSPARENT);
     const bool disabled = (item.itemState & ODS_DISABLED) != 0;
-    SetTextColor(item.hDC, disabled ? RGB(140, 140, 140) : RGB(55, 55, 55));
+    SetTextColor(item.hDC, disabled ? RGB(110, 116, 126) : RGB(236, 239, 245));
     auto text_rect = item.rcItem;
     constexpr UINT format = DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX;
     const std::wstring_view title(label);
@@ -672,7 +675,7 @@ void OverlayWindow::PaintConfirmationButton(const DRAWITEMSTRUCT& item) {
         DrawTextW(item.hDC, label, leading, &text_rect, format | DT_LEFT);
         text_rect.left += title_width;
         SelectObject(item.hDC, status_font_);
-        SetTextColor(item.hDC, disabled ? RGB(140, 140, 140) : RGB(108, 108, 108));
+        SetTextColor(item.hDC, disabled ? RGB(110, 116, 126) : RGB(150, 160, 175));
         DrawTextW(item.hDC, label + shortcut, trailing, &text_rect, format | DT_LEFT);
     } else {
         DrawTextW(item.hDC, label, -1, &text_rect, format | DT_CENTER);
@@ -689,6 +692,12 @@ void OverlayWindow::ShowError(const std::string& text, std::function<void()> on_
     Show(Mode::kError, text.empty() ? "ASR Error" : text);
     pending_callback_ = std::move(on_complete);
     SetTimer(hwnd_, kAutoHideTimerId, 2000, nullptr);
+}
+
+void OverlayWindow::ReloadThemeFont() {
+    InvalidateStaticLayer();
+    if (mode_ != Mode::kHidden) Reposition();
+    InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
 void OverlayWindow::SetThemeColor(OverlayThemeColor color) {
@@ -1070,18 +1079,8 @@ void OverlayWindow::PaintShadow(Gdiplus::Graphics& graphics, const Gdiplus::Rect
 }
 
 COLORREF OverlayWindow::BackgroundColor() const {
-    if (!confirmation_active_) {
-        return RGB(27, 31, 39);  /* dark glass bubble */
-    }
-    switch (theme_color_) {
-    case OverlayThemeColor::kPink: return RGB(255, 214, 230);
-    case OverlayThemeColor::kGreen: return RGB(214, 242, 214);
-    case OverlayThemeColor::kYellow: return RGB(255, 240, 184);
-    case OverlayThemeColor::kBlue: return RGB(209, 232, 255);
-    case OverlayThemeColor::kPurple: return RGB(230, 214, 255);
-    case OverlayThemeColor::kWhite:
-    default: return RGB(255, 255, 255);
-    }
+    /* Unified dark-glass surface for every overlay mode (bubble + confirmation). */
+    return RGB(27, 31, 39);
 }
 
 void OverlayWindow::PaintText(void* bits, int width, int height) {
@@ -1117,7 +1116,7 @@ void OverlayWindow::PaintText(void* bits, int width, int height) {
     const D2D1_RECT_F text_clip = D2D1::RectF(0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height));
     render_target.target->BeginDraw();
     render_target.target->PushAxisAlignedClip(text_clip, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-    const bool dark = !confirmation_active_;
+    const bool dark = true;
     DrawTextLayout(render_target.target.Get(), text_layout.Get(), text_x, block_y,
                    dark ? 240 : kTextAlpha, dark ? 243 : kInkRgb);
     if (!output_mode_.empty()) {
@@ -1151,7 +1150,7 @@ void OverlayWindow::PaintText(void* bits, int width, int height) {
 void OverlayWindow::PaintIndicator(Gdiplus::Graphics& graphics, int x, int y, int size) {
     const int cx = x + size / 2;
     const int cy = y + size / 2;
-    const bool dark = !confirmation_active_;
+    const bool dark = true;
     const BYTE ar = dark ? 56 : kInkRgb;
     const BYTE ag = dark ? 189 : kInkRgb;
     const BYTE ab = dark ? 248 : kInkRgb;
