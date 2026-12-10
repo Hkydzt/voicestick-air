@@ -1,4 +1,4 @@
 ﻿version=0.6.44
-build_time=2026-12-10 14:59:08
-sha256=DBFB5FF27923B098B77BA3613B59EED18872273BDB3FEF781BFED8794E09C9BA
-note=WiFi PS min-modem idle / none during OTA; faster dim+screen off
+build_time=2026-12-10 15:00:13
+sha256=968AE42C6458D213E405159495BE1C9B0480F4931B52EDFFDDDB271CCEEB851C
+note=power: wifi min-modem idle / none OTA; faster dim/off

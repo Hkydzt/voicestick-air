@@ -1313,10 +1313,12 @@ static void handle_rpc_wifi_ota_start(bool has_id, double id_num, const cJSON *p
     }
 
     s_wifi_ota_active = true;
+    set_wifi_low_latency(true);  /* full-speed radio for the download */
     esp_err_t err = wifi_ota_start(url, sha, (uint32_t)size, wifi_ota_progress_cb,
                                    wifi_ota_done_cb, wifi_ota_error_cb);
     if (err != ESP_OK) {
         s_wifi_ota_active = false;
+        set_wifi_low_latency(false);
         send_rpc_error(has_id, id_num, "ota_failed", esp_err_to_name(err));
         return;
     }
