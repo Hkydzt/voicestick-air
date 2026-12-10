@@ -358,6 +358,12 @@ static void power_stats_tick_cb(void *arg)
         ESP_LOGI(TAG, "power est=%.0f mA session=%.2f mAh state=%s",
                  s_power_est_ma, s_power_session_mah, power_state_name());
     }
+    /* Heartbeat every 5s so the client can detect a hung device. */
+    if ((s_power_uptime_s % 5) == 0 && voice_ble_is_ready()) {
+        char hb[64];
+        snprintf(hb, sizeof(hb), "{\"uptime_s\":%u}", (unsigned)s_power_uptime_s);
+        (void)voice_ble_send_event("device.heartbeat", now_timestamp_ms(), hb);
+    }
 }
 
 static esp_err_t init_power_stats(void)

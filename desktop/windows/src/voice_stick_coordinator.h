@@ -12,6 +12,7 @@
 #include "../../shared/tilt_detector.h"
 
 #include <atomic>
+#include <set>
 #include <chrono>
 #include <functional>
 #include <map>
@@ -162,6 +163,7 @@ public:
     std::function<void(std::string, int, int)> on_mouse_move;
     std::function<void(std::string, int)> on_mouse_wheel;
     std::function<void(std::string, int, double, int, std::string)> on_power_stats;
+    std::function<void(std::string)> on_heartbeat;
     std::function<void(std::string, bool)> on_mouse_mode;
     std::function<void(std::string)> on_input_gap;
     std::function<void(std::string, AudioStreamFrame)> on_audio_frame;
@@ -266,6 +268,7 @@ public:
 
     void Start();
     void Shutdown();
+    void HeartbeatWatchdogLoop();
     void UpdateConfig(AppConfig config);
     void SetSendConfirmationDuration(int duration_ms) { config_.send_confirmation_ms = duration_ms; }
     void ReconnectPairedDevices();
@@ -549,6 +552,11 @@ private:
     std::mutex firmware_mutex_;
     std::shared_ptr<std::atomic_bool> alive_{std::make_shared<std::atomic_bool>(true)};
     std::thread firmware_download_thread_;
+    std::thread heartbeat_thread_;
+    std::atomic_bool heartbeat_run_{false};
+    std::mutex heartbeat_mutex_;
+    std::map<std::string, std::uint64_t> heartbeat_last_ms_;
+    std::set<std::string> heartbeat_missing_;
     std::mutex firmware_transfer_mutex_;
     bool firmware_download_in_flight_ = false;
     bool firmware_download_cancelled_ = false;

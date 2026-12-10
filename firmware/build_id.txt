@@ -1,4 +1,4 @@
 ﻿version=0.6.44
-build_time=2026-12-10 15:08:21
-sha256=0AF9E72158CDB27522420E5A59C7576C57C87EB61E991086371BBF1E27D127BC
-note=power stats model + power.get_stats / power.stats
+build_time=2026-12-10 15:23:35
+sha256=6BA229E4B6177B63EB0C047A5F58FE347D4E8DEB3BA26001F4522AC6A9624E58
+note=device heartbeat 5s + client 15s unresponsive watchdog log

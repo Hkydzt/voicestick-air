@@ -1,5 +1,6 @@
 #include "voice_stick_coordinator.h"
 #include "mouse_udp.h"
+#include "device_history.h"
 
 #include <ctime>
 #include <fstream>
@@ -138,12 +139,34 @@ VoiceStickCoordinator::VoiceStickCoordinator(AppConfig config,
 
 VoiceStickCoordinator::~VoiceStickCoordinator() {
     alive_->store(false);
+    heartbeat_run_ = false;
+    if (heartbeat_thread_.joinable()) heartbeat_thread_.join();
     Shutdown();
     for (auto& [_, feed] : firmware_feeds_) {
         if (feed.worker.joinable()) feed.worker.join();
     }
     if (firmware_download_thread_.joinable()) {
         firmware_download_thread_.join();
+    }
+}
+
+void VoiceStickCoordinator::HeartbeatWatchdogLoop() {
+    int tick = 0;
+    while (alive_->load() && heartbeat_run_) {
+        std::this_thread::sleep_for(std::chrono::seconds(1));
+        if (!alive_->load() || !heartbeat_run_) break;
+        if (++tick < 5) continue;
+        tick = 0;
+        const std::uint64_t now = SteadyNowMs();
+        std::lock_guard lock(heartbeat_mutex_);
+        for (const auto& [device_id, last] : heartbeat_last_ms_) {
+            if (heartbeat_missing_.count(device_id) != 0) continue;
+            if (now - last > 15000) {
+                heartbeat_missing_.insert(device_id);
+                DeviceHistoryAppend(device_id, "unresponsive",
+                                    "设备无响应: 超过15秒未收到心跳(可能死机/卡住)");
+            }
+        }
     }
 }
 
@@ -172,6 +195,17 @@ void VoiceStickCoordinator::Start() {
         std::erase_if(device_imu_caps_, [&](const auto& entry) { return is_disconnected(entry.first); });
         if (shake_device_id_ && is_disconnected(*shake_device_id_)) {
             StopShakeConfirmation();
+        }
+        {
+            std::lock_guard lock(heartbeat_mutex_);
+            for (auto it = heartbeat_last_ms_.begin(); it != heartbeat_last_ms_.end();) {
+                if (is_disconnected(it->first)) {
+                    heartbeat_missing_.erase(it->first);
+                    it = heartbeat_last_ms_.erase(it);
+                } else {
+                    ++it;
+                }
+            }
         }
         ui_->SetConnectedDevices(devices);
         HandleDisconnectedCaptures();
@@ -206,6 +240,19 @@ void VoiceStickCoordinator::Start() {
     ble_->on_battery_changed = [this](std::string device_id, DeviceBatteryStatus battery) {
         if (is_shutdown_) return;
         ui_->SetDeviceBatteryStatus(device_id, battery);
+    };
+    ble_->on_heartbeat = [this](std::string device_id) {
+        if (is_shutdown_) return;
+        {
+            std::lock_guard lock(heartbeat_mutex_);
+            heartbeat_last_ms_[device_id] = SteadyNowMs();
+            if (heartbeat_missing_.erase(device_id) > 0) {
+                DeviceHistoryAppend(device_id, "heartbeat", "设备心跳恢复");
+            }
+        }
+        if (!heartbeat_run_.exchange(true)) {
+            heartbeat_thread_ = std::thread(&VoiceStickCoordinator::HeartbeatWatchdogLoop, this);
+        }
     };
     ble_->on_button_event = [this](std::string device_id, std::string button, bool is_down, std::uint32_t timestamp_ms) {
         if (is_shutdown_) return;
