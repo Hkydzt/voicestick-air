@@ -28,6 +28,8 @@ private:
                               const OutputProfile& profile,
                               const std::vector<std::string>& hotwords,
                               std::string* error) const;
+    std::string ChatOnce(const std::string& system_prompt, const std::string& user_text,
+                         std::string* error) const;
     std::string ChatCompletionsPathAndQuery(std::wstring* host, INTERNET_PORT* port, bool* secure,
                                             std::string* error) const;
     static std::string SystemPrompt(const OutputProfile& profile,
