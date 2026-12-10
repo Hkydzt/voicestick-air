@@ -531,6 +531,7 @@ private:
     std::string live_partial_raw_;
     std::string live_partial_display_;
     int live_trim_count_ = 0;
+    std::vector<std::string> live_deleted_phrases_;  /* exact phrases removed by shake */
     // After a front-button paste/cancel confirmation, delay re-arming the mic
     // briefly so the same press's firmware "single click" (talk toggle) lands
     // while the audio stream is still closed and does not start a new recording.

@@ -110,6 +110,30 @@ bool TrimLastPhrase(std::string& text) {
     return true;
 }
 
+// Remove leading/trailing whitespace and punctuation so a stored deleted phrase
+// can be matched even if the ASR punctuation later differs.
+std::string StripEdges(std::string text) {
+    std::size_t begin = 0, end = text.size();
+    while (begin < end && (text[begin] == ' ' || text[begin] == '\t' || text[begin] == '\r' || text[begin] == '\n')) ++begin;
+    while (end > begin && (text[end - 1] == ' ' || text[end - 1] == '\t' || text[end - 1] == '\r' || text[end - 1] == '\n')) --end;
+    text = text.substr(begin, end - begin);
+    // Strip trailing punctuation (ASCII and common CJK) so matching survives
+    // punctuation differences between live partial and final transcript.
+    static const std::string kPunct[] = {"。", "，", "！", "？", "；", "、", "…", ".", ",", "!", "?", ";", ":"};
+    bool stripped = true;
+    while (stripped && !text.empty()) {
+        stripped = false;
+        for (const auto& p : kPunct) {
+            if (text.size() >= p.size() && text.compare(text.size() - p.size(), p.size(), p) == 0) {
+                text.erase(text.size() - p.size());
+                stripped = true;
+                break;
+            }
+        }
+    }
+    return text;
+}
+
 } // namespace
 
 VoiceStickCoordinator::VoiceStickCoordinator(AppConfig config,
@@ -1241,9 +1265,12 @@ void VoiceStickCoordinator::HandleImuFrame(const ImuStreamFrame& frame, const st
     {
         std::lock_guard lock(live_text_mutex_);
         display = live_partial_display_;
+        const std::string before = display;
         if (!TrimLastPhrase(display)) return;
         live_partial_display_ = display;
         ++live_trim_count_;
+        const std::string removed = StripEdges(before.substr(display.size()));
+        if (!removed.empty()) live_deleted_phrases_.push_back(removed);
     }
     LogCoordinatorLine("shake trim live dev=VS-" + device_id + " remaining_bytes=" +
                        std::to_string(display.size()));
@@ -1281,7 +1308,15 @@ std::string VoiceStickCoordinator::UpdateLivePartial(const std::string& text) {
         display = live_partial_display_ + text.substr(live_partial_raw_.size());
     } else {
         display = text;
-        if (live_trim_count_ > 0) {
+        bool removed_any = false;
+        for (const auto& phrase : live_deleted_phrases_) {
+            const auto pos = display.find(phrase);
+            if (pos != std::string::npos) {
+                display.erase(pos, phrase.size());
+                removed_any = true;
+            }
+        }
+        if (!removed_any && live_trim_count_ > 0) {
             for (int i = 0; i < live_trim_count_; ++i) {
                 if (!TrimLastPhrase(display)) break;
             }
@@ -1299,8 +1334,18 @@ std::string VoiceStickCoordinator::FinalLiveText(const std::string& text) const 
         return live_partial_display_ + text.substr(live_partial_raw_.size());
     }
     std::string result = text;
-    for (int i = 0; i < live_trim_count_; ++i) {
-        if (!TrimLastPhrase(result)) break;
+    bool removed_any = false;
+    for (const auto& phrase : live_deleted_phrases_) {
+        const auto pos = result.find(phrase);
+        if (pos != std::string::npos) {
+            result.erase(pos, phrase.size());
+            removed_any = true;
+        }
+    }
+    if (!removed_any) {
+        for (int i = 0; i < live_trim_count_; ++i) {
+            if (!TrimLastPhrase(result)) break;
+        }
     }
     return result;
 }
@@ -1310,6 +1355,7 @@ void VoiceStickCoordinator::ResetLivePartial() {
     live_partial_raw_.clear();
     live_partial_display_.clear();
     live_trim_count_ = 0;
+    live_deleted_phrases_.clear();
 }
 
 void VoiceStickCoordinator::StartShakeConfirmation(const std::string& device_id,
