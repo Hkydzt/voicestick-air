@@ -105,6 +105,9 @@ private:
     HWND overlay_size_combo_ = nullptr;
     HWND mouse_sensitivity_x_combo_ = nullptr;
     HWND mouse_sensitivity_y_combo_ = nullptr;
+    HWND llm_base_edit_ = nullptr;
+    HWND llm_model_edit_ = nullptr;
+    HWND llm_key_edit_ = nullptr;
     HWND debug_audio_check_ = nullptr;
     HWND debug_dir_edit_ = nullptr;
     HFONT ui_font_ = nullptr;
@@ -113,7 +116,7 @@ private:
     std::vector<HWND> label_controls_;
 
     static constexpr int kClientWidth = 640;
-    static constexpr int kClientHeight = 460;
+    static constexpr int kClientHeight = 540;
     static constexpr UINT kIdProviderCombo = 2001;
     static constexpr UINT kIdApiKeyEdit = 2002;
     static constexpr UINT kIdHotwordsEdit = 2004;
@@ -129,6 +132,9 @@ private:
     static constexpr UINT kIdMouseSensitivityYCombo = 2018;
     static constexpr UINT kIdButtonGestures = 2016;
     static constexpr UINT kIdSuggestHotwords = 2020;
+    static constexpr UINT kIdLlmBaseUrl = 2021;
+    static constexpr UINT kIdLlmModel = 2022;
+    static constexpr UINT kIdLlmApiKey = 2023;
 };
 
 } // namespace voicestick

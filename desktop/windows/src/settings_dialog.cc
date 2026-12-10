@@ -426,6 +426,9 @@ INT_PTR SettingsDialog::HandleMessage(UINT message, WPARAM w_param, LPARAM l_par
         api_key_edit_ = nullptr;
         apply_trial_button_ = nullptr;
         hotwords_edit_ = nullptr;
+    llm_base_edit_ = nullptr;
+    llm_model_edit_ = nullptr;
+    llm_key_edit_ = nullptr;
         overlay_size_combo_ = nullptr;
         debug_audio_check_ = nullptr;
         debug_dir_edit_ = nullptr;
@@ -484,6 +487,9 @@ void SettingsDialog::DestroyControls() {
     api_key_edit_ = nullptr;
     apply_trial_button_ = nullptr;
     hotwords_edit_ = nullptr;
+    llm_base_edit_ = nullptr;
+    llm_model_edit_ = nullptr;
+    llm_key_edit_ = nullptr;
     overlay_size_combo_ = nullptr;
     debug_audio_check_ = nullptr;
     debug_dir_edit_ = nullptr;
@@ -509,6 +515,7 @@ void SettingsDialog::BuildControls() {
     const int label_w = Dp(110);
     const int ctrl_x = Dp(130);
     const int ctrl_w = Dp(kClientWidth - 170);
+    const int half = ctrl_w / 2;
     const int row_h = Dp(24);
     int y = Dp(14);
 
@@ -543,6 +550,17 @@ void SettingsDialog::BuildControls() {
     remember(CreateButton(hwnd_, L"从历史生成热词…", ctrl_x, y, Dp(160), Dp(24),
                           kIdSuggestHotwords, instance_));
     y += Dp(30);
+
+    remember_label(CreateLabel(hwnd_, L"润色模型：", Dp(10), y + Dp(3), label_w, Dp(20), instance_));
+    llm_base_edit_ = remember(CreateEdit(hwnd_, ctrl_x, y, half - Dp(4), Dp(24),
+                                         kIdLlmBaseUrl, instance_, ES_AUTOHSCROLL));
+    llm_model_edit_ = remember(CreateEdit(hwnd_, ctrl_x + half + Dp(4), y, half - Dp(4), Dp(24),
+                                          kIdLlmModel, instance_, ES_AUTOHSCROLL));
+    y += row_h + Dp(6);
+    remember_label(CreateLabel(hwnd_, L"润色 Key：", Dp(10), y + Dp(3), label_w, Dp(20), instance_));
+    llm_key_edit_ = remember(CreateEdit(hwnd_, ctrl_x, y, ctrl_w, Dp(24), kIdLlmApiKey,
+                                        instance_, ES_PASSWORD));
+    y += row_h + Dp(6);
 
     remember_label(CreateLabel(hwnd_, L"输入框大小：", Dp(10), y + Dp(3), label_w,
                                Dp(20), instance_));
@@ -606,6 +624,9 @@ void SettingsDialog::LoadConfigIntoControls() {
     SetWindowTextW(api_key_edit_, Utf16(config_.ActiveApiKey()).c_str());
 
     SetWindowTextW(hotwords_edit_, Utf16(JoinHotwords(config_.asr_hotwords)).c_str());
+    SetWindowTextW(llm_base_edit_, Utf16(config_.llm_base_url).c_str());
+    SetWindowTextW(llm_model_edit_, Utf16(config_.llm_model).c_str());
+    SetWindowTextW(llm_key_edit_, Utf16(config_.llm_api_key).c_str());
 
     SendMessageW(overlay_size_combo_, CB_SETCURSEL, static_cast<WPARAM>(config_.overlay_size), 0);
 
@@ -635,6 +656,13 @@ void SettingsDialog::SaveSettings() {
     updated.voicestick_api_key = config_.voicestick_api_key;
     updated.openai_api_key = config_.openai_api_key;
     updated.asr_hotwords = ParseHotwordList(Utf8(GetWindowText(hotwords_edit_)));
+    {
+        const auto llm_base = Utf8(GetWindowText(llm_base_edit_));
+        if (!llm_base.empty()) updated.llm_base_url = llm_base;
+        const auto llm_model = Utf8(GetWindowText(llm_model_edit_));
+        if (!llm_model.empty()) updated.llm_model = llm_model;
+        updated.llm_api_key = Utf8(GetWindowText(llm_key_edit_));
+    }
     updated.button_gestures = config_.button_gestures;
     updated.tilt_gestures = config_.tilt_gestures;
 
