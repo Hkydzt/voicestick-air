@@ -50,6 +50,7 @@ public:
 
 private:
     enum class Mode { kListening, kWorking, kCountdown, kPaused, kError, kHidden };
+    bool working_ = false;  /* spinner overlay without touching the text layer */
 
     void Show(Mode mode, const std::string& text, const std::string& output_mode = "");
     void Reposition();

@@ -492,14 +492,10 @@ void Win32App::SetStatus(const std::string& status) {
         RebuildTooltip();
         /* Show a visible hint on the PC overlay while the user waits for
          * recognition / polish, instead of leaving the listening bubble stale. */
-        if (overlay_) {
-            if (status == "处理中") {
-                /* Recognition: show text placeholder with the animated bars. */
-                overlay_->ShowPartial("正在识别…", "");
-            } else if (status == "润色中" || status == "翻译中") {
-                /* Keep the recognized text; replace the bars with a spinner. */
-                overlay_->ShowWorking();
-            }
+        if (overlay_ && (status == "润色中" || status == "翻译中")) {
+            /* Keep the recognized text exactly as-is; switch the indicator to a
+             * spinner. Do not replace the text with a placeholder. */
+            overlay_->ShowWorking();
         }
     });
 }

@@ -297,8 +297,7 @@ void OverlayWindow::ShowPartial(const std::string& text, std::string output_mode
 
 void OverlayWindow::ShowWorking() {
     if (mode_ == Mode::kHidden) return;
-    mode_ = Mode::kWorking;
-    InvalidateStaticLayer();
+    working_ = true;  /* keep text/static layer untouched; only draw spinner */
     SetTimer(hwnd_, kAnimationTimerId, kAnimationStepMs, nullptr);
     InvalidateRect(hwnd_, nullptr, FALSE);
 }
@@ -746,7 +745,7 @@ void OverlayWindow::OnTimer(UINT_PTR timer_id) {
         }
         Hide(std::move(pending_callback_));
     } else if (timer_id == kAnimationTimerId) {
-        if (mode_ == Mode::kListening || mode_ == Mode::kWorking || mode_ == Mode::kCountdown) {
+        if (working_ || mode_ == Mode::kListening || mode_ == Mode::kWorking || mode_ == Mode::kCountdown) {
             InvalidateRect(hwnd_, nullptr, FALSE);
         } else {
             KillTimer(hwnd_, kAnimationTimerId);
@@ -779,6 +778,7 @@ void OverlayWindow::Show(Mode mode, const std::string& text, const std::string& 
     SetConfirmationMode(false);
     pending_callback_ = {};
     mode_ = mode;
+    working_ = false;
     text_ = Utf16FromUtf8(text);
     output_mode_ = Utf16FromUtf8(output_mode);
     InvalidateStaticLayer();
@@ -1126,6 +1126,23 @@ void OverlayWindow::PaintText(void* bits, int width, int height) {
 void OverlayWindow::PaintIndicator(Gdiplus::Graphics& graphics, int x, int y, int size) {
     const int cx = x + size / 2;
     const int cy = y + size / 2;
+
+    if (working_) {
+        Gdiplus::Pen track_pen(Gdiplus::Color(kIndicatorTrackAlpha, kInkRgb, kInkRgb, kInkRgb), DpF(3));
+        Gdiplus::Pen arc_pen(Gdiplus::Color(kIndicatorAlpha, kInkRgb, kInkRgb, kInkRgb), DpF(3));
+        arc_pen.SetStartCap(Gdiplus::LineCapRound);
+        arc_pen.SetEndCap(Gdiplus::LineCapRound);
+        const int inset = Dp(5);
+        Gdiplus::RectF ring_rect(static_cast<Gdiplus::REAL>(x + inset),
+                                 static_cast<Gdiplus::REAL>(y + inset),
+                                 static_cast<Gdiplus::REAL>(size - inset * 2),
+                                 static_cast<Gdiplus::REAL>(size - inset * 2));
+        graphics.DrawEllipse(&track_pen, ring_rect);
+        const double elapsed = static_cast<double>(GetTickCount64() % 100000) / 1000.0;
+        const float start = -90.0f + static_cast<float>(std::fmod(elapsed * 360.0, 360.0));
+        graphics.DrawArc(&arc_pen, ring_rect, start, 90.0f);
+        return;
+    }
 
     if (mode_ == Mode::kListening) {
         const int bar_width = Dp(4);
