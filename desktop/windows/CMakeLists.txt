@@ -57,6 +57,7 @@ add_library(voicestick_core
     src/openai_realtime_protocol.cc
     src/voice_stick_coordinator.cc
     src/mouse_udp.cc
+    src/device_history.cc
 )
 
 target_include_directories(voicestick_core

@@ -1,5 +1,6 @@
 #include "win32_app.h"
 #include "ui_theme.h"
+#include "device_history.h"
 
 #include "asr_client_win.h"
 #include "ble_central_win.h"
@@ -491,6 +492,11 @@ int Win32App::Run() {
 void Win32App::SetStatus(const std::string& status) {
     DispatchToUi([this, status] {
         status_ = status;
+        if (status.find("错误") != std::string::npos || status.find("失败") != std::string::npos ||
+            status.find("超时") != std::string::npos || status.find("断开") != std::string::npos ||
+            status.find("异常") != std::string::npos) {
+            DeviceHistoryAppend("", "status", status);
+        }
         RebuildTooltip();
         /* Show a visible hint on the PC overlay while the user waits for
          * recognition / polish, instead of leaving the listening bubble stale. */
@@ -504,6 +510,17 @@ void Win32App::SetStatus(const std::string& status) {
 
 void Win32App::SetConnectedDevices(const std::vector<ConnectedDevice>& devices) {
     DispatchToUi([this, devices] {
+        const auto previous = connected_devices_;
+        for (const auto& old : previous) {
+            if (std::ranges::find(devices, old.id, &ConnectedDevice::id) == devices.end()) {
+                DeviceHistoryAppend(old.id, "disconnect", "设备连接断开/丢失");
+            }
+        }
+        for (const auto& added : devices) {
+            if (std::ranges::find(previous, added.id, &ConnectedDevice::id) == previous.end()) {
+                DeviceHistoryAppend(added.id, "connect", "设备已连接");
+            }
+        }
         connected_devices_ = devices;
         for (const auto& device : devices) reconnecting_devices_.erase(device.id);
         std::erase_if(shown_firmware_requirements_, [&devices](const std::string& device_id) {
@@ -819,6 +836,7 @@ void Win32App::ShowPasteFailure() {
 void Win32App::ShowError(const std::string& text,
                          const std::optional<std::string>& device_id,
                          std::function<void()> on_complete) {
+    DeviceHistoryAppend(device_id.value_or(""), "error", text);
     DispatchToUi([this, text, device_id, on_complete = std::move(on_complete)]() mutable {
         ApplyOverlayStyle(device_id);
         if (overlay_) overlay_->ShowError(text, std::move(on_complete));

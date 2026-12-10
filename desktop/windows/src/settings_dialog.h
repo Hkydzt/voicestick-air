@@ -139,6 +139,7 @@ private:
     static constexpr UINT kIdLlmModel = 2022;
     static constexpr UINT kIdLlmApiKey = 2023;
     static constexpr UINT kIdRefineLangCombo = 2026;
+    static constexpr UINT kIdViewDeviceLog = 2027;
     static constexpr UINT kIdUiFontCombo = 2024;
     static constexpr UINT kIdUiFontSizeCombo = 2025;
 };

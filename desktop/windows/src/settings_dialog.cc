@@ -1,5 +1,6 @@
 #include "settings_dialog.h"
 #include "api_key_edit.h"
+#include "device_history.h"
 #include "dpi_util.h"
 #include "voice_stick_cloud_api_win.h"
 
@@ -378,6 +379,14 @@ INT_PTR SettingsDialog::HandleMessage(UINT message, WPARAM w_param, LPARAM l_par
         case kIdSuggestHotwords:
             SuggestHotwordsFromHistory(hotwords_edit_);
             return TRUE;
+        case kIdViewDeviceLog: {
+            std::error_code ec;
+            std::filesystem::create_directories(AppConfig::ConfigDirectory(), ec);
+            const std::string path = DeviceHistoryPathUtf8();
+            ShellExecuteW(hwnd_, L"open", L"notepad.exe", Utf16(path).c_str(), nullptr,
+                          SW_SHOWNORMAL);
+            return TRUE;
+        }
         case kIdOpenConfigFolder: {
             const auto path = AppConfig::ConfigDirectory();
             std::error_code error;
@@ -561,8 +570,10 @@ void SettingsDialog::BuildControls() {
     remember_label(CreateLeftLabel(hwnd_, L"热词之间用空格或逗号分隔。",
                                    ctrl_x, y, ctrl_w, Dp(16), instance_));
     y += Dp(18);
-    remember(CreateButton(hwnd_, L"从历史生成热词…", ctrl_x, y, Dp(160), Dp(24),
+    remember(CreateButton(hwnd_, L"从历史生成热词…", ctrl_x, y, Dp(150), Dp(24),
                           kIdSuggestHotwords, instance_));
+    remember(CreateButton(hwnd_, L"查看设备日志…", ctrl_x + Dp(160), y, Dp(140), Dp(24),
+                          kIdViewDeviceLog, instance_));
     y += Dp(30);
 
     remember_label(CreateLabel(hwnd_, L"润色模型：", Dp(10), y + Dp(3), label_w, Dp(20), instance_));
