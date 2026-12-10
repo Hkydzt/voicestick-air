@@ -2520,30 +2520,52 @@ static void app_event_task(void *arg)
             update_battery_status();
             break;
         case APP_EVENT_INACTIVITY_TIMEOUT:
-            if (!s_audio_stream.capturing && !s_imu_stream.active && !s_ota_updating) {
-                if (!s_display_dimmed && !s_screen_off) {
-                    esp_err_t err = ui_status_set_brightness(DISPLAY_DIM_BRIGHTNESS);
-                    if (err == ESP_OK) {
-                        s_display_dimmed = true;
-                        ui_status_set_idle_dimmed(true);
-                        set_screen_stage(1);
-                        if (s_screen_off_timer) {
-                            (void)esp_timer_stop(s_screen_off_timer);
-                            (void)esp_timer_start_once(s_screen_off_timer, SCREEN_OFF_TIMEOUT_US);
-                        }
-                        ESP_LOGI(TAG, "display dimmed after inactivity");
+            if (s_audio_stream.capturing || s_imu_stream.active || s_ota_updating) {
+                /* Busy: never drop the timeout -- retry shortly after it clears. */
+                if (s_inactivity_timer) {
+                    (void)esp_timer_stop(s_inactivity_timer);
+                    (void)esp_timer_start_once(s_inactivity_timer, 3 * 1000 * 1000ULL);
+                }
+                break;
+            }
+            if (!s_display_dimmed && !s_screen_off) {
+                esp_err_t err = ui_status_set_brightness(DISPLAY_DIM_BRIGHTNESS);
+                if (err == ESP_OK) {
+                    s_display_dimmed = true;
+                    ui_status_set_idle_dimmed(true);
+                    set_screen_stage(1);
+                    if (s_screen_off_timer) {
+                        (void)esp_timer_stop(s_screen_off_timer);
+                        (void)esp_timer_start_once(s_screen_off_timer, SCREEN_OFF_TIMEOUT_US);
                     }
+                    ESP_LOGI(TAG, "display dimmed after inactivity");
+                }
+            } else if (s_display_dimmed && !s_screen_off) {
+                /* Already dimmed but the off timer may have been lost: re-arm it. */
+                if (s_screen_off_timer) {
+                    (void)esp_timer_stop(s_screen_off_timer);
+                    (void)esp_timer_start_once(s_screen_off_timer, SCREEN_OFF_TIMEOUT_US);
                 }
             }
             break;
         case APP_EVENT_SCREEN_OFF:
-            if (s_display_dimmed && !s_screen_off &&
-                !s_audio_stream.capturing && !s_imu_stream.active && !s_ota_updating) {
+            if (s_display_dimmed && !s_screen_off) {
+                if (s_audio_stream.capturing || s_imu_stream.active || s_ota_updating) {
+                    /* Busy: re-arm the off timer instead of giving up forever. */
+                    if (s_screen_off_timer) {
+                        (void)esp_timer_stop(s_screen_off_timer);
+                        (void)esp_timer_start_once(s_screen_off_timer, 3 * 1000 * 1000ULL);
+                    }
+                    break;
+                }
                 if (ui_status_set_brightness(0) == ESP_OK) {
                     s_screen_off = true;
                     set_screen_stage(2);
                     ui_status_set_screen_asleep(true);
                     ESP_LOGI(TAG, "screen off (backlight 0) after extended inactivity");
+                } else if (s_screen_off_timer) {
+                    (void)esp_timer_stop(s_screen_off_timer);
+                    (void)esp_timer_start_once(s_screen_off_timer, 3 * 1000 * 1000ULL);
                 }
             }
             break;
