@@ -152,8 +152,8 @@ private:
     static constexpr int kMultilineGap = 4;
     static constexpr int kDraftLineSpacing = 22; // Twentieths of a line.
     static constexpr int kOutputModeFontSize = 10;
-    static constexpr int kConfirmationFooterHeight = 50;
-    static constexpr int kPasteFailureFooterHeight = 68;
+    static constexpr int kConfirmationFooterHeight = 34;
+    static constexpr int kPasteFailureFooterHeight = 54;
     static constexpr BYTE kBackgroundAlpha = 242;
     static constexpr BYTE kInkRgb = 0;
     static constexpr BYTE kTextAlpha = 173;

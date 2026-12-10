@@ -36,8 +36,8 @@ constexpr wchar_t kSendTitle[] = L"发送 [主键]";
 constexpr wchar_t kRetryTitle[] = L"粘贴到这里";
 constexpr wchar_t kCancelSideTitle[] = L"取消 [长按主键]";
 constexpr wchar_t kShakeHintTitle[] = L"摇一摇：删除上一句";
-constexpr int kConfirmationMargin = 24;
-constexpr int kConfirmationButtonGap = 10;
+constexpr int kConfirmationMargin = 16;
+constexpr int kConfirmationButtonGap = 8;
 constexpr COLORREF kConfirmationTextColor = RGB(235, 238, 243);
 
 void SetDraftTextColor(HWND edit, WPARAM scope) {
@@ -502,8 +502,8 @@ void OverlayWindow::SetConfirmationFonts() {
     };
     set_font(draft_font_, kTextFontSize, FW_NORMAL, ANTIALIASED_QUALITY, draft_edit_);
     if (draft_edit_) SetDraftTextColor(draft_edit_, SCF_ALL);
-    set_font(action_font_, 20, FW_MEDIUM, CLEARTYPE_QUALITY, cancel_button_, send_button_);
-    set_font(status_font_, 14, FW_MEDIUM, CLEARTYPE_QUALITY, confirmation_status_);
+    set_font(action_font_, 16, FW_MEDIUM, CLEARTYPE_QUALITY, cancel_button_, send_button_);
+    set_font(status_font_, 11, FW_MEDIUM, CLEARTYPE_QUALITY, confirmation_status_);
 }
 
 int OverlayWindow::ConfirmationButtonWidth(std::wstring_view title) {
@@ -528,11 +528,11 @@ void OverlayWindow::LayoutConfirmationControls() {
     const int shadow = Dp(kShadowPadding);
     const int body_width = target_window_width_ - shadow * 2;
     const int preview_height = target_window_height_ - shadow * 2;
-    const int footer = Dp(retrying_paste_ || show_shake_hint_ ? kPasteFailureFooterHeight
-                                                              : kConfirmationFooterHeight);
+    const bool retrying = retrying_paste_;
+    const int footer = Dp(retrying ? kPasteFailureFooterHeight : kConfirmationFooterHeight);
     const int text_left = Dp(kHorizontalPadding) + Dp(kIndicatorSize) + Dp(kContentSpacing);
     const int vertical_padding = Dp(kVerticalPadding);
-    const int button_height = Dp(38);
+    const int button_height = Dp(24);
     const int margin = Dp(kConfirmationMargin);
     const int gap = Dp(kConfirmationButtonGap);
     SendMessageW(draft_edit_, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, 0);
@@ -563,7 +563,11 @@ void OverlayWindow::LayoutConfirmationControls() {
         std::max(preview_height, draft_height + vertical_padding * 2));
     const int control_top = std::max(vertical_padding, (body_height - draft_height) / 2);
     const int height = body_height + footer;
-    const int button_top = height - button_height - Dp(8);
+    const int buttons_left = right - send_width - gap - cancel_width;
+    /* Normal confirm: single-row footer (hint left, buttons right). Paste-failure:
+     * keep a two-line footer so the longer message fits. */
+    const int button_top = retrying ? (height - button_height - Dp(2))
+                                    : (body_height + (footer - button_height) / 2);
     const int x = target_window_x_ + shadow - VisualOffsetX(width, body_width);
     const auto work_area = GetWorkAreaForWindow(parent_ ? parent_ : hwnd_);
     const int y = std::max(static_cast<int>(work_area.top) + ScalePx(kPositionMargin, dpi_),
@@ -572,8 +576,12 @@ void OverlayWindow::LayoutConfirmationControls() {
     SetSurfaceBounds(x, y, width, height);
     MoveWindow(draft_edit_, text_left - editor_extra, control_top, editor_width,
                body_height - control_top - vertical_padding, TRUE);
-    MoveWindow(confirmation_status_, Dp(24), body_height, width - Dp(48), Dp(19), TRUE);
-    MoveWindow(cancel_button_, right - send_width - gap - cancel_width, button_top,
+    const int status_y = retrying ? (body_height + Dp(1))
+                                  : (button_top + (button_height - Dp(13)) / 2);
+    const int status_w = retrying ? (width - Dp(40))
+                                  : std::max(0, buttons_left - Dp(28));
+    MoveWindow(confirmation_status_, Dp(20), status_y, status_w, Dp(13), TRUE);
+    MoveWindow(cancel_button_, buttons_left, button_top,
                cancel_width, button_height, TRUE);
     MoveWindow(send_button_, right - send_width, button_top, send_width, button_height, TRUE);
     ShowWindow(confirmation_status_, retrying_paste_ || show_shake_hint_ ? SW_SHOWNA : SW_HIDE);
