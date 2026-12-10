@@ -299,6 +299,7 @@ void OverlayWindow::ShowPartial(const std::string& text, std::string output_mode
 
 void OverlayWindow::ShowWorking() {
     if (mode_ == Mode::kHidden) return;
+    if (!working_) StartFade(90);  /* gentle fade-in between states */
     working_ = true;  /* keep text/static layer untouched; only draw spinner */
     SetTimer(hwnd_, kAnimationTimerId, kAnimationStepMs, nullptr);
     InvalidateRect(hwnd_, nullptr, FALSE);
@@ -694,6 +695,19 @@ void OverlayWindow::ShowError(const std::string& text, std::function<void()> on_
     SetTimer(hwnd_, kAutoHideTimerId, 2000, nullptr);
 }
 
+void OverlayWindow::ApplyLayeredAlpha() {
+    if (!hwnd_) return;
+    SetLayeredWindowAttributes(hwnd_, RGB(0, 0, 0), static_cast<BYTE>(layered_alpha_),
+                               LWA_ALPHA | LWA_COLORKEY);
+}
+
+void OverlayWindow::StartFade(int from_alpha) {
+    layered_alpha_ = from_alpha;
+    alpha_animating_ = true;
+    ApplyLayeredAlpha();
+    SetTimer(hwnd_, kAnimationTimerId, kAnimationStepMs, nullptr);
+}
+
 void OverlayWindow::ReloadThemeFont() {
     InvalidateStaticLayer();
     if (mode_ != Mode::kHidden) Reposition();
@@ -754,6 +768,15 @@ void OverlayWindow::OnTimer(UINT_PTR timer_id) {
         }
         Hide(std::move(pending_callback_));
     } else if (timer_id == kAnimationTimerId) {
+        if (alpha_animating_) {
+            const int target = kBackgroundAlpha;
+            layered_alpha_ += (target - layered_alpha_) / 3 + 1;
+            if (layered_alpha_ >= target) {
+                layered_alpha_ = target;
+                alpha_animating_ = false;
+            }
+            ApplyLayeredAlpha();
+        }
         if (working_ || mode_ == Mode::kListening || mode_ == Mode::kWorking || mode_ == Mode::kCountdown) {
             InvalidateRect(hwnd_, nullptr, FALSE);
         } else {
@@ -786,6 +809,8 @@ void OverlayWindow::Show(Mode mode, const std::string& text, const std::string& 
     KillTimer(hwnd_, kAutoHideTimerId);
     SetConfirmationMode(false);
     pending_callback_ = {};
+    const Mode previous_mode = mode_;
+    const bool mode_changed = (previous_mode != mode);
     mode_ = mode;
     working_ = false;
     text_ = Utf16FromUtf8(text);
@@ -798,7 +823,9 @@ void OverlayWindow::Show(Mode mode, const std::string& text, const std::string& 
     } else {
         KillTimer(hwnd_, kAnimationTimerId);
     }
-
+    if (mode_changed) {
+        StartFade(previous_mode == Mode::kHidden ? 0 : 90);
+    }
 }
 
 void OverlayWindow::Reposition() {

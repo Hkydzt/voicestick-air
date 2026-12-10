@@ -3,8 +3,6 @@
 #include <Windows.h>
 #include <ShellScalingApi.h>
 
-#include "ui_theme.h"
-
 #pragma comment(lib, "Shcore.lib")
 
 namespace voicestick {
@@ -48,11 +46,7 @@ inline HFONT CreateUiFont(UINT dpi) {
     // The UI is localized to Simplified Chinese; keep the system size and weight
     // but use a font that covers the Chinese glyphs consistently on Windows 10/11.
     auto make_font = [](NONCLIENTMETRICSW& m) -> HFONT {
-        lstrcpynW(m.lfMessageFont.lfFaceName, UiFontFamily().c_str(), LF_FACESIZE);
-        const int scale = UiFontScalePercent();
-        if (scale != 100) {
-            m.lfMessageFont.lfHeight = MulDiv(m.lfMessageFont.lfHeight, scale, 100);
-        }
+        lstrcpynW(m.lfMessageFont.lfFaceName, L"Microsoft YaHei UI", LF_FACESIZE);
         return CreateFontIndirectW(&m.lfMessageFont);
     };
     if (SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(metrics), &metrics, 0, dpi)) {

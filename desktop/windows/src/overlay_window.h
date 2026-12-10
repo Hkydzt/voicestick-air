@@ -52,6 +52,8 @@ public:
 private:
     enum class Mode { kListening, kWorking, kCountdown, kPaused, kError, kHidden };
     bool working_ = false;  /* spinner overlay without touching the text layer */
+    int layered_alpha_ = 242;
+    bool alpha_animating_ = false;
 
     void Show(Mode mode, const std::string& text, const std::string& output_mode = "");
     void Reposition();
@@ -69,6 +71,8 @@ private:
     void PaintShadow(Gdiplus::Graphics& graphics, const Gdiplus::RectF& bounds);
     void PaintText(void* bits, int width, int height);
     void PaintIndicator(Gdiplus::Graphics& graphics, int x, int y, int size);
+    void ApplyLayeredAlpha();
+    void StartFade(int from_alpha);
 
     bool CreateConfirmationControls();
     void SetConfirmationFonts();

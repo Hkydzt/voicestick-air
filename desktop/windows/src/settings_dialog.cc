@@ -584,7 +584,7 @@ void SettingsDialog::BuildControls() {
     }
     y += row_h + Dp(6);
 
-    remember_label(CreateLabel(hwnd_, L"界面字体：", Dp(10), y + Dp(3), label_w, Dp(20), instance_));
+    remember_label(CreateLabel(hwnd_, L"悬浮窗字体：", Dp(10), y + Dp(3), label_w, Dp(20), instance_));
     ui_font_combo_ = remember(CreateCombo(hwnd_, ctrl_x, y, half - Dp(4), Dp(200),
                                           kIdUiFontCombo, instance_));
     ui_font_size_combo_ = remember(CreateCombo(hwnd_, ctrl_x + half + Dp(4), y, half - Dp(4),
