@@ -456,15 +456,10 @@ void VoiceStickCoordinator::UpdateConfig(AppConfig config) {
         ble_->UpdatePairedDeviceIds(paired_device_ids_);
         CheckFirmwareUpdates();
     }
-    // Keep the IMU stream alive while tilt control is enabled (idle only), and
-    // release it when turned off, so toggling takes effect without a reconnect.
-    if (config_.tilt_gestures.enabled) {
-        if (session_state_ == SessionState::kReady) {
-            for (const auto& device_id : ble_->ConnectedReadyDeviceIds()) {
-                StartShakeConfirmation(device_id);
-            }
-        }
-    } else if (session_state_ == SessionState::kReady) {
+    // Tilt gestures are detected on the firmware; the client must NOT keep an IMU
+    // stream open just for tilt, otherwise the device stays "busy" forever (no
+    // screen timeout) and wastes power. Only stop any leftover stream.
+    if (!config_.tilt_gestures.enabled && session_state_ == SessionState::kReady) {
         StopShakeConfirmation();
     }
 }
@@ -849,7 +844,6 @@ void VoiceStickCoordinator::RestoreVoiceMode(const std::string& device_id) {
     }
     ble_->StartAudioIn(device_id, config_.interaction_mode);
     SendDisplayState("ready", "", device_id);
-    if (config_.tilt_gestures.enabled) StartShakeConfirmation(device_id);
 }
 
 bool VoiceStickCoordinator::CanUseDeviceInput(const std::string& device_id) {
@@ -2412,7 +2406,6 @@ void VoiceStickCoordinator::EnterReady(std::string_view reason, bool hide_overla
             ble_->StartAudioIn(*previous_device, config_.interaction_mode);
         }
     }
-    if (config_.tilt_gestures.enabled && previous_device) StartShakeConfirmation(*previous_device);
     SendDisplayState("ready", "", previous_device);
     if (hide_overlay) ui_->HideOverlay();
     active_device_id_.reset();
