@@ -777,7 +777,8 @@ void OverlayWindow::OnTimer(UINT_PTR timer_id) {
             }
             ApplyLayeredAlpha();
         }
-        if (working_ || mode_ == Mode::kListening || mode_ == Mode::kWorking || mode_ == Mode::kCountdown) {
+        if (working_ || mode_ == Mode::kListening || mode_ == Mode::kWorking ||
+            mode_ == Mode::kPaused || mode_ == Mode::kCountdown) {
             InvalidateRect(hwnd_, nullptr, FALSE);
         } else {
             KillTimer(hwnd_, kAnimationTimerId);
@@ -818,7 +819,8 @@ void OverlayWindow::Show(Mode mode, const std::string& text, const std::string& 
     InvalidateStaticLayer();
     Reposition();
 
-    if (mode == Mode::kListening || mode == Mode::kWorking || mode == Mode::kCountdown) {
+    if (mode == Mode::kListening || mode == Mode::kWorking || mode == Mode::kPaused ||
+        mode == Mode::kCountdown) {
         SetTimer(hwnd_, kAnimationTimerId, kAnimationStepMs, nullptr);
     } else {
         KillTimer(hwnd_, kAnimationTimerId);
@@ -1231,7 +1233,23 @@ void OverlayWindow::PaintIndicator(Gdiplus::Graphics& graphics, int x, int y, in
         const double elapsed = static_cast<double>(GetTickCount64() % 100000) / 1000.0;
         const float start = -90.0f + static_cast<float>(std::fmod(elapsed * 360.0, 360.0));
         graphics.DrawArc(&arc_pen, ring_rect, start, 90.0f);
-    } else if (mode_ == Mode::kCountdown || mode_ == Mode::kPaused) {
+    } else if (mode_ == Mode::kPaused) {
+        /* Waiting for user confirm: keep an indeterminate spinning ring so it
+         * never looks stuck. */
+        Gdiplus::Pen track_pen(Gdiplus::Color(track_a, ar, ag, ab), DpF(3));
+        Gdiplus::Pen arc_pen(Gdiplus::Color(main_a, ar, ag, ab), DpF(3));
+        arc_pen.SetStartCap(Gdiplus::LineCapRound);
+        arc_pen.SetEndCap(Gdiplus::LineCapRound);
+        const int inset = Dp(5);
+        Gdiplus::RectF ring_rect(static_cast<Gdiplus::REAL>(x + inset),
+                                 static_cast<Gdiplus::REAL>(y + inset),
+                                 static_cast<Gdiplus::REAL>(size - inset * 2),
+                                 static_cast<Gdiplus::REAL>(size - inset * 2));
+        graphics.DrawEllipse(&track_pen, ring_rect);
+        const double elapsed = static_cast<double>(GetTickCount64() % 100000) / 1000.0;
+        const float start = -90.0f + static_cast<float>(std::fmod(elapsed * 360.0, 360.0));
+        graphics.DrawArc(&arc_pen, ring_rect, start, 100.0f);
+    } else if (mode_ == Mode::kCountdown) {
         Gdiplus::Pen track_pen(Gdiplus::Color(track_a, ar, ag, ab), DpF(3));
         Gdiplus::Pen ring_pen(Gdiplus::Color(main_a, ar, ag, ab), DpF(3));
         ring_pen.SetStartCap(Gdiplus::LineCapRound);
@@ -1246,7 +1264,7 @@ void OverlayWindow::PaintIndicator(Gdiplus::Graphics& graphics, int x, int y, in
         const ULONGLONG elapsed_ms = countdown_started_at_ms_ == 0
             ? 0
             : GetTickCount64() - countdown_started_at_ms_;
-        const float remaining = mode_ == Mode::kPaused ? paused_countdown_progress_ : std::clamp(
+        const float remaining = std::clamp(
             1.0f - static_cast<float>(elapsed_ms) / static_cast<float>(countdown_duration_ms_), 0.0f, 1.0f);
         if (remaining > 0.0f) {
             graphics.DrawArc(&ring_pen, ring_rect, -90.0f, -360.0f * remaining);
