@@ -73,7 +73,22 @@ std::string LLMTranslationClient::TransformSync(const std::string& text,
         /* Stage 2: rewrite conditioned on the intent, removing all repetition. */
         const std::string user2 =
             "Intent and key points:\n" + intent + "\n\nRaw transcript:\n" + text;
-        return ChatOnce(SystemPrompt(profile, hotwords), user2, error);
+        std::string sys2 = SystemPrompt(profile, hotwords);
+        const std::string& lang = config_.refine_language;
+        if (lang == "zh") {
+            sys2 += "\n\nOutput language: Simplified Chinese (简体中文). Do not output English.";
+        } else if (lang == "zh-Hant") {
+            sys2 += "\n\nOutput language: Traditional Chinese (繁體中文).";
+        } else if (lang == "en") {
+            sys2 += "\n\nOutput language: English.";
+        } else if (lang == "ja") {
+            sys2 += "\n\nOutput language: Japanese (日本語).";
+        } else if (lang == "ko") {
+            sys2 += "\n\nOutput language: Korean (한국어).";
+        } else {
+            sys2 += "\n\nOutput language: keep the SAME language as the raw transcript; do NOT translate.";
+        }
+        return ChatOnce(sys2, user2, error);
     }
     return ChatOnce(SystemPrompt(profile, hotwords), text, error);
 }

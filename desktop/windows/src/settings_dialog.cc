@@ -256,6 +256,10 @@ constexpr const wchar_t* kUiFontChoices[] = {
     L"Microsoft YaHei UI", L"微软雅黑", L"等线", L"宋体", L"Segoe UI", L"Arial"};
 constexpr int kUiFontScaleChoices[] = {80, 90, 100, 110, 120, 130, 150};
 
+constexpr const wchar_t* kRefineLangLabels[] = {
+    L"跟随原文", L"简体中文", L"English", L"繁體中文", L"日本語", L"한국어"};
+constexpr const char* kRefineLangCodes[] = {"auto", "zh", "en", "zh-Hant", "ja", "ko"};
+
 constexpr ButtonAction kButtonActions[] = {
     ButtonAction::kNone,
     ButtonAction::kCancelRestore,
@@ -433,6 +437,7 @@ INT_PTR SettingsDialog::HandleMessage(UINT message, WPARAM w_param, LPARAM l_par
     llm_base_edit_ = nullptr;
     llm_model_edit_ = nullptr;
     llm_key_edit_ = nullptr;
+    refine_lang_combo_ = nullptr;
     ui_font_combo_ = nullptr;
     ui_font_size_combo_ = nullptr;
         overlay_size_combo_ = nullptr;
@@ -496,6 +501,7 @@ void SettingsDialog::DestroyControls() {
     llm_base_edit_ = nullptr;
     llm_model_edit_ = nullptr;
     llm_key_edit_ = nullptr;
+    refine_lang_combo_ = nullptr;
     ui_font_combo_ = nullptr;
     ui_font_size_combo_ = nullptr;
     overlay_size_combo_ = nullptr;
@@ -568,6 +574,14 @@ void SettingsDialog::BuildControls() {
     remember_label(CreateLabel(hwnd_, L"润色 Key：", Dp(10), y + Dp(3), label_w, Dp(20), instance_));
     llm_key_edit_ = remember(CreateEdit(hwnd_, ctrl_x, y, ctrl_w, Dp(24), kIdLlmApiKey,
                                         instance_, ES_PASSWORD));
+    y += row_h + Dp(6);
+
+    remember_label(CreateLabel(hwnd_, L"润色语言：", Dp(10), y + Dp(3), label_w, Dp(20), instance_));
+    refine_lang_combo_ = remember(CreateCombo(hwnd_, ctrl_x, y, half - Dp(4), Dp(200),
+                                              kIdRefineLangCombo, instance_));
+    for (const wchar_t* label : kRefineLangLabels) {
+        SendMessageW(refine_lang_combo_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label));
+    }
     y += row_h + Dp(6);
 
     remember_label(CreateLabel(hwnd_, L"界面字体：", Dp(10), y + Dp(3), label_w, Dp(20), instance_));
@@ -654,6 +668,11 @@ void SettingsDialog::LoadConfigIntoControls() {
         for (int i = 0; i < static_cast<int>(std::size(kUiFontChoices)); ++i) {
             if (Utf8(std::wstring(kUiFontChoices[i])) == config_.ui_font_family) { fsel = i; break; }
         }
+        int lsel = 0;
+        for (int i = 0; i < static_cast<int>(std::size(kRefineLangCodes)); ++i) {
+            if (config_.refine_language == kRefineLangCodes[i]) { lsel = i; break; }
+        }
+        SendMessageW(refine_lang_combo_, CB_SETCURSEL, static_cast<WPARAM>(lsel), 0);
         SendMessageW(ui_font_combo_, CB_SETCURSEL, static_cast<WPARAM>(fsel), 0);
         int ssel = 2;
         for (int i = 0; i < static_cast<int>(std::size(kUiFontScaleChoices)); ++i) {
@@ -701,6 +720,10 @@ void SettingsDialog::SaveSettings() {
         const auto fsel = SendMessageW(ui_font_combo_, CB_GETCURSEL, 0, 0);
         if (fsel >= 0 && fsel < static_cast<LPARAM>(std::size(kUiFontChoices))) {
             updated.ui_font_family = Utf8(std::wstring(kUiFontChoices[fsel]));
+        }
+        const auto lsel = SendMessageW(refine_lang_combo_, CB_GETCURSEL, 0, 0);
+        if (lsel >= 0 && lsel < static_cast<LPARAM>(std::size(kRefineLangCodes))) {
+            updated.refine_language = kRefineLangCodes[lsel];
         }
         const auto ssel = SendMessageW(ui_font_size_combo_, CB_GETCURSEL, 0, 0);
         if (ssel >= 0 && ssel < static_cast<LPARAM>(std::size(kUiFontScaleChoices))) {
