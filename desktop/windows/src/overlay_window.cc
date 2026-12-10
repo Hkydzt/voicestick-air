@@ -1024,9 +1024,29 @@ void OverlayWindow::BuildStaticLayer(int width, int height) {
                                    static_cast<std::size_t>(height) * 4;
     static_layer_bits_.assign(byte_count, 0);
     const auto color = BackgroundColor();
-    const DWORD pixel = 0xff000000 | (static_cast<DWORD>(GetRValue(color)) << 16) |
-                        (static_cast<DWORD>(GetGValue(color)) << 8) | GetBValue(color);
-    std::fill_n(static_cast<DWORD*>(frame_bits_), byte_count / sizeof(DWORD), pixel);
+    /* Outside the card stays transparent (black = layered color key). */
+    std::fill_n(static_cast<DWORD*>(frame_bits_), byte_count / sizeof(DWORD), 0u);
+    const int sp = Dp(kShadowPadding);
+    {
+        Gdiplus::Graphics g(frame_dc_);
+        g.SetPageUnit(Gdiplus::UnitPixel);
+        g.SetCompositingQuality(Gdiplus::CompositingQualityHighQuality);
+        g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+        g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHighQuality);
+        Gdiplus::RectF card(static_cast<Gdiplus::REAL>(sp) + 0.5f,
+                            static_cast<Gdiplus::REAL>(sp) + 0.5f,
+                            static_cast<Gdiplus::REAL>(width - 2 * sp - 1),
+                            static_cast<Gdiplus::REAL>(height - 2 * sp - 1));
+        Gdiplus::GraphicsPath path;
+        AddRoundedRect(path, card, DpF(kCornerRadius));
+        Gdiplus::SolidBrush brush(Gdiplus::Color(255, GetRValue(color), GetGValue(color),
+                                                 GetBValue(color)));
+        g.FillPath(&brush, &path);
+        if (!confirmation_active_) {
+            Gdiplus::Pen border(Gdiplus::Color(255, 46, 54, 68), DpF(1));
+            g.DrawPath(&border, &path);
+        }
+    }
     PaintText(frame_bits_, width, height);
     std::memcpy(static_layer_bits_.data(), frame_bits_, byte_count);
     static_layer_dirty_ = false;
@@ -1050,6 +1070,9 @@ void OverlayWindow::PaintShadow(Gdiplus::Graphics& graphics, const Gdiplus::Rect
 }
 
 COLORREF OverlayWindow::BackgroundColor() const {
+    if (!confirmation_active_) {
+        return RGB(27, 31, 39);  /* dark glass bubble */
+    }
     switch (theme_color_) {
     case OverlayThemeColor::kPink: return RGB(255, 214, 230);
     case OverlayThemeColor::kGreen: return RGB(214, 242, 214);
@@ -1094,8 +1117,9 @@ void OverlayWindow::PaintText(void* bits, int width, int height) {
     const D2D1_RECT_F text_clip = D2D1::RectF(0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height));
     render_target.target->BeginDraw();
     render_target.target->PushAxisAlignedClip(text_clip, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+    const bool dark = !confirmation_active_;
     DrawTextLayout(render_target.target.Get(), text_layout.Get(), text_x, block_y,
-                   kTextAlpha, kInkRgb);
+                   dark ? 240 : kTextAlpha, dark ? 243 : kInkRgb);
     if (!output_mode_.empty()) {
         auto format = CreateTextFormat(DpF(kOutputModeFontSize));
         if (format) {
@@ -1111,7 +1135,8 @@ void OverlayWindow::PaintText(void* bits, int width, int height) {
             DWRITE_TEXT_METRICS metrics{};
             if (label && SUCCEEDED(label->GetMetrics(&metrics))) {
                 DrawTextLayout(render_target.target.Get(), label.Get(), left,
-                               text_clip.bottom - DpF(11) - metrics.height, kOutputModeAlpha, kInkRgb);
+                               text_clip.bottom - DpF(11) - metrics.height,
+                               dark ? 150 : kOutputModeAlpha, dark ? 210 : kInkRgb);
             }
         }
     }
@@ -1126,10 +1151,16 @@ void OverlayWindow::PaintText(void* bits, int width, int height) {
 void OverlayWindow::PaintIndicator(Gdiplus::Graphics& graphics, int x, int y, int size) {
     const int cx = x + size / 2;
     const int cy = y + size / 2;
+    const bool dark = !confirmation_active_;
+    const BYTE ar = dark ? 56 : kInkRgb;
+    const BYTE ag = dark ? 189 : kInkRgb;
+    const BYTE ab = dark ? 248 : kInkRgb;
+    const BYTE main_a = dark ? 235 : static_cast<BYTE>(87);
+    const BYTE track_a = dark ? 70 : static_cast<BYTE>(45);
 
     if (working_) {
-        Gdiplus::Pen track_pen(Gdiplus::Color(kIndicatorTrackAlpha, kInkRgb, kInkRgb, kInkRgb), DpF(3));
-        Gdiplus::Pen arc_pen(Gdiplus::Color(kIndicatorAlpha, kInkRgb, kInkRgb, kInkRgb), DpF(3));
+        Gdiplus::Pen track_pen(Gdiplus::Color(track_a, ar, ag, ab), DpF(3));
+        Gdiplus::Pen arc_pen(Gdiplus::Color(main_a, ar, ag, ab), DpF(3));
         arc_pen.SetStartCap(Gdiplus::LineCapRound);
         arc_pen.SetEndCap(Gdiplus::LineCapRound);
         const int inset = Dp(5);
@@ -1152,7 +1183,7 @@ void OverlayWindow::PaintIndicator(Gdiplus::Graphics& graphics, int x, int y, in
         int start_x = cx - total_w / 2;
         const double elapsed = static_cast<double>(GetTickCount64() % 100000) / 1000.0;
 
-        Gdiplus::SolidBrush bar_brush(Gdiplus::Color(kIndicatorAlpha, kInkRgb, kInkRgb, kInkRgb));
+        Gdiplus::SolidBrush bar_brush(Gdiplus::Color(main_a, ar, ag, ab));
         for (int i = 0; i < num_bars; ++i) {
             const double phase = elapsed * 5.5 + i * 0.85;
             const int bar_h = Dp(9) + static_cast<int>(Dp(10) * (0.5 + 0.5 * std::sin(phase)));
@@ -1161,8 +1192,8 @@ void OverlayWindow::PaintIndicator(Gdiplus::Graphics& graphics, int x, int y, in
             graphics.FillRectangle(&bar_brush, bx, by, bar_width, bar_h);
         }
     } else if (mode_ == Mode::kWorking) {
-        Gdiplus::Pen track_pen(Gdiplus::Color(kIndicatorTrackAlpha, kInkRgb, kInkRgb, kInkRgb), DpF(3));
-        Gdiplus::Pen arc_pen(Gdiplus::Color(kIndicatorAlpha, kInkRgb, kInkRgb, kInkRgb), DpF(3));
+        Gdiplus::Pen track_pen(Gdiplus::Color(track_a, ar, ag, ab), DpF(3));
+        Gdiplus::Pen arc_pen(Gdiplus::Color(main_a, ar, ag, ab), DpF(3));
         arc_pen.SetStartCap(Gdiplus::LineCapRound);
         arc_pen.SetEndCap(Gdiplus::LineCapRound);
         const int inset = Dp(5);
@@ -1175,9 +1206,8 @@ void OverlayWindow::PaintIndicator(Gdiplus::Graphics& graphics, int x, int y, in
         const float start = -90.0f + static_cast<float>(std::fmod(elapsed * 360.0, 360.0));
         graphics.DrawArc(&arc_pen, ring_rect, start, 90.0f);
     } else if (mode_ == Mode::kCountdown || mode_ == Mode::kPaused) {
-        Gdiplus::Pen track_pen(Gdiplus::Color(kIndicatorTrackAlpha, kInkRgb,
-                                              kInkRgb, kInkRgb), DpF(3));
-        Gdiplus::Pen ring_pen(Gdiplus::Color(kIndicatorAlpha, kInkRgb, kInkRgb, kInkRgb), DpF(3));
+        Gdiplus::Pen track_pen(Gdiplus::Color(track_a, ar, ag, ab), DpF(3));
+        Gdiplus::Pen ring_pen(Gdiplus::Color(main_a, ar, ag, ab), DpF(3));
         ring_pen.SetStartCap(Gdiplus::LineCapRound);
         ring_pen.SetEndCap(Gdiplus::LineCapRound);
         const int inset = Dp(5);
