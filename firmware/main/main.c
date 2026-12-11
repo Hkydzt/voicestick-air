@@ -482,6 +482,10 @@ static void stop_fast_downlink_window(void)
     s_fast_downlink_next_nop_us = 0;
 }
 
+/* MOUSE FEEL LOCK (do NOT change without explicit user request):
+ * mouse stream runs at 200 Hz and MUST keep the 7.5 ms game connection
+ * interval (rate_hz >= 100 -> request_game_interval). Any change here has
+ * historically made the air-mouse feel draggy/jumpy. */
 static void update_ble_link_speed(void)
 {
     if (!voice_ble_is_connected()) {
