@@ -92,6 +92,42 @@ void ShowFieldHighlight(const RECT& bounds) {
     SetTimer(highlight, 1, 900, nullptr);
 }
 
+std::wstring LowerWide(std::wstring value) {
+    if (!value.empty()) CharLowerBuffW(value.data(), static_cast<DWORD>(value.size()));
+    return value;
+}
+
+std::wstring ProcessImageBaseName(DWORD pid) {
+    if (pid == 0) return {};
+    HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!process) return {};
+    wchar_t path[MAX_PATH]{};
+    DWORD size = static_cast<DWORD>(std::size(path));
+    std::wstring name;
+    if (QueryFullProcessImageNameW(process, 0, path, &size)) {
+        std::wstring full(path, size);
+        const auto slash = full.find_last_of(L"\\/");
+        name = (slash == std::wstring::npos) ? full : full.substr(slash + 1);
+    }
+    CloseHandle(process);
+    return LowerWide(name);
+}
+
+bool IsCloudDesktopWindow(HWND hwnd, DWORD pid) {
+    const std::wstring exe = ProcessImageBaseName(pid);
+    if (exe.find(L"clouddesktop") != std::wstring::npos ||
+        exe.find(L"cloud desktop") != std::wstring::npos ||
+        exe.find(L"cloudpc") != std::wstring::npos) {
+        return true;
+    }
+    wchar_t title[256]{};
+    GetWindowTextW(hwnd, title, static_cast<int>(std::size(title)));
+    const std::wstring lower = LowerWide(title);
+    return lower.find(L"cloud desktop") != std::wstring::npos ||
+           lower.find(L"clouddesktop") != std::wstring::npos ||
+           lower.find(L"云桌面") != std::wstring::npos;
+}
+
 } // namespace
 
 bool InputInjectorWin::Paste(const std::string& text, bool press_enter) {
@@ -564,8 +600,16 @@ bool InputInjectorWin::PasteTo(const Target& target, const std::string& text, bo
     if (press_enter) {
         Sleep(120);
         if (still_focused()) {
-            std::array enter{Key(VK_RETURN), Key(VK_RETURN, KEYEVENTF_KEYUP)};
-            SendInput(static_cast<UINT>(enter.size()), enter.data(), sizeof(INPUT));
+            if (IsCloudDesktopWindow(destination, process_id)) {
+                /* Cloud Desktop: send with Ctrl+Enter instead of plain Enter. */
+                std::array ctrl_enter{Key(VK_CONTROL), Key(VK_RETURN),
+                                      Key(VK_RETURN, KEYEVENTF_KEYUP),
+                                      Key(VK_CONTROL, KEYEVENTF_KEYUP)};
+                SendInput(static_cast<UINT>(ctrl_enter.size()), ctrl_enter.data(), sizeof(INPUT));
+            } else {
+                std::array enter{Key(VK_RETURN), Key(VK_RETURN, KEYEVENTF_KEYUP)};
+                SendInput(static_cast<UINT>(enter.size()), enter.data(), sizeof(INPUT));
+            }
         }
     }
     target_ = target;
