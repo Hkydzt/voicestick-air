@@ -1609,8 +1609,24 @@ static void handle_button_event(const app_event_t *event)
         if (down) {
             if (!s_imu_stream.active && !s_mouse_mode && !s_audio_stream.capturing && s_imu &&
                 !s_tilt_local_active) {
-                const bool tilt_ok = s_imu->set_enabled(true, false, 20);
+                /* Enable accel+gyro on the press instant and capture that pose as
+                 * the tilt baseline immediately (exactly "开启那一刻为基准"). */
+                const bool tilt_ok = s_imu->set_enabled(true, true, 50);
                 if (tilt_ok) {
+                    uint8_t first[12];
+                    if (s_imu->read_samples(false, first)) {
+                        const int16_t ax_raw = (int16_t)((uint16_t)first[0] | ((uint16_t)first[1] << 8));
+                        const int16_t ay_raw = (int16_t)((uint16_t)first[2] | ((uint16_t)first[3] << 8));
+                        const float lsb = s_imu->accel_lsb_per_g
+                                              ? (float)s_imu->accel_lsb_per_g : 8192.0f;
+                        s_att_base_ax = (float)ax_raw / lsb;
+                        s_att_base_ay = (float)ay_raw / lsb;
+                        s_att_filt_ax = s_att_base_ax;
+                        s_att_filt_ay = s_att_base_ay;
+                        s_att_filt_init = true;
+                        s_side_active = true;
+                        s_tilt_reset_req = true;
+                    }
                     s_tilt_local_active = true;
                     s_tilt_local_next_us = 0;
                 }
