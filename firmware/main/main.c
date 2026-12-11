@@ -2122,18 +2122,6 @@ static void mouse_udp_send(uint8_t type, int16_t a, int16_t b)
 
 static void mouse_emit_move(int dx, int dy)
 {
-    /* Mouse movement counts as user activity so the screen does not dim/blank
-     * (looks like "standby") while the air-mouse is in active use. Rate-limited
-     * to 1 Hz to avoid overhead; does not change link speed (already game). */
-    if (dx != 0 || dy != 0) {
-        static int64_t s_last_mouse_note_us;
-        const int64_t now_us = esp_timer_get_time();
-        s_mouse_last_active_us = now_us;
-        if (now_us - s_last_mouse_note_us >= 1000000LL) {
-            s_last_mouse_note_us = now_us;
-            note_activity();
-        }
-    }
     if (s_mouse_udp_ready) {
         mouse_udp_send(MOUSE_PKT_MOVE, (int16_t)dx, (int16_t)dy);
         return;
@@ -2143,7 +2131,6 @@ static void mouse_emit_move(int dx, int dy)
 
 static void mouse_emit_wheel(int delta)
 {
-    if (delta != 0) s_mouse_last_active_us = esp_timer_get_time();
     if (s_mouse_udp_ready) {
         mouse_udp_send(MOUSE_PKT_WHEEL, (int16_t)delta, 0);
         return;
@@ -2532,6 +2519,20 @@ static void app_event_task(void *arg)
                                     am_vec3 gyro_p = am_make(gyro.y, -gyro.x, gyro.z); /* StickS3 native->pointer */
                                     am_vec3 accel_p = am_make(gy, -gx, az_g);
                                     am_sample(gyro_p, accel_p, now);
+                                    /* Only meaningful angular motion counts as mouse
+                                     * activity; static gyro noise must not keep the
+                                     * device awake/undimmed. */
+                                    const float gyro_mag = sqrtf(gyro.x * gyro.x +
+                                                                gyro.y * gyro.y +
+                                                                gyro.z * gyro.z);
+                                    if (gyro_mag > 4.0f) {
+                                        s_mouse_last_active_us = now;
+                                        static int64_t s_mouse_note_us;
+                                        if (now - s_mouse_note_us >= 1000000LL) {
+                                            s_mouse_note_us = now;
+                                            note_activity();
+                                        }
+                                    }
                                     if (s_am_calibrated && !s_mouse_ui_cal_done) {
                                         s_mouse_ui_cal_done = true;
                                         ui_status_set_mouse_calibrating(false);
