@@ -30,6 +30,7 @@ public:
     void MouseMove(int dx, int dy) override;
     void MouseButton(bool right) override;
     void MouseWheel(int tips) override;
+    void MouseWheelAtCursor(int tips) override;
     void MouseLeftDown() override;
     void MouseLeftUp() override;
     void CaptureForegroundTarget();

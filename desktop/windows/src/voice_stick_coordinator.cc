@@ -306,11 +306,16 @@ void VoiceStickCoordinator::Start() {
     };
     ble_->on_mouse_prev = [this](std::string) {
         if (is_shutdown_) return;
-        if (input_injector_) input_injector_->MouseWheel(1);       // secondary double = wheel
+        if (input_injector_) input_injector_->MouseWheelAtCursor(1);  // mouse mode: cursor-based
     };
     ble_->on_mouse_wheel = [this](std::string, int delta) {
         if (is_shutdown_) return;
-        if (input_injector_) input_injector_->MouseWheel(delta);
+        if (input_injector_) {
+            /* Mouse mode scrolls wherever the cursor is; the normal-mode wheel
+             * mode (hold primary) scrolls the focused input's window. */
+            if (mouse_mode_) input_injector_->MouseWheelAtCursor(delta);
+            else input_injector_->MouseWheel(delta);
+        }
     };
     ble_->on_power_stats = [this](std::string, int ma, double mah, int pct, std::string state) {
         if (is_shutdown_) return;

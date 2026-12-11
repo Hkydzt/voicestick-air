@@ -429,6 +429,15 @@ void InputInjectorWin::MouseButton(bool right) {
     SendInput(2, seq, sizeof(INPUT));
 }
 
+void InputInjectorWin::MouseWheelAtCursor(int tips) {
+    if (tips == 0) return;
+    INPUT in{};
+    in.type = INPUT_MOUSE;
+    in.mi.mouseData = static_cast<DWORD>(tips * WHEEL_DELTA);
+    in.mi.dwFlags = MOUSEEVENTF_WHEEL;
+    SendInput(1, &in, sizeof(INPUT));
+}
+
 void InputInjectorWin::MouseWheel(int tips) {
     if (tips == 0) return;
     /* Scroll the window that owns the keyboard focus (the current input box's

@@ -254,6 +254,7 @@ public:
     virtual void MouseMove(int dx, int dy) {}
     virtual void MouseButton(bool right) {}
     virtual void MouseWheel(int tips) {}
+    virtual void MouseWheelAtCursor(int tips) { MouseWheel(tips); }
     virtual void MouseLeftDown() {}
     virtual void MouseLeftUp() {}
 };
