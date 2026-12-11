@@ -187,6 +187,7 @@ static struct sockaddr_in s_mouse_udp_addr;
 static bool s_mouse_udp_ready;
 /* ---- Air-mouse core ported from tomokusaba/m5stack-ble-mouse (AirMouse.h) ---- */
 typedef struct { float x, y, z; } am_vec3;
+static void am_reset(void);
 static bool s_am_calibrated;
 static am_vec3 s_am_bias, s_am_gravity, s_am_prev_accel;
 static bool s_am_has_prev;
@@ -1576,6 +1577,29 @@ static void handle_control_rpc(const char *json)
         (void)board_speaker_play_cue(on ? 1 : 2);
         send_rpc_result(has_id, id_num, cJSON_CreateObject());
         return;
+    } else if (strcmp(method, "wheel.mode") == 0 && has_id) {
+        const cJSON *onj = cJSON_GetObjectItemCaseSensitive(params, "on");
+        const bool on = cJSON_IsTrue(onj) || (cJSON_IsNumber(onj) && onj->valueint != 0);
+        s_wheel_mode = on;
+        s_wheel_next_us = 0;
+        s_am_wheel_accum = 0.0f;
+        s_am_pend_x = 0.0f;
+        s_am_pend_y = 0.0f;
+        if (on) {
+            am_reset();
+            s_wheel_calibrated_logged = false;
+            (void)s_imu->set_enabled(true, true, 100);
+            (void)board_speaker_play_cue(1);
+            ui_status_set_idle_hint("滚轮模式：倾斜滚动");
+        } else {
+            if (!s_imu_stream.active && s_imu) (void)s_imu->set_enabled(false, false, 0);
+            (void)board_speaker_play_cue(2);
+            ui_status_set_idle_hint("");
+            render_display_state();
+        }
+        ESP_LOGI(TAG, "wheel mode RPC %s", on ? "ON" : "OFF");
+        send_rpc_result(has_id, id_num, cJSON_CreateObject());
+        return;
     } else if (strcmp(method, "audio.volume") == 0 && has_id) {
         const cJSON *volj = cJSON_GetObjectItemCaseSensitive(params, "volume");
         const int vol = cJSON_IsNumber(volj) ? volj->valueint : -1;
@@ -2256,9 +2280,12 @@ static void handle_button_gesture(const app_event_t *event)
             s_wheel_calibrated_logged = false;
             (void)s_imu->set_enabled(true, true, 100);
             (void)board_speaker_play_cue(1);
+            ui_status_set_idle_hint("滚轮模式：倾斜滚动");
         } else {
             if (!s_imu_stream.active) (void)s_imu->set_enabled(false, false, 0);
             (void)board_speaker_play_cue(2);
+            ui_status_set_idle_hint("");
+            render_display_state();
         }
         ESP_LOGI(TAG, "wheel mode %s", s_wheel_mode ? "ON" : "OFF");
         note_activity();
@@ -2417,10 +2444,6 @@ static void app_event_task(void *arg)
                                               (float)az_raw / lsb);
                     am_sample(gyro_p, accel_p, wnow);
                     if (s_am_calibrated) {
-                        if (!s_wheel_calibrated_logged) {
-                            s_wheel_calibrated_logged = true;
-                            ESP_LOGI(TAG, "wheel mode ready");
-                        }
                         s_am_wheel_accum += (-s_am_pend_y) * 0.02f;
                         s_am_pend_x = 0.0f;
                         s_am_pend_y = 0.0f;
