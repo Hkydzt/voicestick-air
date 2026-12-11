@@ -199,6 +199,10 @@ static float s_am_pend_x, s_am_pend_y;
 static float s_att_base_ax;         /* accel at the press instant (baseline) */
 static bool s_tilt_local_active;    /* side button held -> local accel sampling for tilt */
 static int64_t s_tilt_local_next_us;
+static bool s_tilt_baselining;      /* collecting still samples before tilt is enabled */
+static int s_tilt_base_n;
+static float s_tilt_base_sum_x, s_tilt_base_sum_y;
+static int64_t s_tilt_base_start_us;
 static float s_att_base_ay;
 
 static esp_pm_lock_handle_t s_cpu_freq_lock;
@@ -1613,26 +1617,21 @@ static void handle_button_event(const app_event_t *event)
         if (down) {
             if (!s_imu_stream.active && !s_mouse_mode && !s_audio_stream.capturing && s_imu &&
                 !s_tilt_local_active) {
-                /* Enable accel+gyro on the press instant and capture that pose as
-                 * the tilt baseline immediately (exactly "开启那一刻为基准"). */
+                /* Enable accel+gyro on press, then collect a short still window
+                 * (~200 ms) and average it as the baseline. The very first sample
+                 * after enabling can be stale/invalid, which previously caused a
+                 * bad baseline and instant drift. */
                 const bool tilt_ok = s_imu->set_enabled(true, true, 50);
                 if (tilt_ok) {
-                    uint8_t first[12];
-                    if (s_imu->read_samples(false, first)) {
-                        const int16_t ax_raw = (int16_t)((uint16_t)first[0] | ((uint16_t)first[1] << 8));
-                        const int16_t ay_raw = (int16_t)((uint16_t)first[2] | ((uint16_t)first[3] << 8));
-                        const float lsb = s_imu->accel_lsb_per_g
-                                              ? (float)s_imu->accel_lsb_per_g : 8192.0f;
-                        s_att_base_ax = (float)ax_raw / lsb;
-                        s_att_base_ay = (float)ay_raw / lsb;
-                        s_att_filt_ax = s_att_base_ax;
-                        s_att_filt_ay = s_att_base_ay;
-                        s_att_filt_init = true;
-                        s_side_active = true;
-                        s_tilt_reset_req = true;
-                    }
                     s_tilt_local_active = true;
                     s_tilt_local_next_us = 0;
+                    s_tilt_baselining = true;
+                    s_tilt_base_n = 0;
+                    s_tilt_base_sum_x = 0.0f;
+                    s_tilt_base_sum_y = 0.0f;
+                    s_tilt_base_start_us = esp_timer_get_time();
+                    s_side_active = false;
+                    s_att_filt_init = false;
                 }
             }
         } else if (s_tilt_local_active) {
@@ -1643,6 +1642,7 @@ static void handle_button_event(const app_event_t *event)
             s_side_active = false;
             s_tilt_reset_req = true;
             s_att_filt_init = false;
+            s_tilt_baselining = false;
             ui_status_set_attitude(0.0f, 0.0f);
         }
     }
@@ -2295,13 +2295,50 @@ static void app_event_task(void *arg)
             const int64_t tnow = esp_timer_get_time();
             if (tnow >= s_tilt_local_next_us) {
                 uint8_t samples[12];
-                const bool ok = s_imu->read_samples(false, samples);
+                const bool ok = s_imu->read_samples(true, samples);
                 if (ok) {
                     const int16_t ax_raw = (int16_t)((uint16_t)samples[0] | ((uint16_t)samples[1] << 8));
                     const int16_t ay_raw = (int16_t)((uint16_t)samples[2] | ((uint16_t)samples[3] << 8));
+                    const int16_t az_raw = (int16_t)((uint16_t)samples[4] | ((uint16_t)samples[5] << 8));
+                    const int16_t gx_raw = (int16_t)((uint16_t)samples[6] | ((uint16_t)samples[7] << 8));
+                    const int16_t gy_raw = (int16_t)((uint16_t)samples[8] | ((uint16_t)samples[9] << 8));
+                    const int16_t gz_raw = (int16_t)((uint16_t)samples[10] | ((uint16_t)samples[11] << 8));
                     const float lsb = s_imu->accel_lsb_per_g
                                           ? (float)s_imu->accel_lsb_per_g : 8192.0f;
-                    process_conditional_tilt((float)ax_raw / lsb, (float)ay_raw / lsb, tnow);
+                    const float glsb = s_imu->gyro_lsb_per_dps
+                                           ? (float)s_imu->gyro_lsb_per_dps : 16.384f;
+                    const float gx = (float)ax_raw / lsb;
+                    const float gy = (float)ay_raw / lsb;
+                    const float gz = (float)az_raw / lsb;
+                    const float an = sqrtf(gx * gx + gy * gy + gz * gz);
+                    const float gmag = sqrtf((float)gx_raw * gx_raw + (float)gy_raw * gy_raw +
+                                             (float)gz_raw * gz_raw) / glsb;
+                    if (s_tilt_baselining) {
+                        const bool valid = (an > 0.8f && an < 1.2f && gmag < 6.0f);
+                        if (valid) {
+                            s_tilt_base_sum_x += gx;
+                            s_tilt_base_sum_y += gy;
+                            s_tilt_base_n++;
+                        }
+                        if ((s_tilt_base_n >= 8 && tnow - s_tilt_base_start_us >= 200000) ||
+                            (tnow - s_tilt_base_start_us >= 1000000 && s_tilt_base_n > 0)) {
+                            const float inv = 1.0f / (float)s_tilt_base_n;
+                            s_att_base_ax = s_tilt_base_sum_x * inv;
+                            s_att_base_ay = s_tilt_base_sum_y * inv;
+                            s_att_filt_ax = s_att_base_ax;
+                            s_att_filt_ay = s_att_base_ay;
+                            s_att_filt_init = true;
+                            s_side_active = true;
+                            s_tilt_reset_req = true;
+                            s_tilt_baselining = false;
+                            ESP_LOGI(TAG, "tilt baseline set n=%d ax=%.2f ay=%.2f",
+                                     s_tilt_base_n, s_att_base_ax, s_att_base_ay);
+                        } else {
+                            ui_status_set_attitude(0.0f, 0.0f);
+                        }
+                    } else {
+                        process_conditional_tilt(gx, gy, tnow);
+                    }
                 }
                 s_tilt_local_next_us = tnow + 50000;
             }
