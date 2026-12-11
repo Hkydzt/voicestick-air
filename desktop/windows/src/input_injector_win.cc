@@ -114,6 +114,13 @@ bool InputInjectorWin::FocusNextInputField() {
     }
     if (!window) return false;
 
+    /* Make sure the target window is foreground before walking UIA; otherwise
+     * some apps return incomplete/empty trees. */
+    if (GetForegroundWindow() != window) {
+        SetForegroundWindow(window);
+        Sleep(30);
+    }
+
     Microsoft::WRL::ComPtr<IUIAutomationElement> root;
     if (FAILED(automation->ElementFromHandle(window, &root)) || !root) return false;
 
@@ -130,9 +137,15 @@ bool InputInjectorWin::FocusNextInputField() {
     }
 
     Microsoft::WRL::ComPtr<IUIAutomationElementArray> found;
-    if (FAILED(root->FindAll(TreeScope_Descendants, edit_cond.Get(), &found)) || !found) return false;
     int count = 0;
-    found->get_Length(&count);
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        found.Reset();
+        if (SUCCEEDED(root->FindAll(TreeScope_Descendants, edit_cond.Get(), &found)) && found) {
+            found->get_Length(&count);
+        }
+        if (count > 0) break;
+        Sleep(20);
+    }
 
     std::vector<Microsoft::WRL::ComPtr<IUIAutomationElement>> fields;
     for (int i = 0; i < count; ++i) {
@@ -181,6 +194,18 @@ bool InputInjectorWin::FocusNextInputField() {
             }
             return true;
         }
+    }
+
+    /* Fallback: some apps expose no usable UIA Edit elements (or deny SetFocus).
+     * A plain Tab still moves to the next focusable input in most programs. */
+    if (!fields.empty() || count == 0) {
+        if (GetForegroundWindow() != window) {
+            SetForegroundWindow(window);
+            Sleep(20);
+        }
+        std::array<INPUT, 2> tab{Key(VK_TAB), Key(VK_TAB, KEYEVENTF_KEYUP)};
+        SendInput(static_cast<UINT>(tab.size()), tab.data(), sizeof(INPUT));
+        return true;
     }
     return false;
 }
