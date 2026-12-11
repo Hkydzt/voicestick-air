@@ -1,4 +1,4 @@
 ﻿version=0.6.44
-build_time=2026-12-11 16:03:51
-sha256=11E7BEC9736E67B0BB976826F132F80294ED6E7980BAEA0E66853EB3F03E4EF8
-note=power estimate only; battery stays top-right
+build_time=2026-12-11 17:04:45
+sha256=02F312AFACF7C9D97F9430A5A212C1E03E3BDCC61A5916EC827A922364FD0CDB
+note=power label only idle; hide in text scenes

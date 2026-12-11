@@ -771,6 +771,16 @@ static void apply_mode_locked(void)
         lv_obj_clear_flag(s_top_bar, LV_OBJ_FLAG_HIDDEN);
     }
 
+    /* Keep the power estimate out of text-heavy scenes (listening / thinking /
+     * confirmation / error), where it would overlap the main status text. */
+    if (s_power_label) {
+        if (s_scene == UI_SCENE_IDLE) {
+            lv_obj_clear_flag(s_power_label, LV_OBJ_FLAG_HIDDEN);
+        } else {
+            lv_obj_add_flag(s_power_label, LV_OBJ_FLAG_HIDDEN);
+        }
+    }
+
     /* The draft panel is hidden; the confirmation draft is shown in the big
      * status label instead. */
     lv_obj_add_flag(s_panel, LV_OBJ_FLAG_HIDDEN);
