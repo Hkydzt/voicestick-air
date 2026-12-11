@@ -2519,13 +2519,14 @@ static void app_event_task(void *arg)
                                     am_vec3 gyro_p = am_make(gyro.y, -gyro.x, gyro.z); /* StickS3 native->pointer */
                                     am_vec3 accel_p = am_make(gy, -gx, az_g);
                                     am_sample(gyro_p, accel_p, now);
-                                    /* Only meaningful angular motion counts as mouse
-                                     * activity; static gyro noise must not keep the
-                                     * device awake/undimmed. */
-                                    const float gyro_mag = sqrtf(gyro.x * gyro.x +
-                                                                gyro.y * gyro.y +
-                                                                gyro.z * gyro.z);
-                                    if (gyro_mag > 4.0f) {
+                                    /* Only motion above the calibrated gyro bias counts
+                                     * as mouse activity; raw bias/noise must not keep
+                                     * the device awake/undimmed. */
+                                    const float gdx = gyro_p.x - s_am_bias.x;
+                                    const float gdy = gyro_p.y - s_am_bias.y;
+                                    const float gdz = gyro_p.z - s_am_bias.z;
+                                    const float gyro_mag = sqrtf(gdx * gdx + gdy * gdy + gdz * gdz);
+                                    if (s_am_calibrated && gyro_mag > 6.0f) {
                                         s_mouse_last_active_us = now;
                                         static int64_t s_mouse_note_us;
                                         if (now - s_mouse_note_us >= 1000000LL) {
