@@ -1,4 +1,4 @@
 ﻿version=0.6.44
-build_time=2026-12-11 12:25:42
-sha256=B4B2F3C32A158491D7EFD10447E9C63B1387133DB4FA958C021A16F527F778BB
-note=mouse activity by cursor pixels >=20/s; + mouse.mode debug RPC
+build_time=2026-12-11 13:37:58
+sha256=B7D9C8BEC768DACD5E9291E058CF21A9B3E2D60A7B92B1A3D3F1C5666E55B093
+note=mouse mode allowed to dim/off despite imu stream

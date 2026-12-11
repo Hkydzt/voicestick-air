@@ -2730,7 +2730,8 @@ static void app_event_task(void *arg)
             update_battery_status();
             break;
         case APP_EVENT_INACTIVITY_TIMEOUT:
-            if (s_audio_stream.capturing || s_imu_stream.active || s_ota_updating) {
+            if (s_audio_stream.capturing || (s_imu_stream.active && !s_mouse_mode) ||
+                s_ota_updating) {
                 /* Busy: the periodic checker will retry; do nothing here. */
                 break;
             }
@@ -2756,7 +2757,8 @@ static void app_event_task(void *arg)
             break;
         case APP_EVENT_SCREEN_OFF:
             if (s_display_dimmed && !s_screen_off) {
-                if (s_audio_stream.capturing || s_imu_stream.active || s_ota_updating) {
+                if (s_audio_stream.capturing || (s_imu_stream.active && !s_mouse_mode) ||
+                    s_ota_updating) {
                     /* Busy: re-arm the off timer instead of giving up forever. */
                     if (s_screen_off_timer) {
                         (void)esp_timer_stop(s_screen_off_timer);
