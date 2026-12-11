@@ -50,6 +50,8 @@ esp_err_t board_init(void);
 /* Play the short power-on sound. Boards without a speaker return
  * ESP_ERR_NOT_SUPPORTED; callers must treat that as optional. */
 esp_err_t board_speaker_play_boot(void);
+esp_err_t board_speaker_play_record_start(void);
+esp_err_t board_speaker_play_record_stop(void);
 
 esp_err_t board_power_events_init(board_power_event_cb_t callback);
 /* Call from task context after the callback fired. */

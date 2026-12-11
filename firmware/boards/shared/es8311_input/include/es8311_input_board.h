@@ -18,3 +18,6 @@ es8311_input_board_t board_es8311_input_config(void);
 esp_err_t es8311_input_play_boot(void);
 /* Play 16-bit stereo interleaved PCM (blocking). For future sound effects. */
 esp_err_t es8311_input_play_pcm(const int16_t *pcm, size_t frames, uint32_t sample_rate);
+/* Short record start/stop cues (rising / falling two-note). */
+esp_err_t es8311_input_play_record_start(void);
+esp_err_t es8311_input_play_record_stop(void);

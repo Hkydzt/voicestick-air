@@ -604,6 +604,7 @@ static bool start_audio_capture(void)
         ESP_LOGE(TAG, "acquire recording pm lock failed: %s", esp_err_to_name(err));
         return false;
     }
+    (void)board_speaker_play_record_start();
     err = audio_pipeline_start(s_audio_stream.stream_id, s_audio_stream.seq);
     if (err != ESP_OK) {
         release_recording_pm_locks();
@@ -626,6 +627,7 @@ static void stop_audio_capture(bool wait_for_exit)
     }
     s_audio_stream.capturing = false;
     (void)audio_pipeline_stop(wait_for_exit);
+    (void)board_speaker_play_record_stop();
     s_audio_stream.seq = audio_pipeline_next_seq();
     release_recording_pm_locks();
     start_fast_downlink_window();

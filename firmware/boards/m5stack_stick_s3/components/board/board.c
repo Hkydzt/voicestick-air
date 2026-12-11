@@ -166,6 +166,16 @@ esp_err_t board_speaker_play_boot(void)
     return es8311_input_play_boot();
 }
 
+esp_err_t board_speaker_play_record_start(void)
+{
+    return es8311_input_play_record_start();
+}
+
+esp_err_t board_speaker_play_record_stop(void)
+{
+    return es8311_input_play_record_stop();
+}
+
 static esp_err_t new_st7789(esp_lcd_panel_io_handle_t io, esp_lcd_panel_handle_t *panel)
 {
     const esp_lcd_panel_dev_config_t config = {
