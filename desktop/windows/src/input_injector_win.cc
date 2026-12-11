@@ -374,11 +374,28 @@ void InputInjectorWin::MouseButton(bool right) {
 }
 
 void InputInjectorWin::MouseWheel(int tips) {
-    INPUT in{};
-    in.type = INPUT_MOUSE;
-    in.mi.mouseData = static_cast<DWORD>(tips * WHEEL_DELTA);
-    in.mi.dwFlags = MOUSEEVENTF_WHEEL;
-    SendInput(1, &in, sizeof(INPUT));
+    if (tips == 0) return;
+    /* Scroll the window that owns the keyboard focus (the current input box's
+     * window), not whatever happens to be under the mouse cursor. */
+    HWND target = GetForegroundWindow();
+    if (!target) return;
+    const DWORD tid = GetWindowThreadProcessId(target, nullptr);
+    GUITHREADINFO gi{};
+    gi.cbSize = sizeof(gi);
+    if (tid != 0 && GetGUIThreadInfo(tid, &gi) && gi.hwndFocus && IsWindow(gi.hwndFocus)) {
+        target = gi.hwndFocus;
+    }
+    POINT pt{};
+    RECT rc{};
+    if (GetWindowRect(target, &rc)) {
+        pt.x = (rc.left + rc.right) / 2;
+        pt.y = (rc.top + rc.bottom) / 2;
+    } else if (!GetCursorPos(&pt)) {
+        return;
+    }
+    const WPARAM wparam = MAKEWPARAM(0, static_cast<WORD>((short)(tips * WHEEL_DELTA)));
+    const LPARAM lparam = MAKELPARAM(static_cast<short>(pt.x), static_cast<short>(pt.y));
+    PostMessageW(target, WM_MOUSEWHEEL, wparam, lparam);
 }
 
 void InputInjectorWin::MouseLeftDown() {
