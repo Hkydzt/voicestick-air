@@ -316,6 +316,10 @@ void OverlayWindow::ShowFinalCountdown(const std::string& text, int duration_ms,
 
 void OverlayWindow::ShowPausedFinal(const std::string& text, bool supports_shake,
                                    bool has_secondary_button, bool has_primary_button) {
+    /* Restoring a draft from the hidden state must restore the layered-window
+     * alpha; otherwise only the separate shadow window is visible ("only a
+     * shadow" bug). */
+    const bool was_hidden = (mode_ == Mode::kHidden) || (layered_alpha_ <= 0);
     KillTimer(hwnd_, kAutoHideTimerId);
     KillTimer(hwnd_, kAnimationTimerId);
     pending_callback_ = {};
@@ -373,6 +377,12 @@ void OverlayWindow::ShowPausedFinal(const std::string& text, bool supports_shake
     }
     if (keep_body) LayoutConfirmationControls();
     else Reposition();
+    if (was_hidden) {
+        alpha_animating_ = false;
+        layered_alpha_ = 255;
+        ApplyLayeredAlpha();
+        ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
+    }
     UpdateConfirmationDraft();
 }
 
