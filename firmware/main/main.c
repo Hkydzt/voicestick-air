@@ -2267,32 +2267,39 @@ static void handle_button_gesture(const app_event_t *event)
         return;
     }
 
-    /* Normal mode: primary double-click toggles the wheel mode. While active,
-     * tilt scrolls the wheel just like holding the side button in mouse mode. */
-    if (event->gesture == BUTTON_GESTURE_DOUBLE && is_primary) {
-        s_wheel_mode = !s_wheel_mode;
-        s_wheel_next_us = 0;
-        s_am_wheel_accum = 0.0f;
-        s_am_pend_x = 0.0f;
-        s_am_pend_y = 0.0f;
-        if (s_wheel_mode) {
+    /* Normal mode: HOLD primary to enter wheel mode; release exits. Primary
+     * double-click is passed through to the host (cancel / restore last input). */
+    if (!s_mouse_mode && is_primary && event->gesture == BUTTON_GESTURE_LONG_START) {
+        if (!s_wheel_mode) {
+            s_wheel_mode = true;
+            s_wheel_next_us = 0;
+            s_am_wheel_accum = 0.0f;
+            s_am_pend_x = 0.0f;
+            s_am_pend_y = 0.0f;
             am_reset();
             s_wheel_calibrated_logged = false;
             (void)s_imu->set_enabled(true, true, 100);
             (void)board_speaker_play_cue(1);
             ui_status_set_idle_hint("滚轮模式：倾斜滚动");
-        } else {
+            ESP_LOGI(TAG, "wheel mode ON (hold)");
+        }
+        note_activity();
+        return;
+    }
+    if (!s_mouse_mode && is_primary && event->gesture == BUTTON_GESTURE_LONG_UP) {
+        if (s_wheel_mode) {
+            s_wheel_mode = false;
             if (!s_imu_stream.active) (void)s_imu->set_enabled(false, false, 0);
             (void)board_speaker_play_cue(2);
             ui_status_set_idle_hint("");
             render_display_state();
+            ESP_LOGI(TAG, "wheel mode OFF (release)");
         }
-        ESP_LOGI(TAG, "wheel mode %s", s_wheel_mode ? "ON" : "OFF");
         note_activity();
         return;
     }
     if (s_wheel_mode) {
-        /* Wheel mode consumes other gestures; only primary double exits. */
+        /* While wheel mode is held, ignore unrelated gestures. */
         note_activity();
         return;
     }

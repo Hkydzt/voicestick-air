@@ -923,6 +923,18 @@ void VoiceStickCoordinator::HandleButtonGesture(const std::string& device_id,
             }
             return;  // otherwise the recording toggle is driven by firmware
         }
+        if (*g == ButtonGesture::kDoubleClick &&
+            config_.button_gestures.primary_double == ButtonAction::kNone) {
+            if (pending) {
+                /* Double click on the confirmation = cancel (never send). */
+                suppress_reopen_until_ms_ = SteadyNowMs() + 700;
+                DismissPendingConfirmation();
+            } else {
+                // Idle: cancel current input / restore last input.
+                HandleSecondaryButtonClick(device_id);
+            }
+            return;
+        }
         if (*g == ButtonGesture::kLongPress) {
             if (pending) {
                 /* Long press on the confirmation = cancel (never send). */
