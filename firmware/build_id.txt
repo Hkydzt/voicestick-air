@@ -1,4 +1,4 @@
 ﻿version=0.6.44
-build_time=2026-12-11 10:46:09
-sha256=E4E7E688DA9F8DBAC54C75600E67143E7B7C24551571FCF5610249AD558D0927
-note=tilt stable baseline: 200ms still average + gyro gate
+build_time=2026-12-11 10:51:41
+sha256=F3DF4C4655C125BF7A86C8CD12C8387D16AF82CC8157FFDF5EDCAF20D82AA7D8
+note=tilt baseline relaxed; force baseline within 350ms

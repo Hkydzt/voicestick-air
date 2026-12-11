@@ -2314,17 +2314,23 @@ static void app_event_task(void *arg)
                     const float gmag = sqrtf((float)gx_raw * gx_raw + (float)gy_raw * gy_raw +
                                              (float)gz_raw * gz_raw) / glsb;
                     if (s_tilt_baselining) {
-                        const bool valid = (an > 0.8f && an < 1.2f && gmag < 6.0f);
+                        const bool valid = (an > 0.7f && an < 1.3f && gmag < 40.0f);
                         if (valid) {
                             s_tilt_base_sum_x += gx;
                             s_tilt_base_sum_y += gy;
                             s_tilt_base_n++;
                         }
-                        if ((s_tilt_base_n >= 8 && tnow - s_tilt_base_start_us >= 200000) ||
-                            (tnow - s_tilt_base_start_us >= 1000000 && s_tilt_base_n > 0)) {
-                            const float inv = 1.0f / (float)s_tilt_base_n;
-                            s_att_base_ax = s_tilt_base_sum_x * inv;
-                            s_att_base_ay = s_tilt_base_sum_y * inv;
+                        const int64_t base_elapsed = tnow - s_tilt_base_start_us;
+                        if ((s_tilt_base_n >= 6 && base_elapsed >= 150000) ||
+                            base_elapsed >= 350000) {
+                            if (s_tilt_base_n > 0) {
+                                const float inv = 1.0f / (float)s_tilt_base_n;
+                                s_att_base_ax = s_tilt_base_sum_x * inv;
+                                s_att_base_ay = s_tilt_base_sum_y * inv;
+                            } else {
+                                s_att_base_ax = gx;
+                                s_att_base_ay = gy;
+                            }
                             s_att_filt_ax = s_att_base_ax;
                             s_att_filt_ay = s_att_base_ay;
                             s_att_filt_init = true;
