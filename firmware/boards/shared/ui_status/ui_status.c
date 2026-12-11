@@ -117,21 +117,16 @@ static lv_obj_t *s_sub_label;
 static lv_obj_t *s_timer_label;
 static lv_obj_t *s_hint_label;
 static lv_obj_t *s_power_label;
-static char s_power_text[64] = "电量 --% · ~--mA";
+static char s_power_text[32] = "~--mA";
 static int s_power_ma_value = -1;
 static int s_power_battery_percent = -1;
 
 static void update_power_label_locked(void) {
     if (!s_power_label) return;
-    if (s_power_battery_percent >= 0 && s_power_ma_value >= 0) {
-        snprintf(s_power_text, sizeof(s_power_text), "电量 %d%% · ~%dmA",
-                 s_power_battery_percent, s_power_ma_value);
-    } else if (s_power_battery_percent >= 0) {
-        snprintf(s_power_text, sizeof(s_power_text), "电量 %d%%", s_power_battery_percent);
-    } else if (s_power_ma_value >= 0) {
+    if (s_power_ma_value >= 0) {
         snprintf(s_power_text, sizeof(s_power_text), "~%dmA", s_power_ma_value);
     } else {
-        snprintf(s_power_text, sizeof(s_power_text), "电量 --%% · ~--mA");
+        snprintf(s_power_text, sizeof(s_power_text), "~--mA");
     }
     lv_label_set_text(s_power_label, s_power_text);
 }
@@ -1566,7 +1561,6 @@ void ui_status_set_battery(int level_percent, bool charging, bool usb_powered)
     s_power_battery_percent = level_percent;
     _lock_acquire(&s_lvgl_lock);
     if (s_ready) {
-        update_power_label_locked();
         const int max_fill = s_compact ? 9 : 12;
         const int fill_width = MAX(1, (level_percent * max_fill) / 100);
         lv_obj_set_width(s_battery_fill, fill_width);
