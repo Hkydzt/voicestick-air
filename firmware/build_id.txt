@@ -1,4 +1,4 @@
 ﻿version=0.6.44
-build_time=2026-12-11 17:04:45
-sha256=02F312AFACF7C9D97F9430A5A212C1E03E3BDCC61A5916EC827A922364FD0CDB
-note=power label only idle; hide in text scenes
+build_time=2026-12-11 17:26:44
+sha256=C737664D3B269846D167A931BFDDC0C330DE2F39F5F657ABBE3055ED48B8A8F5
+note=confirm long text auto-scroll down/up loop

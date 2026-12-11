@@ -113,6 +113,13 @@ static lv_obj_t *s_wave;
 static lv_obj_t *s_wave_bars[WAVE_BAR_COUNT];
 static lv_obj_t *s_pair_rings[PAIR_RING_COUNT];
 static lv_obj_t *s_status_label;
+static lv_obj_t *s_confirm_viewport;
+static lv_obj_t *s_confirm_label;
+
+static void confirm_scroll_anim_cb(void *var, int32_t value)
+{
+    lv_obj_set_y((lv_obj_t *)var, value);
+}
 static lv_obj_t *s_sub_label;
 static lv_obj_t *s_timer_label;
 static lv_obj_t *s_hint_label;
@@ -695,18 +702,36 @@ static void update_texts_locked(void)
         }
         hint = "连接中断 · 请重试";
         break;
-    case UI_SCENE_CONFIRM:
+    case UI_SCENE_CONFIRM: {
         hint = "主键 · 粘贴\n长按主键 · 取消";
-        /* Confirmation is read on a tiny screen: render the draft big with the
-         * 24px serif font (it carries the GB2312 CJK fallback) instead of the
-         * small draft panel, so the text is legible. */
-        lv_label_set_text(s_status_label, s_hint_text);
-        lv_label_set_long_mode(s_status_label, LV_LABEL_LONG_WRAP);
-        lv_obj_set_width(s_status_label, s_width - 12);
-        lv_obj_set_height(s_status_label, s_compact ? 128 : 150);
-        lv_obj_set_style_text_align(s_status_label, LV_TEXT_ALIGN_LEFT, 0);
-        lv_obj_align(s_status_label, LV_ALIGN_TOP_MID, 0, s_compact ? 8 : 22);
+        const int vh = s_compact ? 128 : 150;
+        lv_obj_set_height(s_confirm_viewport, vh);
+        lv_label_set_text(s_confirm_label, s_hint_text);
+        lv_obj_set_width(s_confirm_label, s_width - 12);
+        lv_obj_set_height(s_confirm_label, LV_SIZE_CONTENT);
+        lv_obj_set_style_text_align(s_confirm_label, LV_TEXT_ALIGN_LEFT, 0);
+        lv_obj_set_pos(s_confirm_label, 0, 0);
+        lv_obj_update_layout(s_confirm_label);
+        const int content_h = lv_obj_get_height(s_confirm_label);
+        const int overflow = content_h - vh;
+        lv_anim_del(s_confirm_label, nullptr);
+        if (overflow > 8) {
+            uint32_t dur = (uint32_t)overflow * 25u;
+            if (dur < 2500) dur = 2500;
+            if (dur > 20000) dur = 20000;
+            lv_anim_t a;
+            lv_anim_init(&a);
+            lv_anim_set_var(&a, s_confirm_label);
+            lv_anim_set_exec_cb(&a, confirm_scroll_anim_cb);
+            lv_anim_set_values(&a, 0, -overflow);
+            lv_anim_set_duration(&a, dur);
+            lv_anim_set_playback_duration(&a, dur);
+            lv_anim_set_repeat_count(&a, LV_ANIM_REPEAT_INFINITE);
+            lv_anim_set_path_cb(&a, lv_anim_path_ease_in_out);
+            lv_anim_start(&a);
+        }
         break;
+    }
     case UI_SCENE_NONE:
         hint = s_hint_text;
         break;
@@ -778,6 +803,17 @@ static void apply_mode_locked(void)
             lv_obj_clear_flag(s_power_label, LV_OBJ_FLAG_HIDDEN);
         } else {
             lv_obj_add_flag(s_power_label, LV_OBJ_FLAG_HIDDEN);
+        }
+    }
+    if (s_confirm_viewport) {
+        if (s_scene == UI_SCENE_CONFIRM) {
+            lv_obj_clear_flag(s_confirm_viewport, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_add_flag(s_status_label, LV_OBJ_FLAG_HIDDEN);
+        } else {
+            lv_obj_add_flag(s_confirm_viewport, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_clear_flag(s_status_label, LV_OBJ_FLAG_HIDDEN);
+            lv_anim_del(s_confirm_label, nullptr);
+            lv_obj_set_y(s_confirm_label, 0);
         }
     }
 
@@ -1032,6 +1068,18 @@ static void create_texts(void)
     lv_obj_set_width(s_status_label, s_width - 16);
     lv_label_set_long_mode(s_status_label, LV_LABEL_LONG_DOT);
     lv_obj_align(s_status_label, LV_ALIGN_TOP_MID, 0, s_compact ? 85 : 166);
+
+    /* Confirmation viewport: clips a taller label and auto-scrolls down/up for
+     * long polished text, so content is never silently cut off. */
+    s_confirm_viewport = make_obj(s_screen, s_width - 8, s_compact ? 128 : 150,
+                                  COLOR_BG, LV_OPA_TRANSP);
+    lv_obj_set_pos(s_confirm_viewport, 4, s_compact ? 8 : 22);
+    lv_obj_clear_flag(s_confirm_viewport, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(s_confirm_viewport, LV_OBJ_FLAG_HIDDEN);
+    s_confirm_label = make_label(s_confirm_viewport, "", &ui_font_serif_24, COLOR_TEXT);
+    lv_obj_set_width(s_confirm_label, s_width - 12);
+    lv_label_set_long_mode(s_confirm_label, LV_LABEL_LONG_WRAP);
+    lv_obj_set_pos(s_confirm_label, 0, 0);
 
     s_sub_label = make_label(s_screen, "", &ui_font_sans_10, COLOR_MUTED);
     lv_obj_set_width(s_sub_label, s_width - 16);
