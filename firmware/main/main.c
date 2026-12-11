@@ -356,6 +356,7 @@ static void power_stats_tick_cb(void *arg)
     (void)arg;
     s_power_est_ma = power_est_ma_now();
     s_power_session_mah += (double)s_power_est_ma / 3600.0;
+    ui_status_set_power_ma((int)(s_power_est_ma + 0.5f));
     s_power_uptime_s++;
     if ((s_power_uptime_s % 60) == 0) {
         cJSON *o = build_power_stats_json();

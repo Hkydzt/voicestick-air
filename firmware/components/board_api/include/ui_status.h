@@ -30,6 +30,8 @@ const char *ui_status_output_kind(void);
 void ui_status_set_output(uint32_t rgb, uint32_t period_ms, bool low_battery_hint, const char *title, const char *text, const char *icon);
 void ui_status_set_recording(uint32_t session_id);
 void ui_status_set_battery(int level_percent, bool charging, bool usb_powered);
+/* Live estimated current shown as small text under the top bar. */
+void ui_status_set_power_ma(int est_ma);
 /* WiFi link indicator in the top bar (green = connected, dim = not). */
 void ui_status_set_wifi_connected(bool connected);
 void ui_status_set_partial_text(const char *text);

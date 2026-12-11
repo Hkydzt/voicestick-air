@@ -116,6 +116,8 @@ static lv_obj_t *s_status_label;
 static lv_obj_t *s_sub_label;
 static lv_obj_t *s_timer_label;
 static lv_obj_t *s_hint_label;
+static lv_obj_t *s_power_label;
+static char s_power_text[16] = "~--mA";
 
 static lv_obj_t *s_panel;
 static lv_obj_t *s_panel_header;
@@ -1024,6 +1026,12 @@ static void create_texts(void)
     lv_obj_set_width(s_hint_label, s_width - 16);
     lv_label_set_long_mode(s_hint_label, LV_LABEL_LONG_DOT);
     lv_obj_align(s_hint_label, LV_ALIGN_BOTTOM_MID, 0, s_compact ? -2 : -6);
+
+    /* Live estimated current, small text under the top bar. */
+    s_power_label = make_label(s_screen, s_power_text, &ui_font_sans_9, COLOR_MUTED);
+    lv_obj_set_pos(s_power_label, 4, s_compact ? 18 : 24);
+    lv_obj_set_width(s_power_label, s_width - 8);
+    lv_obj_set_style_text_align(s_power_label, LV_TEXT_ALIGN_LEFT, 0);
 }
 
 static void create_panel(void)
@@ -1518,6 +1526,17 @@ void ui_status_set_recording(uint32_t session_id)
 {
     (void)session_id;
     set_scene(UI_SCENE_RECORDING, "聆听", "松开 · 发送");
+}
+
+void ui_status_set_power_ma(int est_ma)
+{
+    if (est_ma < 0) est_ma = 0;
+    snprintf(s_power_text, sizeof(s_power_text), "~%dmA", est_ma);
+    _lock_acquire(&s_lvgl_lock);
+    if (s_ready && s_power_label) {
+        lv_label_set_text(s_power_label, s_power_text);
+    }
+    _lock_release(&s_lvgl_lock);
 }
 
 void ui_status_set_battery(int level_percent, bool charging, bool usb_powered)
