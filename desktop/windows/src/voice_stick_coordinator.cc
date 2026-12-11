@@ -1698,10 +1698,13 @@ void VoiceStickCoordinator::FinishWithFinalText(const AsrFinalResult& final_resu
         if (profile.transform == TextTransform::kRefine) ui_->ShowPartial(text, active_device_id_);
         ui_->SetStatus(profile.transform == TextTransform::kRefine ? "润色中" : "翻译中");
         const auto generation = ++text_transform_generation_;
-        TransformText(text, profile, [this, generation](bool ok, std::string result) {
+        const bool is_refine = profile.transform == TextTransform::kRefine;
+        const std::string cue_device = active_device_id_.value_or("");
+        TransformText(text, profile, [this, generation, is_refine, cue_device](bool ok, std::string result) {
             if (generation != text_transform_generation_) return;
             if (ok) {
                 RememberInput(result);
+                if (is_refine && !cue_device.empty()) ble_->PlayAudioCue(cue_device, 7);
                 EnterPendingConfirmation(result, "text_transform_final");
             } else {
                 FinishWithAsrError(result);

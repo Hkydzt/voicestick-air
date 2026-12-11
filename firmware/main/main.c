@@ -1555,8 +1555,8 @@ static void handle_control_rpc(const char *json)
     } else if (strcmp(method, "audio.cue") == 0 && has_id) {
         const cJSON *kindj = cJSON_GetObjectItemCaseSensitive(params, "kind");
         const int kind = cJSON_IsNumber(kindj) ? kindj->valueint : 0;
-        if (kind < 1 || kind > 6) {
-            send_rpc_error(has_id, id_num, "invalid_params", "kind must be 1..6");
+        if (kind < 1 || kind > 7) {
+            send_rpc_error(has_id, id_num, "invalid_params", "kind must be 1..7");
         } else {
             (void)board_speaker_play_cue((uint8_t)kind);
             send_rpc_result(has_id, id_num, cJSON_CreateObject());
