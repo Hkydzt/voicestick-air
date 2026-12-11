@@ -117,7 +117,24 @@ static lv_obj_t *s_sub_label;
 static lv_obj_t *s_timer_label;
 static lv_obj_t *s_hint_label;
 static lv_obj_t *s_power_label;
-static char s_power_text[16] = "~--mA";
+static char s_power_text[64] = "电量 --% · ~--mA";
+static int s_power_ma_value = -1;
+static int s_power_battery_percent = -1;
+
+static void update_power_label_locked(void) {
+    if (!s_power_label) return;
+    if (s_power_battery_percent >= 0 && s_power_ma_value >= 0) {
+        snprintf(s_power_text, sizeof(s_power_text), "电量 %d%% · ~%dmA",
+                 s_power_battery_percent, s_power_ma_value);
+    } else if (s_power_battery_percent >= 0) {
+        snprintf(s_power_text, sizeof(s_power_text), "电量 %d%%", s_power_battery_percent);
+    } else if (s_power_ma_value >= 0) {
+        snprintf(s_power_text, sizeof(s_power_text), "~%dmA", s_power_ma_value);
+    } else {
+        snprintf(s_power_text, sizeof(s_power_text), "电量 --%% · ~--mA");
+    }
+    lv_label_set_text(s_power_label, s_power_text);
+}
 
 static lv_obj_t *s_panel;
 static lv_obj_t *s_panel_header;
@@ -1028,7 +1045,7 @@ static void create_texts(void)
     lv_obj_align(s_hint_label, LV_ALIGN_BOTTOM_MID, 0, s_compact ? -2 : -6);
 
     /* Live estimated current, small text under the top bar. */
-    s_power_label = make_label(s_screen, s_power_text, &ui_font_sans_9, COLOR_MUTED);
+    s_power_label = make_label(s_screen, s_power_text, &ui_font_sans_10, COLOR_TEXT);
     lv_obj_set_pos(s_power_label, 4, s_compact ? 18 : 24);
     lv_obj_set_width(s_power_label, s_width - 8);
     lv_obj_set_style_text_align(s_power_label, LV_TEXT_ALIGN_LEFT, 0);
@@ -1531,11 +1548,9 @@ void ui_status_set_recording(uint32_t session_id)
 void ui_status_set_power_ma(int est_ma)
 {
     if (est_ma < 0) est_ma = 0;
-    snprintf(s_power_text, sizeof(s_power_text), "~%dmA", est_ma);
+    s_power_ma_value = est_ma;
     _lock_acquire(&s_lvgl_lock);
-    if (s_ready && s_power_label) {
-        lv_label_set_text(s_power_label, s_power_text);
-    }
+    if (s_ready) update_power_label_locked();
     _lock_release(&s_lvgl_lock);
 }
 
@@ -1548,8 +1563,10 @@ void ui_status_set_battery(int level_percent, bool charging, bool usb_powered)
         level_percent = 100;
     }
 
+    s_power_battery_percent = level_percent;
     _lock_acquire(&s_lvgl_lock);
     if (s_ready) {
+        update_power_label_locked();
         const int max_fill = s_compact ? 9 : 12;
         const int fill_width = MAX(1, (level_percent * max_fill) / 100);
         lv_obj_set_width(s_battery_fill, fill_width);
