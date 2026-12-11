@@ -215,6 +215,7 @@ static bool s_button_pm_locked[MAX_BUTTONS];
 #endif
 static esp_timer_handle_t s_inactivity_timer;
 static int64_t s_last_activity_us;
+static int64_t s_mouse_last_active_us;  /* last real mouse motion/button (mouse mode) */
 static esp_timer_handle_t s_handshake_timer;
 static esp_timer_handle_t s_deep_sleep_timer;
 static esp_timer_handle_t s_battery_refresh_timer;
@@ -444,7 +445,8 @@ static void restart_deep_sleep_timer(void)
         return;
     }
     (void)esp_timer_stop(s_deep_sleep_timer);
-    if (s_imu_stream.active || s_audio_stream.capturing || s_ota_updating || is_external_powered()) {
+    const bool imu_busy = s_imu_stream.active && !s_mouse_mode;
+    if (imu_busy || s_audio_stream.capturing || s_ota_updating || is_external_powered()) {
         return;
     }
 
@@ -462,6 +464,14 @@ static void restart_deep_sleep_timer(void)
         }
     }
 
+    if (s_mouse_mode && s_imu_stream.active) {
+        /* Mouse mode keeps an IMU stream open; sleep after a long real idle
+         * (no motion/buttons), not just because the stream is active. */
+        const int64_t idle_us = esp_timer_get_time() - s_mouse_last_active_us;
+        if (idle_us > 0) {
+            timeout_us = idle_us >= (int64_t)timeout_us ? 1000 : timeout_us - (uint64_t)idle_us;
+        }
+    }
     esp_err_t err = esp_timer_start_once(s_deep_sleep_timer, timeout_us);
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "start deep sleep timer failed: %s", esp_err_to_name(err));
@@ -1693,7 +1703,7 @@ static void handle_button_event(const app_event_t *event)
 static void enter_deep_sleep(bool low_battery)
 {
     if (s_ota_updating || voice_ble_ota_is_active() ||
-        ((s_imu_stream.active || s_pairing_open) && !low_battery)) {
+        (((s_imu_stream.active && !s_mouse_mode) || s_pairing_open) && !low_battery)) {
         restart_deep_sleep_timer();
         return;
     }
@@ -1710,6 +1720,8 @@ static void enter_deep_sleep(bool low_battery)
 #endif
     if (low_battery) {
         close_all_streams(true, "low_battery");
+    } else if (s_mouse_mode) {
+        close_all_streams(true, "mouse_idle_sleep");
     }
 
     if (is_external_powered()) {
@@ -2110,6 +2122,18 @@ static void mouse_udp_send(uint8_t type, int16_t a, int16_t b)
 
 static void mouse_emit_move(int dx, int dy)
 {
+    /* Mouse movement counts as user activity so the screen does not dim/blank
+     * (looks like "standby") while the air-mouse is in active use. Rate-limited
+     * to 1 Hz to avoid overhead; does not change link speed (already game). */
+    if (dx != 0 || dy != 0) {
+        static int64_t s_last_mouse_note_us;
+        const int64_t now_us = esp_timer_get_time();
+        s_mouse_last_active_us = now_us;
+        if (now_us - s_last_mouse_note_us >= 1000000LL) {
+            s_last_mouse_note_us = now_us;
+            note_activity();
+        }
+    }
     if (s_mouse_udp_ready) {
         mouse_udp_send(MOUSE_PKT_MOVE, (int16_t)dx, (int16_t)dy);
         return;
@@ -2119,6 +2143,7 @@ static void mouse_emit_move(int dx, int dy)
 
 static void mouse_emit_wheel(int delta)
 {
+    if (delta != 0) s_mouse_last_active_us = esp_timer_get_time();
     if (s_mouse_udp_ready) {
         mouse_udp_send(MOUSE_PKT_WHEEL, (int16_t)delta, 0);
         return;
@@ -2149,6 +2174,7 @@ static void handle_button_gesture(const app_event_t *event)
                                     now_timestamp_ms(), "{}");
         ESP_LOGI(TAG, "mouse mode %s", s_mouse_mode ? "ON" : "OFF");
         s_mouse_ui_cal_done = false;
+        s_mouse_last_active_us = esp_timer_get_time();
         s_mouse_scroll_mode = false;
         s_am_wheel_accum = 0.0f;
         ui_status_set_mouse_mode(s_mouse_mode);
@@ -2183,6 +2209,7 @@ static void handle_button_gesture(const app_event_t *event)
             s_mouse_scroll_mode = false;
         }
         ESP_LOGI(TAG, "mouse key %s %s", s_buttons[idx].name, gname);
+        s_mouse_last_active_us = esp_timer_get_time();
         note_activity();
         return;
     }
@@ -2865,10 +2892,17 @@ static esp_err_t init_buttons(void)
 static void inactivity_timer_cb(void *arg)
 {
     (void)arg;
-    if (s_audio_stream.capturing || s_imu_stream.active || s_ota_updating) {
+    if (s_audio_stream.capturing || s_ota_updating) {
         return;  /* busy: check again next tick */
     }
-    const int64_t idle_us = esp_timer_get_time() - s_last_activity_us;
+    int64_t last_activity_us = s_last_activity_us;
+    if (s_imu_stream.active) {
+        if (!s_mouse_mode) {
+            return;  /* non-mouse stream keeps the screen on */
+        }
+        last_activity_us = s_mouse_last_active_us;
+    }
+    const int64_t idle_us = esp_timer_get_time() - last_activity_us;
     if (!s_display_dimmed && !s_screen_off) {
         if (idle_us >= ACTIVE_WINDOW_TIMEOUT_US) {
             queue_app_event(APP_EVENT_INACTIVITY_TIMEOUT);
