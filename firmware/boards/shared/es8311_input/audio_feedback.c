@@ -85,14 +85,15 @@ static int16_t feedback_sample(float t)
     return (int16_t)(sample * 32767.0f);
 }
 
-static esp_err_t init_output(const es8311_input_board_t *config, uint32_t sample_rate)
+static esp_err_t init_output(const es8311_input_board_t *config, uint32_t sample_rate,
+                             bool small_dma)
 {
     i2s_chan_config_t chan_cfg = I2S_CHANNEL_DEFAULT_CONFIG(config->i2s_port, I2S_ROLE_MASTER);
     chan_cfg.auto_clear = true;
-    /* Large DMA buffer so the (low-priority) boot task can be preempted by
-     * BLE/LVGL bring-up without the speaker underrunning (which sounded choppy). */
-    chan_cfg.dma_desc_num = 8;
-    chan_cfg.dma_frame_num = 1024;
+    /* Boot cue needs a large DMA buffer to survive bring-up; short record cues
+     * use a small one because internal RAM is already tight by then. */
+    chan_cfg.dma_desc_num = small_dma ? 3 : 8;
+    chan_cfg.dma_frame_num = small_dma ? 256 : 1024;
     ESP_RETURN_ON_ERROR(i2s_new_channel(&chan_cfg, &s_tx_handle, NULL),
                         TAG, "create i2s tx channel");
 
@@ -243,19 +244,21 @@ static void pcm_play_task(void *arg)
 }
 
 static esp_err_t play_pcm_ex(const int16_t *pcm, size_t frames, uint32_t sample_rate,
-                             int drain_override_ms, bool boot_hook)
+                             int drain_override_ms, bool boot_hook, bool small_dma)
 {
     const es8311_input_board_t config = board_es8311_input_config();
     if (config.speaker_enable == NULL) {
         return ESP_ERR_NOT_SUPPORTED;
     }
-    esp_err_t err = init_output(&config, sample_rate);
+    esp_err_t err = init_output(&config, sample_rate, small_dma);
     if (err != ESP_OK) {
+        ESP_LOGW(TAG, "init_output failed: %s", esp_err_to_name(err));
         deinit_output();
         return err;
     }
     err = config.speaker_enable(true);
     if (err != ESP_OK) {
+        ESP_LOGW(TAG, "speaker_enable failed: %s", esp_err_to_name(err));
         deinit_output();
         return err;
     }
@@ -293,12 +296,12 @@ static esp_err_t play_pcm_ex(const int16_t *pcm, size_t frames, uint32_t sample_
 
 static esp_err_t play_pcm(const int16_t *pcm, size_t frames, uint32_t sample_rate)
 {
-    return play_pcm_ex(pcm, frames, sample_rate, -1, true);
+    return play_pcm_ex(pcm, frames, sample_rate, -1, true, false);
 }
 
 esp_err_t es8311_input_play_pcm(const int16_t *pcm, size_t frames, uint32_t sample_rate)
 {
-    return play_pcm_ex(pcm, frames, sample_rate, -1, false);
+    return play_pcm_ex(pcm, frames, sample_rate, -1, false, false);
 }
 
 esp_err_t es8311_input_play_boot(void)
@@ -351,7 +354,7 @@ static esp_err_t play_two_note_cue(float f1, float f2, float duration_sec)
         pcm[i * FEEDBACK_CHANNELS + 1] = v;
     }
     const int drain_ms = (int)(duration_sec * 1000.0f) + 40;
-    const esp_err_t err = play_pcm_ex(pcm, (size_t)total_frames, FEEDBACK_SAMPLE_RATE, drain_ms, false);
+    const esp_err_t err = play_pcm_ex(pcm, (size_t)total_frames, FEEDBACK_SAMPLE_RATE, drain_ms, false, true);
     heap_caps_free(pcm);
     return err;
 }
