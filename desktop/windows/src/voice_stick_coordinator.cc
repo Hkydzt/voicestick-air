@@ -1293,7 +1293,8 @@ void VoiceStickCoordinator::HandleImuFrame(const ImuStreamFrame& frame, const st
         const std::string removed = StripEdges(before.substr(display.size()));
         if (!removed.empty()) live_deleted_phrases_.push_back(removed);
     }
-    ble_->PlayAudioCue(device_id, 4);
+    /* No audio cue while recording/finalizing: playing it can disrupt the
+     * capture pipeline. Post-transcription confirmation still plays a cue. */
     LogCoordinatorLine("shake trim live dev=VS-" + device_id + " remaining_bytes=" +
                        std::to_string(display.size()));
     ui_->ShowPartial(display, device_id);

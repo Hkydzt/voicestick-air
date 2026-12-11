@@ -1620,6 +1620,10 @@ static void handle_control_rpc(const char *json)
         const int kind = cJSON_IsNumber(kindj) ? kindj->valueint : 0;
         if (kind < 1 || kind > 7) {
             send_rpc_error(has_id, id_num, "invalid_params", "kind must be 1..7");
+        } else if (s_audio_stream.capturing || audio_pipeline_is_running()) {
+            /* Never touch I2S/audio output while capture/pipeline is active: it
+             * can break the microphone path and leave the next recording mute. */
+            send_rpc_result(has_id, id_num, cJSON_CreateObject());
         } else {
             (void)board_speaker_play_cue((uint8_t)kind);
             send_rpc_result(has_id, id_num, cJSON_CreateObject());

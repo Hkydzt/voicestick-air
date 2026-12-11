@@ -1,4 +1,4 @@
 ﻿version=0.6.44
-build_time=2026-12-11 15:54:14
-sha256=995DA938180DD404D6C3A655752447D1BA8E4BE5D7AA92C2A261303EA8A8DA18
-note=combined battery+power label under top bar
+build_time=2026-12-11 16:01:53
+sha256=AD63CC6FDC24690B83C2A472E31A6DEDA16073A839C00BD57C419A92C45EB528
+note=no audio cue during capture; fix mute after shake
