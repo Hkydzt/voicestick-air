@@ -113,19 +113,14 @@ std::wstring ProcessImageBaseName(DWORD pid) {
     return LowerWide(name);
 }
 
-bool IsCloudDesktopWindow(HWND hwnd, DWORD pid) {
+bool IsClaudeDesktopWindow(HWND hwnd, DWORD pid) {
     const std::wstring exe = ProcessImageBaseName(pid);
-    if (exe.find(L"clouddesktop") != std::wstring::npos ||
-        exe.find(L"cloud desktop") != std::wstring::npos ||
-        exe.find(L"cloudpc") != std::wstring::npos) {
+    if (exe == L"claude.exe" || exe.find(L"claude") != std::wstring::npos) {
         return true;
     }
     wchar_t title[256]{};
     GetWindowTextW(hwnd, title, static_cast<int>(std::size(title)));
-    const std::wstring lower = LowerWide(title);
-    return lower.find(L"cloud desktop") != std::wstring::npos ||
-           lower.find(L"clouddesktop") != std::wstring::npos ||
-           lower.find(L"云桌面") != std::wstring::npos;
+    return LowerWide(title).find(L"claude") != std::wstring::npos;
 }
 
 } // namespace
@@ -600,8 +595,8 @@ bool InputInjectorWin::PasteTo(const Target& target, const std::string& text, bo
     if (press_enter) {
         Sleep(120);
         if (still_focused()) {
-            if (IsCloudDesktopWindow(destination, process_id)) {
-                /* Cloud Desktop: send with Ctrl+Enter instead of plain Enter. */
+            if (IsClaudeDesktopWindow(destination, process_id)) {
+                /* Claude Desktop: send with Ctrl+Enter instead of plain Enter. */
                 std::array ctrl_enter{Key(VK_CONTROL), Key(VK_RETURN),
                                       Key(VK_RETURN, KEYEVENTF_KEYUP),
                                       Key(VK_CONTROL, KEYEVENTF_KEYUP)};
