@@ -13,7 +13,7 @@ menu "Voice Stick"
     config VOICE_STICK_CONNECTED_SLEEP_TIMEOUT_S
         int "Idle time on battery while a host is connected before deep sleep (seconds)"
         range 0 86400
-        default 600
+        default 300
         help
             0 keeps the BLE connection alive while the device is idle on
             battery; light sleep and the slow BLE connection interval keep
