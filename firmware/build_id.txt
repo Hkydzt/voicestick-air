@@ -1,4 +1,4 @@
 ﻿version=0.6.44
-build_time=2026-12-11 11:18:42
-sha256=DD0C9AB031E354F4B82123E8FA9B772AB1FBA38BA459056CBF74E41B298F959C
-note=high priority cues: mouse mode, calibrated, shake, error
+build_time=2026-12-11 11:24:56
+sha256=FDE772795FC85AF40440F119905B81C0353118DD31FF1517873EFB3185486DB8
+note=shake cue louder (post-transcription included)

@@ -404,8 +404,8 @@ esp_err_t es8311_input_play_cue(uint8_t kind)
     case 1: return play_two_note_cue(1046.50f, 1318.51f, 0.18f);  /* up */
     case 2: return play_two_note_cue(1318.51f, 1046.50f, 0.18f);  /* down */
     case 3: return play_single_note_cue(1318.51f, 0.10f, 0.16f);  /* ding */
-    case 4: return play_single_note_cue(2093.00f, 0.06f, 0.15f);  /* tick */
-    case 5: return play_single_note_cue(440.00f, 0.08f, 0.16f);   /* low tick */
+    case 4: return play_single_note_cue(2093.00f, 0.12f, 0.24f);  /* clear tick */
+    case 5: return play_single_note_cue(440.00f, 0.12f, 0.22f);   /* low tick */
     case 6: return play_two_note_cue(440.00f, 329.63f, 0.20f);    /* error down */
     default: return ESP_ERR_INVALID_ARG;
     }
