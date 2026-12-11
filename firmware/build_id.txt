@@ -1,4 +1,4 @@
 ﻿version=0.6.44
-build_time=2026-12-11 14:41:20
-sha256=FCDE40188AB1CF21AF974ECF4E82577F105EA33F5559E97F31F8104E1EDE77BA
-note=wheel mode calibration hint + done ding; includes long/double swap
+build_time=2026-12-11 15:36:37
+sha256=5E4E1D0C85A40BDC628A0532CABAB7159EFC0989BD2FB111E94730C1118F51BB
+note=wheel mode fast calibration 0.25s/8 samples

@@ -199,6 +199,7 @@ static am_vec3 s_am_cal_prev_accel;
 static bool s_am_cal_has_prev;
 static int64_t s_am_still_us;
 static bool s_am_moving;            /* air-mouse steady detector says motion */
+static bool s_am_fast_cal;           /* wheel mode: allow quicker, slightly looser calibration */
 static float s_am_filt_yaw, s_am_filt_pitch;
 static float s_am_pend_x, s_am_pend_y;
 static float s_att_base_ax;         /* accel at the press instant (baseline) */
@@ -1571,6 +1572,7 @@ static void handle_control_rpc(const char *json)
         s_mouse_last_active_us = esp_timer_get_time();
         s_mouse_scroll_mode = false;
         s_wheel_mode = false;
+        s_am_fast_cal = false;
         s_am_wheel_accum = 0.0f;
         ui_status_set_mouse_mode(on);
         ui_status_set_mouse_calibrating(on);
@@ -1587,11 +1589,13 @@ static void handle_control_rpc(const char *json)
         s_am_pend_y = 0.0f;
         if (on) {
             am_reset();
+            s_am_fast_cal = true;
             s_wheel_calibrated_logged = false;
             (void)s_imu->set_enabled(true, true, 100);
             (void)board_speaker_play_cue(1);
             ui_status_set_idle_hint("滚轮模式：校准中，请保持不动");
         } else {
+            s_am_fast_cal = false;
             if (!s_imu_stream.active && s_imu) (void)s_imu->set_enabled(false, false, 0);
             (void)board_speaker_play_cue(2);
             ui_status_set_idle_hint("");
@@ -2033,7 +2037,9 @@ static void am_calibrate(am_vec3 gyro, am_vec3 accel, int64_t now) {
                               am_len(am_sub(accel, s_am_cal_prev_accel)) < 0.04f;
     s_am_cal_prev_accel = accel;
     s_am_cal_has_prev = true;
-    const bool still = (gn < 1.8f) && (an > 0.85f && an < 1.15f) && accel_stable;
+    const bool still = s_am_fast_cal
+                           ? ((gn < 6.0f) && (an > 0.82f && an < 1.18f))
+                           : ((gn < 1.8f) && (an > 0.85f && an < 1.15f) && accel_stable);
     if (!still) {
         /* Motion: discard the candidate window, wait for stillness again. */
         s_am_cal_n = 0;
@@ -2046,8 +2052,8 @@ static void am_calibrate(am_vec3 gyro, am_vec3 accel, int64_t now) {
     s_am_cal_gyro_sum = am_add(s_am_cal_gyro_sum, gyro);
     s_am_cal_accel_sum = am_add(s_am_cal_accel_sum, accel);
     s_am_cal_n++;
-    const bool enough_samples = (s_am_cal_n >= 20);
-    const bool enough_time = (now - s_am_window_start_us >= 500000); /* 0.5 s still */
+    const bool enough_samples = (s_am_cal_n >= (s_am_fast_cal ? 8 : 20));
+    const bool enough_time = (now - s_am_window_start_us >= (s_am_fast_cal ? 250000 : 500000));
     if (!enough_samples || !enough_time) return;
     const float inv = 1.0f / (float)s_am_cal_n;
     s_am_bias = am_make(s_am_cal_gyro_sum.x * inv, s_am_cal_gyro_sum.y * inv, s_am_cal_gyro_sum.z * inv);
@@ -2229,6 +2235,7 @@ static void handle_button_gesture(const app_event_t *event)
         s_mouse_last_active_us = esp_timer_get_time();
         s_mouse_scroll_mode = false;
         s_wheel_mode = false;
+        s_am_fast_cal = false;
         s_am_wheel_accum = 0.0f;
         ui_status_set_mouse_mode(s_mouse_mode);
         ui_status_set_mouse_calibrating(s_mouse_mode);
@@ -2277,6 +2284,7 @@ static void handle_button_gesture(const app_event_t *event)
             s_am_pend_x = 0.0f;
             s_am_pend_y = 0.0f;
             am_reset();
+            s_am_fast_cal = true;
             s_wheel_calibrated_logged = false;
             (void)s_imu->set_enabled(true, true, 100);
             (void)board_speaker_play_cue(1);
@@ -2289,6 +2297,7 @@ static void handle_button_gesture(const app_event_t *event)
     if (!s_mouse_mode && is_primary && event->gesture == BUTTON_GESTURE_LONG_UP) {
         if (s_wheel_mode) {
             s_wheel_mode = false;
+            s_am_fast_cal = false;
             if (!s_imu_stream.active) (void)s_imu->set_enabled(false, false, 0);
             (void)board_speaker_play_cue(2);
             ui_status_set_idle_hint("");
