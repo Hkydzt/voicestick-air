@@ -1590,7 +1590,7 @@ static void handle_control_rpc(const char *json)
             s_wheel_calibrated_logged = false;
             (void)s_imu->set_enabled(true, true, 100);
             (void)board_speaker_play_cue(1);
-            ui_status_set_idle_hint("滚轮模式：倾斜滚动");
+            ui_status_set_idle_hint("滚轮模式：校准中，请保持不动");
         } else {
             if (!s_imu_stream.active && s_imu) (void)s_imu->set_enabled(false, false, 0);
             (void)board_speaker_play_cue(2);
@@ -2280,7 +2280,7 @@ static void handle_button_gesture(const app_event_t *event)
             s_wheel_calibrated_logged = false;
             (void)s_imu->set_enabled(true, true, 100);
             (void)board_speaker_play_cue(1);
-            ui_status_set_idle_hint("滚轮模式：倾斜滚动");
+            ui_status_set_idle_hint("滚轮模式：校准中，请保持不动");
             ESP_LOGI(TAG, "wheel mode ON (hold)");
         }
         note_activity();
@@ -2451,6 +2451,12 @@ static void app_event_task(void *arg)
                                               (float)az_raw / lsb);
                     am_sample(gyro_p, accel_p, wnow);
                     if (s_am_calibrated) {
+                        if (!s_wheel_calibrated_logged) {
+                            s_wheel_calibrated_logged = true;
+                            ui_status_set_idle_hint("滚轮模式：倾斜滚动");
+                            (void)board_speaker_play_cue(3);
+                            ESP_LOGI(TAG, "wheel mode calibrated");
+                        }
                         s_am_wheel_accum += (-s_am_pend_y) * 0.02f;
                         s_am_pend_x = 0.0f;
                         s_am_pend_y = 0.0f;

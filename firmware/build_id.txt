@@ -1,4 +1,4 @@
 ﻿version=0.6.44
-build_time=2026-12-11 14:33:17
-sha256=0FE0A6A6493719CC302CFC04F2506E55D156E60E918B4F00465DEAA5F530D75D
-note=swap: double cancels/restores, hold primary = wheel mode
+build_time=2026-12-11 14:41:20
+sha256=FCDE40188AB1CF21AF974ECF4E82577F105EA33F5559E97F31F8104E1EDE77BA
+note=wheel mode calibration hint + done ding; includes long/double swap
