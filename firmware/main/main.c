@@ -489,7 +489,7 @@ static void update_ble_link_speed(void)
     }
     if (s_ota_updating || voice_ble_ota_is_active()) {
         (void)voice_ble_request_fast_interval();
-    } else if (s_imu_stream.active && s_imu_stream.rate_hz == 100) {
+    } else if (s_imu_stream.active && s_imu_stream.rate_hz >= 100) {
         (void)voice_ble_request_game_interval();
     } else if (!s_handshake_window_open) {
         (void)voice_ble_request_slow_interval();
