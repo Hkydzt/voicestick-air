@@ -1,4 +1,4 @@
 ﻿version=0.6.44
-build_time=2026-12-10 21:10:00
-sha256=DA1C00ECDAA69DE7350FFDFAB5044A5A9390ABCBC1D6A1812029FABF79C53F9F
-note=tilt samples only while side button held (20Hz accel local)
+build_time=2026-12-11 09:27:24
+sha256=464074C062776CC3F85E3D04EF9DBD86BAD59B3EC787FC4A4A4451081E884524
+note=connected idle deep sleep after 600s
