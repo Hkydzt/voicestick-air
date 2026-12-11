@@ -1,4 +1,4 @@
 ﻿version=0.6.44
-build_time=2026-12-11 13:37:58
-sha256=B7D9C8BEC768DACD5E9291E058CF21A9B3E2D60A7B92B1A3D3F1C5666E55B093
-note=mouse mode allowed to dim/off despite imu stream
+build_time=2026-12-11 14:08:03
+sha256=786E1E1FF4FE574D6B1A0EA97DA7A172BFD67234E0D2525682C72CDD87847241
+note=normal-mode primary double toggles wheel mode

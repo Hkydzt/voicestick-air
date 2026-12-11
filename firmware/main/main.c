@@ -178,6 +178,9 @@ static bool s_side_active;          /* side button currently held (tilt on) */
 static bool s_mouse_mode;           /* mouse-like focus mode (toggled by primary triple-click) */
 static bool s_mouse_ui_cal_done;
 static bool s_mouse_scroll_mode;   /* side held -> tilt = wheel scroll */
+static bool s_wheel_mode;          /* normal mode: primary double toggles wheel */
+static int64_t s_wheel_next_us;
+static bool s_wheel_calibrated_logged;
 static float s_am_wheel_accum;
 static int s_mouse_udp_sock = -1;
 static struct sockaddr_in s_mouse_udp_addr;
@@ -1566,6 +1569,7 @@ static void handle_control_rpc(const char *json)
         s_mouse_ui_cal_done = false;
         s_mouse_last_active_us = esp_timer_get_time();
         s_mouse_scroll_mode = false;
+        s_wheel_mode = false;
         s_am_wheel_accum = 0.0f;
         ui_status_set_mouse_mode(on);
         ui_status_set_mouse_calibrating(on);
@@ -2200,6 +2204,7 @@ static void handle_button_gesture(const app_event_t *event)
         s_mouse_ui_cal_done = false;
         s_mouse_last_active_us = esp_timer_get_time();
         s_mouse_scroll_mode = false;
+        s_wheel_mode = false;
         s_am_wheel_accum = 0.0f;
         ui_status_set_mouse_mode(s_mouse_mode);
         ui_status_set_mouse_calibrating(s_mouse_mode);
@@ -2234,6 +2239,33 @@ static void handle_button_gesture(const app_event_t *event)
         }
         ESP_LOGI(TAG, "mouse key %s %s", s_buttons[idx].name, gname);
         s_mouse_last_active_us = esp_timer_get_time();
+        note_activity();
+        return;
+    }
+
+    /* Normal mode: primary double-click toggles the wheel mode. While active,
+     * tilt scrolls the wheel just like holding the side button in mouse mode. */
+    if (event->gesture == BUTTON_GESTURE_DOUBLE && is_primary) {
+        s_wheel_mode = !s_wheel_mode;
+        s_wheel_next_us = 0;
+        s_am_wheel_accum = 0.0f;
+        s_am_pend_x = 0.0f;
+        s_am_pend_y = 0.0f;
+        if (s_wheel_mode) {
+            am_reset();
+            s_wheel_calibrated_logged = false;
+            (void)s_imu->set_enabled(true, true, 100);
+            (void)board_speaker_play_cue(1);
+        } else {
+            if (!s_imu_stream.active) (void)s_imu->set_enabled(false, false, 0);
+            (void)board_speaker_play_cue(2);
+        }
+        ESP_LOGI(TAG, "wheel mode %s", s_wheel_mode ? "ON" : "OFF");
+        note_activity();
+        return;
+    }
+    if (s_wheel_mode) {
+        /* Wheel mode consumes other gestures; only primary double exits. */
         note_activity();
         return;
     }
@@ -2365,6 +2397,46 @@ static void app_event_task(void *arg)
     app_event_t event;
     while (true) {
         TickType_t wait = portMAX_DELAY;
+        if (s_wheel_mode && !s_imu_stream.active) {
+            const int64_t wnow = esp_timer_get_time();
+            if (wnow >= s_wheel_next_us) {
+                uint8_t samples[12];
+                if (s_imu->read_samples(true, samples)) {
+                    const int16_t ax_raw = (int16_t)((uint16_t)samples[0] | ((uint16_t)samples[1] << 8));
+                    const int16_t ay_raw = (int16_t)((uint16_t)samples[2] | ((uint16_t)samples[3] << 8));
+                    const int16_t az_raw = (int16_t)((uint16_t)samples[4] | ((uint16_t)samples[5] << 8));
+                    const int16_t gx_raw = (int16_t)((uint16_t)samples[6] | ((uint16_t)samples[7] << 8));
+                    const int16_t gy_raw = (int16_t)((uint16_t)samples[8] | ((uint16_t)samples[9] << 8));
+                    const int16_t gz_raw = (int16_t)((uint16_t)samples[10] | ((uint16_t)samples[11] << 8));
+                    const float lsb = s_imu->accel_lsb_per_g ? (float)s_imu->accel_lsb_per_g : 8192.0f;
+                    const float glsb = s_imu->gyro_lsb_per_dps ? (float)s_imu->gyro_lsb_per_dps : 16.384f;
+                    am_vec3 gyro = am_make((float)gx_raw / glsb, (float)gy_raw / glsb,
+                                           (float)gz_raw / glsb);
+                    am_vec3 gyro_p = am_make(gyro.y, -gyro.x, gyro.z);
+                    am_vec3 accel_p = am_make((float)ay_raw / lsb, -(float)ax_raw / lsb,
+                                              (float)az_raw / lsb);
+                    am_sample(gyro_p, accel_p, wnow);
+                    if (s_am_calibrated) {
+                        if (!s_wheel_calibrated_logged) {
+                            s_wheel_calibrated_logged = true;
+                            ESP_LOGI(TAG, "wheel mode ready");
+                        }
+                        s_am_wheel_accum += (-s_am_pend_y) * 0.02f;
+                        s_am_pend_x = 0.0f;
+                        s_am_pend_y = 0.0f;
+                        const int wt = (int)s_am_wheel_accum;
+                        if (wt != 0) {
+                            s_am_wheel_accum -= (float)wt;
+                            mouse_emit_wheel(wt);
+                            note_activity();
+                        }
+                    }
+                }
+                s_wheel_next_us = wnow + 10000;  /* 100 Hz */
+            }
+            const int64_t wrem = s_wheel_next_us - esp_timer_get_time();
+            wait = wrem > 0 ? pdMS_TO_TICKS((wrem + 999) / 1000) : 0;
+        }
         if (s_tilt_local_active && !s_imu_stream.active) {
             const int64_t tnow = esp_timer_get_time();
             if (tnow >= s_tilt_local_next_us) {
@@ -2686,6 +2758,10 @@ static void app_event_task(void *arg)
             }
             break;
         case APP_EVENT_BLE_DISCONNECTED:
+            if (s_wheel_mode) {
+                s_wheel_mode = false;
+                if (!s_imu_stream.active && s_imu) (void)s_imu->set_enabled(false, false, 0);
+            }
             if (s_tilt_local_active) {
                 s_tilt_local_active = false;
                 if (!s_imu_stream.active && s_imu) (void)s_imu->set_enabled(false, false, 0);
