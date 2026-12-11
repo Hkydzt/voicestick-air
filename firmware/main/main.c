@@ -1609,7 +1609,8 @@ static void handle_button_event(const app_event_t *event)
         if (down) {
             if (!s_imu_stream.active && !s_mouse_mode && !s_audio_stream.capturing && s_imu &&
                 !s_tilt_local_active) {
-                if (s_imu->set_enabled(true, false, 20) == ESP_OK) {
+                const bool tilt_ok = s_imu->set_enabled(true, false, 20);
+                if (tilt_ok) {
                     s_tilt_local_active = true;
                     s_tilt_local_next_us = 0;
                 }
@@ -2270,6 +2271,23 @@ static void app_event_task(void *arg)
     app_event_t event;
     while (true) {
         TickType_t wait = portMAX_DELAY;
+        if (s_tilt_local_active && !s_imu_stream.active) {
+            const int64_t tnow = esp_timer_get_time();
+            if (tnow >= s_tilt_local_next_us) {
+                uint8_t samples[12];
+                const bool ok = s_imu->read_samples(false, samples);
+                if (ok) {
+                    const int16_t ax_raw = (int16_t)((uint16_t)samples[0] | ((uint16_t)samples[1] << 8));
+                    const int16_t ay_raw = (int16_t)((uint16_t)samples[2] | ((uint16_t)samples[3] << 8));
+                    const float lsb = s_imu->accel_lsb_per_g
+                                          ? (float)s_imu->accel_lsb_per_g : 8192.0f;
+                    process_conditional_tilt((float)ax_raw / lsb, (float)ay_raw / lsb, tnow);
+                }
+                s_tilt_local_next_us = tnow + 50000;
+            }
+            const int64_t rem = s_tilt_local_next_us - esp_timer_get_time();
+            wait = rem > 0 ? pdMS_TO_TICKS((rem + 999) / 1000) : 0;
+        }
         if (s_imu_stream.active) {
             const int64_t now = esp_timer_get_time();
             if (now >= s_imu_stream.lease_until_us || !voice_ble_is_connected()) {
@@ -2441,8 +2459,9 @@ static void app_event_task(void *arg)
                 const int64_t remaining = s_imu_stream.next_sample_us - esp_timer_get_time();
                 wait = remaining > 0 ? pdMS_TO_TICKS((remaining + 999) / 1000) : 0;
             }
-        } else if (s_tilt_local_active) {
-            /* Side button held: sample accelerometer locally just for tilt. */
+        } else if (false) {
+            /* duplicate local sampling path disabled (handled above) */
+            static int tilt_dbg_n;
             const int64_t now = esp_timer_get_time();
             if (now >= s_tilt_local_next_us) {
                 uint8_t samples[12];
@@ -2451,7 +2470,14 @@ static void app_event_task(void *arg)
                     const int16_t ay_raw = (int16_t)((uint16_t)samples[2] | ((uint16_t)samples[3] << 8));
                     const float lsb = s_imu->accel_lsb_per_g
                                           ? (float)s_imu->accel_lsb_per_g : 8192.0f;
-                    process_conditional_tilt((float)ax_raw / lsb, (float)ay_raw / lsb, now);
+                    const float gx = (float)ax_raw / lsb;
+                    const float gy = (float)ay_raw / lsb;
+                    if ((++tilt_dbg_n % 10) == 0) {
+                        const int sg = side_button_gpio();
+                        ESP_LOGI(TAG, "tilt local ax=%.2f ay=%.2f side=%d",
+                                 gx, gy, sg >= 0 ? gpio_get_level((gpio_num_t)sg) : -1);
+                    }
+                    process_conditional_tilt(gx, gy, now);
                 }
                 s_tilt_local_next_us = now + 50000;  /* 20 Hz */
             }
