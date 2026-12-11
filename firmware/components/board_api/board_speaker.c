@@ -21,6 +21,12 @@ __attribute__((weak)) esp_err_t board_speaker_play_cue(uint8_t kind)
     return ESP_ERR_NOT_SUPPORTED;
 }
 
+__attribute__((weak)) esp_err_t board_speaker_set_cue_volume(uint8_t percent)
+{
+    (void)percent;
+    return ESP_ERR_NOT_SUPPORTED;
+}
+
 __attribute__((weak)) void board_battery_set_busy(bool busy)
 {
     (void)busy;

@@ -519,6 +519,7 @@ void Win32App::SetConnectedDevices(const std::vector<ConnectedDevice>& devices) 
         for (const auto& added : devices) {
             if (std::ranges::find(previous, added.id, &ConnectedDevice::id) == previous.end()) {
                 DeviceHistoryAppend(added.id, "connect", "设备已连接");
+                if (ble_central_) ble_central_->SetAudioVolume(added.id, config_.audio_cue_volume_percent);
             }
         }
         connected_devices_ = devices;
@@ -1556,6 +1557,11 @@ void Win32App::ShowSettings() {
             config_ = std::move(new_config);
             SetUiFont(Utf16(config_.ui_font_family), config_.ui_font_scale_percent);
             if (coordinator_) coordinator_->UpdateConfig(config_);
+            if (ble_central_) {
+                for (const auto& device : connected_devices_) {
+                    ble_central_->SetAudioVolume(device.id, config_.audio_cue_volume_percent);
+                }
+            }
             if (overlay_) { overlay_->SetSize(config_.overlay_size); overlay_->ReloadThemeFont(); }
             LogLine("Settings saved");
         };

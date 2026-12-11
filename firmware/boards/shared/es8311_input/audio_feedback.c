@@ -27,6 +27,8 @@ void (*g_boot_cue_start_hook)(void) = NULL;
 #define FEEDBACK_DURATION_SEC 2.60f
 #define FEEDBACK_TWO_PI 6.283185307179586f
 
+static int s_cue_volume_percent = 100;  /* 0..100, applies to record/short cues */
+
 static i2s_chan_handle_t s_tx_handle;
 static esp_codec_dev_handle_t s_codec;
 static const audio_codec_ctrl_if_t *s_ctrl_if;
@@ -331,6 +333,8 @@ esp_err_t es8311_input_play_boot(void)
  * cue itself is only ~0.2 s. */
 static esp_err_t play_two_note_cue(float f1, float f2, float duration_sec)
 {
+    if (s_cue_volume_percent <= 0) return ESP_OK;
+    const float vol = (float)s_cue_volume_percent / 100.0f;
     const int total_frames = (int)(FEEDBACK_SAMPLE_RATE * duration_sec);
     if (total_frames <= 0) return ESP_ERR_INVALID_ARG;
     const size_t bytes = (size_t)total_frames * FEEDBACK_CHANNELS * sizeof(int16_t);
@@ -341,8 +345,8 @@ static esp_err_t play_two_note_cue(float f1, float f2, float duration_sec)
     for (int i = 0; i < total_frames; ++i) {
         const float t = (float)i / (float)FEEDBACK_SAMPLE_RATE;
         float s = 0.0f;
-        s += 0.18f * note_env(t, 0.0f, 0.006f, 16.0f) * sinf(FEEDBACK_TWO_PI * f1 * t);
-        s += 0.18f * note_env(t, 0.060f, 0.006f, 16.0f) * sinf(FEEDBACK_TWO_PI * f2 * t);
+        s += (0.18f * vol) * note_env(t, 0.0f, 0.006f, 16.0f) * sinf(FEEDBACK_TWO_PI * f1 * t);
+        s += (0.18f * vol) * note_env(t, 0.060f, 0.006f, 16.0f) * sinf(FEEDBACK_TWO_PI * f2 * t);
         if (t > fade_start) {
             float f = (duration_sec - t) / fade_len;
             if (f < 0.0f) f = 0.0f;
@@ -371,6 +375,8 @@ esp_err_t es8311_input_play_record_stop(void)
 
 static esp_err_t play_single_note_cue(float freq, float duration_sec, float amp)
 {
+    if (s_cue_volume_percent <= 0) return ESP_OK;
+    amp *= (float)s_cue_volume_percent / 100.0f;
     const int total_frames = (int)(FEEDBACK_SAMPLE_RATE * duration_sec);
     if (total_frames <= 0) return ESP_ERR_INVALID_ARG;
     const size_t bytes = (size_t)total_frames * FEEDBACK_CHANNELS * sizeof(int16_t);
@@ -398,6 +404,12 @@ static esp_err_t play_single_note_cue(float freq, float duration_sec, float amp)
 }
 
 /* kind: 1 mouse_on, 2 mouse_off, 3 calibrated, 4 shake_ok, 5 shake_empty, 6 error */
+esp_err_t es8311_input_set_cue_volume(uint8_t percent)
+{
+    s_cue_volume_percent = percent > 100 ? 100 : percent;
+    return ESP_OK;
+}
+
 esp_err_t es8311_input_play_cue(uint8_t kind)
 {
     switch (kind) {

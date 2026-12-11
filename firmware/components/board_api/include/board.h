@@ -53,6 +53,7 @@ esp_err_t board_speaker_play_boot(void);
 esp_err_t board_speaker_play_record_start(void);
 esp_err_t board_speaker_play_record_stop(void);
 esp_err_t board_speaker_play_cue(uint8_t kind);
+esp_err_t board_speaker_set_cue_volume(uint8_t percent);
 
 esp_err_t board_power_events_init(board_power_event_cb_t callback);
 /* Call from task context after the callback fired. */

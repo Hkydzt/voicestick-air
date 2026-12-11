@@ -240,6 +240,11 @@ void ApplyConfigValue(AppConfig& config, const std::string& key, const std::stri
     if (key == "mouse_use_wifi") config.mouse_use_wifi = BoolValue(value, config.mouse_use_wifi);
     if (key == "refine_language" && !value.empty()) config.refine_language = value;
     if (key == "ui_font_family" && !value.empty()) config.ui_font_family = value;
+    if (key == "audio_cue_volume_percent") {
+        try { config.audio_cue_volume_percent = std::stoi(value); } catch (...) {}
+        if (config.audio_cue_volume_percent < 0) config.audio_cue_volume_percent = 0;
+        if (config.audio_cue_volume_percent > 100) config.audio_cue_volume_percent = 100;
+    }
     if (key == "ui_font_scale_percent") {
         try { config.ui_font_scale_percent = std::stoi(value); } catch (...) {}
         if (config.ui_font_scale_percent < 70) config.ui_font_scale_percent = 70;
@@ -405,6 +410,9 @@ AppConfig AppConfig::Load() {
         if (const auto v = table["ui_font_scale_percent"].value<int>(); v && *v >= 70 && *v <= 200) {
             config.ui_font_scale_percent = *v;
         }
+        if (const auto v = table["audio_cue_volume_percent"].value<int>(); v && *v >= 0 && *v <= 100) {
+            config.audio_cue_volume_percent = *v;
+        }
         if (auto value = TomlBool(table, "auto_enter")) config.auto_enter = *value;
         if (auto value = TomlBool(table, "debug_audio_cache")) config.debug_audio_cache = *value;
         if (auto value = TomlString(table, "debug_audio_dir"); value && !value->empty()) {
@@ -461,6 +469,7 @@ void AppConfig::Save() const {
     output << "refine_language = \"" << TomlEscape(refine_language) << "\"\n";
     output << "ui_font_family = \"" << TomlEscape(ui_font_family) << "\"\n";
     output << "ui_font_scale_percent = " << ui_font_scale_percent << "\n";
+    output << "audio_cue_volume_percent = " << audio_cue_volume_percent << "\n";
     output << "mouse_sensitivity_x_percent = " << mouse_sensitivity_x_percent << "\n";
     output << "mouse_sensitivity_y_percent = " << mouse_sensitivity_y_percent << "\n";
     output << "auto_enter = " << (auto_enter ? "true" : "false") << "\n";

@@ -113,6 +113,7 @@ struct AppConfig {
     std::string refine_language = "auto";   /* polish output language: auto/zh/zh-Hant/en/ja/ko */
     std::string ui_font_family = "Microsoft YaHei UI";
     int ui_font_scale_percent = 100;
+    int audio_cue_volume_percent = 80;  /* device cue volume 0..100 */
     bool debug_audio_cache = false;
     std::filesystem::path debug_audio_directory;
 

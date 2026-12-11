@@ -105,6 +105,7 @@ private:
     HWND overlay_size_combo_ = nullptr;
     HWND mouse_sensitivity_x_combo_ = nullptr;
     HWND mouse_sensitivity_y_combo_ = nullptr;
+    HWND audio_volume_combo_ = nullptr;
     HWND llm_base_edit_ = nullptr;
     HWND llm_model_edit_ = nullptr;
     HWND llm_key_edit_ = nullptr;
@@ -119,7 +120,7 @@ private:
     std::vector<HWND> label_controls_;
 
     static constexpr int kClientWidth = 640;
-    static constexpr int kClientHeight = 610;
+    static constexpr int kClientHeight = 640;
     static constexpr UINT kIdProviderCombo = 2001;
     static constexpr UINT kIdApiKeyEdit = 2002;
     static constexpr UINT kIdHotwordsEdit = 2004;
@@ -142,6 +143,7 @@ private:
     static constexpr UINT kIdViewDeviceLog = 2027;
     static constexpr UINT kIdUiFontCombo = 2024;
     static constexpr UINT kIdUiFontSizeCombo = 2025;
+    static constexpr UINT kIdAudioVolumeCombo = 2028;
 };
 
 } // namespace voicestick

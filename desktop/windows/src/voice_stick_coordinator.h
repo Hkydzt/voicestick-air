@@ -99,6 +99,7 @@ public:
     virtual void StopImu(const std::string& device_id) = 0;
     virtual void SetMouseNet(const std::string& device_id, const std::string& ip, int port) {}
     virtual void PlayAudioCue(const std::string& device_id, int kind) {}
+    virtual void SetAudioVolume(const std::string& device_id, int volume) {}
     virtual std::vector<std::string> ConnectedReadyDeviceIds() const = 0;
     virtual void UpdateFirmware(ByteVector image,
                                 const std::string& device_id,

@@ -252,6 +252,7 @@ HWND CreateCombo(HWND parent, int x, int y, int w, int h, UINT id, HINSTANCE ins
 }
 
 constexpr int kMouseSensitivityPercents[] = {75, 100, 150, 200, 250, 300, 400};
+constexpr int kAudioCueVolumePercents[] = {0, 20, 40, 60, 80, 100};
 
 constexpr const wchar_t* kUiFontChoices[] = {
     L"Microsoft YaHei UI", L"微软雅黑", L"等线", L"宋体", L"Segoe UI", L"Arial"};
@@ -635,6 +636,15 @@ void SettingsDialog::BuildControls() {
     mouse_sensitivity_x_combo_ = make_sens_combo(L"水平灵敏度：", kIdMouseSensitivityXCombo);
     mouse_sensitivity_y_combo_ = make_sens_combo(L"垂直灵敏度：", kIdMouseSensitivityYCombo);
 
+    remember_label(CreateLabel(hwnd_, L"音效音量：", Dp(10), y + Dp(3), label_w, Dp(20), instance_));
+    audio_volume_combo_ = remember(CreateCombo(hwnd_, ctrl_x, y, ctrl_w, Dp(200),
+                                               kIdAudioVolumeCombo, instance_));
+    for (int pct : kAudioCueVolumePercents) {
+        const std::wstring l = pct == 0 ? L"静音 (0%)" : (std::to_wstring(pct) + L"%");
+        SendMessageW(audio_volume_combo_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(l.c_str()));
+    }
+    y += row_h + Dp(6);
+
     remember_label(CreateLabel(hwnd_, L"调试：", Dp(10), y + Dp(3), label_w,
                                Dp(20), instance_));
     debug_audio_check_ = remember(CreateButton(hwnd_, L"保存调试音频文件", ctrl_x, y,
@@ -706,6 +716,13 @@ void SettingsDialog::LoadConfigIntoControls() {
         set_sel(mouse_sensitivity_y_combo_, config_.mouse_sensitivity_y_percent);
     }
 
+    {
+        int sel = 0;
+        for (int i = 0; i < static_cast<int>(std::size(kAudioCueVolumePercents)); ++i) {
+            if (kAudioCueVolumePercents[i] == config_.audio_cue_volume_percent) { sel = i; break; }
+        }
+        SendMessageW(audio_volume_combo_, CB_SETCURSEL, static_cast<WPARAM>(sel), 0);
+    }
 
     SendMessageW(debug_audio_check_, BM_SETCHECK, config_.debug_audio_cache ? BST_CHECKED : BST_UNCHECKED, 0);
     SetWindowTextW(debug_dir_edit_, config_.debug_audio_directory.c_str());
@@ -757,7 +774,10 @@ void SettingsDialog::SaveSettings() {
     if (sens_y >= 0 && sens_y < static_cast<LPARAM>(std::size(kMouseSensitivityPercents))) {
         updated.mouse_sensitivity_y_percent = kMouseSensitivityPercents[sens_y];
     }
-
+    const auto vol_sel = SendMessageW(audio_volume_combo_, CB_GETCURSEL, 0, 0);
+    if (vol_sel >= 0 && vol_sel < static_cast<LPARAM>(std::size(kAudioCueVolumePercents))) {
+        updated.audio_cue_volume_percent = kAudioCueVolumePercents[vol_sel];
+    }
 
     updated.debug_audio_cache = SendMessageW(debug_audio_check_, BM_GETCHECK, 0, 0) == BST_CHECKED;
 

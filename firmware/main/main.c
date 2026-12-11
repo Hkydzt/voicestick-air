@@ -1542,6 +1542,16 @@ static void handle_control_rpc(const char *json)
             send_rpc_error(has_id, id_num, "internal", "udp setup failed");
         }
         return;
+    } else if (strcmp(method, "audio.volume") == 0 && has_id) {
+        const cJSON *volj = cJSON_GetObjectItemCaseSensitive(params, "volume");
+        const int vol = cJSON_IsNumber(volj) ? volj->valueint : -1;
+        if (vol < 0 || vol > 100) {
+            send_rpc_error(has_id, id_num, "invalid_params", "volume must be 0..100");
+        } else {
+            (void)board_speaker_set_cue_volume((uint8_t)vol);
+            send_rpc_result(has_id, id_num, cJSON_CreateObject());
+        }
+        return;
     } else if (strcmp(method, "audio.cue") == 0 && has_id) {
         const cJSON *kindj = cJSON_GetObjectItemCaseSensitive(params, "kind");
         const int kind = cJSON_IsNumber(kindj) ? kindj->valueint : 0;
