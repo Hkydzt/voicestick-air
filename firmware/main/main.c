@@ -1542,6 +1542,16 @@ static void handle_control_rpc(const char *json)
             send_rpc_error(has_id, id_num, "internal", "udp setup failed");
         }
         return;
+    } else if (strcmp(method, "audio.cue") == 0 && has_id) {
+        const cJSON *kindj = cJSON_GetObjectItemCaseSensitive(params, "kind");
+        const int kind = cJSON_IsNumber(kindj) ? kindj->valueint : 0;
+        if (kind < 1 || kind > 6) {
+            send_rpc_error(has_id, id_num, "invalid_params", "kind must be 1..6");
+        } else {
+            (void)board_speaker_play_cue((uint8_t)kind);
+            send_rpc_result(has_id, id_num, cJSON_CreateObject());
+        }
+        return;
     } else if (strcmp(method, "power.get_stats") == 0 && has_id) {
         cJSON *o = build_power_stats_json();
         if (o) send_rpc_result(has_id, id_num, o);
@@ -2133,6 +2143,7 @@ static void handle_button_gesture(const app_event_t *event)
         s_am_wheel_accum = 0.0f;
         ui_status_set_mouse_mode(s_mouse_mode);
         ui_status_set_mouse_calibrating(s_mouse_mode);
+        (void)board_speaker_play_cue(s_mouse_mode ? 1 : 2);
         note_activity();
         return;
     }
@@ -2487,6 +2498,7 @@ static void app_event_task(void *arg)
                                     if (s_am_calibrated && !s_mouse_ui_cal_done) {
                                         s_mouse_ui_cal_done = true;
                                         ui_status_set_mouse_calibrating(false);
+                                        (void)board_speaker_play_cue(3);
                                     }
                                     if (s_mouse_scroll_mode) {
                                         /* Tilt up/down -> continuous wheel; no cursor move. */

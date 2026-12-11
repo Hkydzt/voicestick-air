@@ -368,3 +368,45 @@ esp_err_t es8311_input_play_record_stop(void)
 {
     return play_two_note_cue(1318.51f, 1046.50f, 0.20f);  /* E6 -> C6 */
 }
+
+static esp_err_t play_single_note_cue(float freq, float duration_sec, float amp)
+{
+    const int total_frames = (int)(FEEDBACK_SAMPLE_RATE * duration_sec);
+    if (total_frames <= 0) return ESP_ERR_INVALID_ARG;
+    const size_t bytes = (size_t)total_frames * FEEDBACK_CHANNELS * sizeof(int16_t);
+    int16_t *pcm = heap_caps_malloc(bytes, MALLOC_CAP_8BIT);
+    if (!pcm) return ESP_ERR_NO_MEM;
+    const float fade_len = 0.03f;
+    const float fade_start = duration_sec - fade_len;
+    for (int i = 0; i < total_frames; ++i) {
+        const float t = (float)i / (float)FEEDBACK_SAMPLE_RATE;
+        float s = amp * note_env(t, 0.0f, 0.004f, 26.0f) * sinf(FEEDBACK_TWO_PI * freq * t);
+        if (t > fade_start) {
+            float f = (duration_sec - t) / fade_len;
+            if (f < 0.0f) f = 0.0f;
+            s *= f;
+        }
+        if (s > 1.0f) s = 1.0f; else if (s < -1.0f) s = -1.0f;
+        const int16_t v = (int16_t)(s * 32767.0f);
+        pcm[i * FEEDBACK_CHANNELS] = v;
+        pcm[i * FEEDBACK_CHANNELS + 1] = v;
+    }
+    const int drain_ms = (int)(duration_sec * 1000.0f) + 30;
+    const esp_err_t err = play_pcm_ex(pcm, (size_t)total_frames, FEEDBACK_SAMPLE_RATE, drain_ms, false, true);
+    heap_caps_free(pcm);
+    return err;
+}
+
+/* kind: 1 mouse_on, 2 mouse_off, 3 calibrated, 4 shake_ok, 5 shake_empty, 6 error */
+esp_err_t es8311_input_play_cue(uint8_t kind)
+{
+    switch (kind) {
+    case 1: return play_two_note_cue(1046.50f, 1318.51f, 0.18f);  /* up */
+    case 2: return play_two_note_cue(1318.51f, 1046.50f, 0.18f);  /* down */
+    case 3: return play_single_note_cue(1318.51f, 0.10f, 0.16f);  /* ding */
+    case 4: return play_single_note_cue(2093.00f, 0.06f, 0.15f);  /* tick */
+    case 5: return play_single_note_cue(440.00f, 0.08f, 0.16f);   /* low tick */
+    case 6: return play_two_note_cue(440.00f, 329.63f, 0.20f);    /* error down */
+    default: return ESP_ERR_INVALID_ARG;
+    }
+}

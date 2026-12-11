@@ -1251,10 +1251,12 @@ void VoiceStickCoordinator::HandleImuFrame(const ImuStreamFrame& frame, const st
             shake_ignore_until_ = now + std::chrono::milliseconds(500);
             if (text.empty()) {
                 LogCoordinatorLine("shake trim cleared draft; dismissing confirmation");
+                ble_->PlayAudioCue(device_id, 5);
                 DismissPendingConfirmation();
             } else {
                 LogCoordinatorLine("shake trim dev=VS-" + device_id + " remaining_bytes=" +
                                    std::to_string(text.size()));
+                ble_->PlayAudioCue(device_id, 4);
                 EnterPausedConfirmation(text, "shake_trim");
             }
         }
@@ -1274,6 +1276,7 @@ void VoiceStickCoordinator::HandleImuFrame(const ImuStreamFrame& frame, const st
         const std::string removed = StripEdges(before.substr(display.size()));
         if (!removed.empty()) live_deleted_phrases_.push_back(removed);
     }
+    ble_->PlayAudioCue(device_id, 4);
     LogCoordinatorLine("shake trim live dev=VS-" + device_id + " remaining_bytes=" +
                        std::to_string(display.size()));
     ui_->ShowPartial(display, device_id);

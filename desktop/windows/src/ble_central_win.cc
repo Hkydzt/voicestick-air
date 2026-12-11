@@ -565,6 +565,19 @@ void BleCentralWin::SendAudioRequest(const std::string& id, std::shared_ptr<Devi
         });
 }
 
+void BleCentralWin::PlayAudioCue(const std::string& device_id, int kind) {
+    std::shared_ptr<DeviceSession> session;
+    {
+        std::lock_guard lock(mutex_);
+        auto it = sessions_by_device_id_.find(device_id);
+        if (it == sessions_by_device_id_.end() || !it->second->ready || !it->second->initialized) return;
+        session = it->second;
+    }
+    SendRpc(device_id, session, [kind](std::uint32_t rpc_id) {
+        return BleProtocol::RpcAudioCue(rpc_id, kind);
+    }, [](std::optional<ControlRpcResponse>) {});
+}
+
 void BleCentralWin::SetMouseNet(const std::string& device_id, const std::string& ip, int port) {
     std::shared_ptr<DeviceSession> session;
     {

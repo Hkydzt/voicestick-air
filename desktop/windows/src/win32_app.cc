@@ -838,6 +838,11 @@ void Win32App::ShowError(const std::string& text,
                          std::function<void()> on_complete) {
     DeviceHistoryAppend(device_id.value_or(""), "error", text);
     DispatchToUi([this, text, device_id, on_complete = std::move(on_complete)]() mutable {
+        if (ble_central_) {
+            std::string target = device_id.value_or("");
+            if (target.empty() && !connected_devices_.empty()) target = connected_devices_.front().id;
+            if (!target.empty()) ble_central_->PlayAudioCue(target, 6);
+        }
         ApplyOverlayStyle(device_id);
         if (overlay_) overlay_->ShowError(text, std::move(on_complete));
     });

@@ -21,3 +21,5 @@ esp_err_t es8311_input_play_pcm(const int16_t *pcm, size_t frames, uint32_t samp
 /* Short record start/stop cues (rising / falling two-note). */
 esp_err_t es8311_input_play_record_start(void);
 esp_err_t es8311_input_play_record_stop(void);
+/* Generic short cue dispatcher (1 mouse_on,2 mouse_off,3 calibrated,4 shake_ok,5 shake_empty,6 error). */
+esp_err_t es8311_input_play_cue(uint8_t kind);

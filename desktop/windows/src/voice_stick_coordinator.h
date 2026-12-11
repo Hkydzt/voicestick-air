@@ -98,6 +98,7 @@ public:
     virtual void RenewImu(const std::string& device_id, int lease_ms) = 0;
     virtual void StopImu(const std::string& device_id) = 0;
     virtual void SetMouseNet(const std::string& device_id, const std::string& ip, int port) {}
+    virtual void PlayAudioCue(const std::string& device_id, int kind) {}
     virtual std::vector<std::string> ConnectedReadyDeviceIds() const = 0;
     virtual void UpdateFirmware(ByteVector image,
                                 const std::string& device_id,

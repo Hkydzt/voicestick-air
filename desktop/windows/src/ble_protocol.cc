@@ -511,6 +511,11 @@ std::string BleProtocol::RpcStreamStop(std::uint32_t id, std::uint16_t stream_id
            std::to_string(stream_id) + "}}";
 }
 
+std::string BleProtocol::RpcAudioCue(std::uint32_t id, int kind) {
+    return "{\"id\":" + std::to_string(id) +
+           ",\"method\":\"audio.cue\",\"params\":{\"kind\":" + std::to_string(kind) + "}}";
+}
+
 std::string BleProtocol::RpcMouseNet(std::uint32_t id, std::string_view ip, int port) {
     return "{\"id\":" + std::to_string(id) +
            ",\"method\":\"mouse.net\",\"params\":{\"ip\":\"" + std::string(ip) +
