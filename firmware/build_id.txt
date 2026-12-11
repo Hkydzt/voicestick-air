@@ -1,4 +1,4 @@
 ﻿version=0.6.44
-build_time=2026-12-11 12:06:36
-sha256=64C02D338D8E200A4422726C8E8334EC9EC893E6411E8286DDE5D415775CBAEE
-note=mouse activity uses bias-subtracted gyro >6dps
+build_time=2026-12-11 12:25:42
+sha256=B4B2F3C32A158491D7EFD10447E9C63B1387133DB4FA958C021A16F527F778BB
+note=mouse activity by cursor pixels >=20/s; + mouse.mode debug RPC
