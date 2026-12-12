@@ -100,6 +100,7 @@ static lv_obj_t *s_battery_fill;
 static lv_obj_t *s_battery_tip;
 static lv_obj_t *s_battery_label;
 static lv_obj_t *s_charge_label;
+static lv_obj_t *s_wifi_group;
 static lv_obj_t *s_wifi_bars[3];
 static bool s_wifi_connected;
 static bool s_mouse_calibrating;
@@ -1040,14 +1041,16 @@ static void create_top_bar(void)
     /* WiFi link indicator: three rising bars (like a signal). Green when
      * connected, dim when not. Sits just left of the charge/battery cluster. */
     {
-        const int wifi_x = shell_x - 21;
+        /* Fixed 7px-tall group, vertically centred as a whole. Individual bars
+         * are bottom-aligned inside it, so differing heights cannot shift the
+         * icon's optical centre. */
         static const int kBarH[3] = {3, 5, 7};
-        /* Align the 7px-tall bar group's optical centre to the bar centre. */
-        const int base_y = (top_h + 8) / 2;
+        s_wifi_group = make_obj(s_top_bar, 9, 7, COLOR_BG, LV_OPA_TRANSP);
+        lv_obj_set_pos(s_wifi_group, shell_x - 21, (top_h - 6) / 2);
         for (int i = 0; i < 3; ++i) {
-            s_wifi_bars[i] = make_obj(s_top_bar, 2, kBarH[i], COLOR_MUTED, LV_OPA_40);
+            s_wifi_bars[i] = make_obj(s_wifi_group, 2, kBarH[i], COLOR_MUTED, LV_OPA_40);
             lv_obj_set_style_radius(s_wifi_bars[i], 0, 0);
-            lv_obj_set_pos(s_wifi_bars[i], wifi_x + i * 3, base_y - kBarH[i]);
+            lv_obj_set_pos(s_wifi_bars[i], i * 3, 7 - kBarH[i]);
         }
     }
 
