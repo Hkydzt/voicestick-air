@@ -672,11 +672,13 @@ static void update_texts_locked(void)
     lv_obj_set_pos(s_status_label, 16, 37);
 
     lv_obj_set_style_text_font(s_sub_label, &ui_font_sans_10, 0);
+    lv_label_set_long_mode(s_sub_label, LV_LABEL_LONG_WRAP);
     lv_obj_set_pos(s_sub_label, 16, 66);
     lv_obj_set_width(s_sub_label, s_width - 25);
+    lv_obj_set_height(s_sub_label, LV_SIZE_CONTENT);
     lv_obj_set_style_text_align(s_sub_label, LV_TEXT_ALIGN_LEFT, 0);
     lv_obj_set_style_text_font(s_timer_label, &ui_font_barlow_12, 0);
-    lv_obj_align(s_timer_label, LV_ALIGN_TOP_RIGHT, -9, 39);
+    lv_obj_align(s_timer_label, LV_ALIGN_TOP_RIGHT, -9, 64);
 
     lv_obj_add_flag(s_sub_label, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(s_timer_label, LV_OBJ_FLAG_HIDDEN);
@@ -1040,7 +1042,8 @@ static void create_top_bar(void)
     {
         const int wifi_x = shell_x - 21;
         static const int kBarH[3] = {3, 5, 7};
-        const int base_y = top_h / 2 + (s_compact ? 3 : 4);
+        /* Align the 7px-tall bar group's optical centre to the bar centre. */
+        const int base_y = (top_h + 8) / 2;
         for (int i = 0; i < 3; ++i) {
             s_wifi_bars[i] = make_obj(s_top_bar, 2, kBarH[i], COLOR_MUTED, LV_OPA_40);
             lv_obj_set_style_radius(s_wifi_bars[i], 0, 0);
