@@ -9,7 +9,7 @@
 
 | # | 场景 / 子状态 | 固件来源 | 设计屏 | 状态 |
 | --- | --- | --- | --- | --- |
-| 1 | 开机 / 启动动画 | `UI_SCENE_BOOT`, `ui_status_start_boot_animation` | 变体 01 BOOT | ✅ |
+| 1 | 开机 / 启动动画 | `UI_SCENE_BOOT`, `ui_status_start_boot_animation` | 变体 01 BOOT（说明页；沿用现有 logo，不重新设计） | ✅ |
 | 2 | 空闲 / 待命 | `UI_SCENE_IDLE`, `ui_status_set_idle` | V2 01 待机 | ✅ |
 | 3 | 未连接 / 广播 | `ui_status_set_advertising` → PAIRING | 变体 02 未连接 | ✅ |
 | 4 | 配对中 / 等待桌面端选择 | `ui_status_set_pairing` → PAIRING | 变体 03 配对模式 | ✅ |

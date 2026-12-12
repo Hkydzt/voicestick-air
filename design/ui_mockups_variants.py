@@ -7,12 +7,10 @@ from PIL import Image, ImageDraw
 
 def boot():
     img,d=bg()
-    cx,cy=LW/2,105
-    d.ellipse([S(cx-31),S(cy-31),S(cx+31),S(cy+31)],outline=C['accent'],width=S(1.2))
-    d.ellipse([S(cx-23),S(cy-23),S(cx+23),S(cy+23)],outline=C['line2'],width=S(0.7))
-    d.ellipse([S(cx-2),S(cy-2),S(cx+2),S(cy+2)],fill=C['accent'])
-    text(d,(LW/2,154),'VOICESTICK AIR',8,C['text'],bold=True,anchor='ma')
-    text(d,(LW/2,166),'BOOT / 0.6.44',6,C['dim'],anchor='ma')
+    d.rounded_rectangle([S(10),S(90),W-S(10),S(150)],radius=S(6),outline=C['line2'],width=S(0.7))
+    text(d,(LW/2,104),'BOOT',7,C['dim'],bold=True,anchor='ma')
+    text(d,(LW/2,120),'沿用现有开机 logo 动画',10,C['text'],anchor='ma')
+    text(d,(LW/2,137),'不重新设计',8,C['accent'],anchor='ma')
     return img
 
 def unpaired():
@@ -55,7 +53,7 @@ def confirm_countdown():
     img,d=shell('Countdown',5,'CONFIRM · 3s')
     d.rounded_rectangle([S(7),S(38),W-S(7),S(178)],radius=S(6),fill=C['panel'],outline=C['line2'],width=S(0.7))
     d.rectangle([S(7),S(38),W-S(7),S(39.5)],fill=C['accent'])
-    d.rectangle([S(7),S(39.5),S(7+ (W-S(14))*0.62),S(41)],fill=C['accent'])
+    d.rectangle([S(7),S(39.5),S(7+(LW-14)*0.62),S(41)],fill=C['accent'])
     text(d,(13,45),'DRAFT',6.5,C['dim'])
     tw(d,(LW/2,55),'今天下午三点开会，讨论下一版 VoiceStick Air 的交互与功耗优化方案。',8.8,C['text'],maxw=105,lineh=12.5,anchor='ma')
     text(d,(LW/2,140),'自动发送 3s',7.5,C['accent'],anchor='ma')
@@ -83,7 +81,7 @@ def ota():
     text(d,(9,40),'更新固件',16,C['text'],bold=True)
     text(d,(9,63),'请勿断开连接',8.5,C['muted'])
     d.rounded_rectangle([S(14),S(102),W-S(14),S(108)],radius=S(3),fill=C['line'])
-    d.rounded_rectangle([S(14),S(102),S(14+(W-S(28))*0.64),S(108)],radius=S(3),fill=C['accent'])
+    d.rounded_rectangle([S(14),S(102),S(14+(LW-28)*0.64),S(108)],radius=S(3),fill=C['accent'])
     text(d,(LW/2,118),'正在写入 · 64%',8,C['muted'],anchor='ma')
     text(d,(9,148),'更新完成后自动重启',8,C['dim'])
     footer(d,'USB / BLE OTA')
