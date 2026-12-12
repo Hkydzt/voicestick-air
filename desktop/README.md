@@ -1,12 +1,18 @@
 # VoiceStick Desktop
 
-Desktop clients are organized by platform. The existing macOS app remains a Swift package, while Windows and Linux start as separate C++ workspaces.
+Desktop clients are organized by platform:
 
 ```text
 desktop/
-  macos/      # Current Swift/AppKit menu bar app
-  windows/    # Windows C++ implementation workspace
-  linux/      # Linux C++ implementation workspace
+  windows/    # Windows C++/Win32 client (main tested client)
+  macos/      # Swift/AppKit menu bar app
+  linux/      # GTK4/libadwaita client
+  shared/     # shared C++ gesture/tilt/audio helpers and tests
 ```
 
-Shared code is intentionally not introduced yet. Common C++ code can be extracted later after the Windows and Linux implementations reveal real overlap.
+The Windows client is the primary target for the current feature set (BLE air-mouse,
+wheel mode, sound cues, power statistics). The macOS/Linux clients share protocol and
+gesture concepts where practical; platform-specific UI remains separate.
+
+See [windows/README.md](windows/README.md), [windows/README_ZH.md](windows/README_ZH.md),
+[linux/README.md](linux/README.md) and [linux/README_ZH.md](linux/README_ZH.md).

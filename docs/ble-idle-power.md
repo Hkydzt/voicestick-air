@@ -6,8 +6,11 @@ already does.
 ## Goal
 
 While connected and not recording, the device should spend as little time as
-possible on the radio, without falling back to deep sleep. Deep sleep stays
-reserved for one hour without use (`CONFIG_VOICE_STICK_DEEP_SLEEP_TIMEOUT_S`).
+possible on the radio. Current firmware enters connected-idle deep sleep after
+300 s of real inactivity (`CONFIG_VOICE_STICK_CONNECTED_SLEEP_TIMEOUT_S=300`);
+disconnected deep sleep is 60 s. Earlier investigations below used the old
+value 0 (never deep-sleep while connected), so treat their conclusions as
+connection-interval history, not current power policy.
 
 The firmware already saves what it can on its own side when idle: the CPU drops
 to the crystal frequency and enters light sleep, the LED turns off, the PDM

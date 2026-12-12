@@ -82,4 +82,4 @@ says to press Ctrl+V.
 - BLE uses BlueZ over D-Bus. The user should be in the `bluetooth` group.
 - Overlay windows are undecorated GTK4 toplevels. GNOME has no layer-shell.
 - App self-update is not included; use your package manager or rebuild.
-- Shared C++ with Windows is still copied, not extracted to `desktop/shared`.
+- Shared C++ helpers (gesture/tilt/audio) live in `desktop/shared`.

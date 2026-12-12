@@ -1,202 +1,145 @@
-# Voice Stick
+# VoiceStick 语音输入与空中鼠标
 
 [English](README.md) · 简体中文
 
-Voice Stick 是一个适用于 macOS、Windows 和 Linux 的蓝牙语音输入按键。你可以用现成的 M5Stack StickS3 或 Magiclick 2P5，也可以自己制作 **VoiceStick C3 v1**。复刻自研版所需的打板文件、外壳 STL 和 STEP、装配顺序及烧录命令都在[硬件复刻指南](hardware/README_ZH.md)。
+VoiceStick 是基于 **M5Stack StickS3（ESP32-S3）** 的 BLE 语音输入 + 空中鼠标设备：
+录音后经 ASR 识别、可选本地 LLM 润色，再把结果粘贴到当前输入框；同时支持 BLE 空中鼠标、
+倾斜手势、滚轮模式和短提示音。
 
-默认模式下，按住主键录音，松开后桌面应用将音频送去识别。确认倒计时结束，识别结果会粘贴到当前输入框。设置里的 `auto_enter` 控制粘贴后是否按回车。
+> 本仓库是 [78/voicestick](https://github.com/78/voicestick) 的**维护分支（fork）**，
+> **不打算合并回官方仓库**。官方仓库只作为“同步有用修复/功能”的来源，按需挑选同步。
 
-## 项目目录
+## 当前状态
 
-| 目录 | 内容 |
+- 固件 / 客户端版本：**0.6.44**
+- 主要目标硬件：**M5Stack StickS3**，135×240 ST7789，BMI270 IMU，ES8311 音频
+- Windows 客户端是主要测试客户端；macOS / Linux 源码保留
+- 空中鼠标只走 **BLE**（早期 WiFi/UDP 鼠标路径已移除）
+
+## 功能概览
+
+### 语音输入
+- 主键单击：开始录音；再单击停止（默认点击说话 click-to-talk）。
+- 固件从 ES8311 采集 16kHz 单声道 PCM，Opus 编码后经 BLE 发送。
+- 客户端支持 VoiceStick Cloud 与 OpenAI Realtime ASR。
+- **两段式润色**：先做意图分析，再按意图去重改写；没有配置 LLM Key 时使用本地规则去重。
+- 悬浮窗显示 正在聆听 / 正在识别 / 润色中；最终草稿可编辑，主键单击或“发送”确认，
+  侧键或“取消”放弃。
+- 确认方式支持立即、倒计时、手动；默认 1 秒倒计时。
+- **摇一摇删除**：录音中和确认草稿都可删除最后一句；删除的短语会被跟踪，后续 ASR
+  的 partial/final 不会再把它补回来。
+- 粘贴后默认按 Enter 发送（可在设置中关闭 auto_enter）。Claude Desktop 粘贴后使用
+  **Ctrl+Enter** 发送，其他程序保持 Enter。
+
+### 空中鼠标与倾斜
+- **主键三击**切换鼠标模式。
+- 鼠标数据使用二进制 0x11 帧，**200Hz、2M PHY、7.5ms 连接间隔、latency 0**；
+  客户端用 One-Euro 滤波，兼顾顺滑与低延迟。
+- 鼠标模式按键：
+  - 主键单击 = 左键单击
+  - 主键双击 = 左键双击
+  - 主键长按 = 按住左键拖拽
+  - 侧键单击 = 右键
+  - 侧键双击 = 滚轮一格
+  - 侧键长按 = 倾斜上下滚动滚轮
+- **普通模式滚轮模式**：按住主键进入（屏幕提示“滚轮模式：校准中，请保持不动”，
+  校准完成变为“滚轮模式：倾斜滚动”并“叮”一声）；前后倾斜滚动，松开退出。
+  普通模式滚轮滚动**当前焦点输入框所在窗口**；鼠标模式滚轮**跟随鼠标光标**。
+- 条件倾斜手势：普通模式按住侧键时，左右倾斜可触发上一个/下一个任务；倾斜采样
+  只在按住侧键期间进行。
+
+### 设备 UI
+- LVGL 状态界面：空闲、聆听、转写、确认、错误、鼠标模式。
+- 顶栏右上角显示电量百分比和充电标记。
+- 实时估算电流以小字 `~NNmA` 显示，**只在空闲界面显示**，不会与识别/润色文字重叠。
+- 确认界面的长文本使用可裁剪视口，**缓慢向下滚动到底再缓慢回滚**，循环显示，避免被截断。
+- 屏幕策略：约 15s 变暗、约 35s 熄屏；连接空闲 **5 分钟**进深睡，未连接 **60 秒**进深睡；
+  鼠标模式以最后一次真实光标移动（≥20 px/s）为活动，静止陀螺噪声不会阻止待机。
+
+### 提示音
+- 录音开始：上行两音 C6→E6；结束：下行 E6→C6。
+- 进入/退出鼠标模式：上行/下行两音。
+- 鼠标校准完成：单声“叮”；润色完成：E6→G6。
+- 摇一摇删除：短“嗒”（只在录音停止后播放，避免抢 I2S）。
+- 错误：低音下行两音。
+- 音量可在设置中调整（0/20/40/60/80/100%，含静音），保存在客户端配置并通过
+  `audio.volume` 下发给设备。
+
+### 电量/功耗统计
+- M5PM1 没有电流计，电流是**软件估算**（基础电流 + 屏幕/BLE/WiFi/录音/鼠标状态）。
+- 固件每次启动累计估算 mAh，每 60 秒发送 `power.stats`，也支持 `power.get_stats`。
+- Windows 托盘提示显示“功耗≈XmA / 本次 Y mAh”。深睡时 BLE 和统计定时器都停止，
+  不会传输；唤醒后本次 mAh 从 0 重新累计。
+
+## 按键映射（普通模式）
+
+| 手势 | 默认功能 |
 | --- | --- |
-| [hardware/](hardware/README_ZH.md) | 自研硬件的 KiCad 工程、制造文件、外壳和装配说明 |
-| [firmware/](firmware/) | ESP-IDF 工程，乐鑫板型在 `boards/` 下 |
-| [firmware/sf32/](firmware/sf32/) | 思澈 A0 固件，使用 SiFli SDK 独立构建 |
-| [desktop/macos/](desktop/macos/) | Swift 原生菜单栏应用 |
-| [desktop/windows/](desktop/windows/README.md) · [desktop/linux/](desktop/linux/README.md) | 各桌面平台的工程和构建说明 |
-| [docs/](docs/) | BLE 协议、火山引擎 ASR 和发布流程 |
-| [scripts/](scripts/) | 打包、发布和固件图像资源转换工具 |
+| 主键单击 | 开始/停止录音（点击说话） |
+| 主键双击 | 取消当前识别 / 恢复上次输入（`primary_double=none` 时） |
+| 主键长按 | 进入滚轮模式（倾斜滚动，松开退出） |
+| 主键三击 | 切换鼠标模式 |
+| 侧键单击 | 聚焦/切换到下一个可编辑输入框 |
+| 侧键长按 | 切换任务（可配置）+ 按住期间倾斜手势 |
 
-## 板型
+手势动作可在 **设置 → 按键手势…** 中修改，保存在 `config.toml` 的
+`[button_gestures]` / `[tilt_gestures]`。
 
-| | M5Stack StickS3 | VoiceStick C3 v1 | Magiclick 2P5 |
-| --- | --- | --- | --- |
-| 固件构建目标 | `m5stack_stick_s3`（默认） | `voicestick_c3` | `magiclick_2p5` |
-| 主控与音频 | ESP32-S3-PICO-1-N8R8，ES8311 的 I2S 接口输出 16 kHz 单声道 PCM | ESP32-C3、外挂 8 MB Flash，SD18OB371 PDM 麦克风默认 1.536 MHz，经 CIC3 抽取得到 16 kHz PCM | ESP32-S3，ES8311 采集 16 kHz 单声道 PCM |
-| 按键 | 主键 GPIO11，侧键 GPIO12 | 主键 GPIO4、取消 GPIO9、上一页 GPIO8、下一页 GPIO21 | 中键 GPIO21 录音和配对，左键 GPIO0 取消 |
-| 状态显示 | ST7789P3 竖屏，135 × 240，GPIO38 控制背光 | GPIO20 驱动 WS2812B 状态灯 | 128 × 128，按 PCB 版本选择 GC9107 或 ST7735 |
-| 电源与唤醒 | PMIC 中断 GPIO13，电池供电空闲 5 分钟进入深睡 | GPIO2 控制外设供电，GPIO3 采样电池，GPIO10 读充电状态。正常深睡可由主键或插 USB 唤醒 | GPIO7 采样电池，GPIO48 读充电状态，中键从深睡唤醒 |
+## 设置项（Windows 客户端）
 
-StickS3 的引脚见[板级头文件](firmware/boards/m5stack_stick_s3/components/stick_s3_board/include/stick_s3_board.h)。自研板的晶振、麦克风、电源和完整引脚表见 [C3 v1 电路说明](hardware/voicestick_c3/README_ZH.md)。
+ASR 服务商与 Key、默认输出方式、发送确认方式、auto_enter、热词（可从历史生成）、
+润色模型/Base URL/Key/输出语言、悬浮窗字体与大小、主题强调色、鼠标 X/Y 灵敏度、
+**音效音量**、按键/倾斜手势、调试音频缓存与设备日志。
 
-Magiclick 2P5 复位时按住左键可进入 USB 下载模式。
+## 仓库结构
 
-## 录音、确认与配对
+- `firmware/` — ESP-IDF 工程；`firmware/boards/` 下为 StickS3 / Magiclick 2P5 / C3
+- `desktop/windows/` — Windows C++/Win32 客户端（主要客户端）
+- `desktop/macos/`、`desktop/linux/` — 其他平台客户端
+- `desktop/shared/` — 手势/倾斜/音频共享代码与单测
+- `hardware/` — KiCad 工程与外壳文件
+- `docs/` — 协议、发布流程、BLE 笔记、规范与测试清单
+- `tools/` — 构建/烧录/串口/BLE 辅助脚本
 
-设备会自动连回已配对的电脑，固件升级后也是如此。首次配对或换电脑时，按以下步骤操作。
+## 硬件目标（StickS3）
 
-1. 从未配对过的设备开机或唤醒后，自动打开 60 秒配对窗口，可直接跳到第 3 步。
-2. 如果是换电脑，先从原电脑断开设备，再按一下设备的语音主键。配对窗口持续 60 秒，C3 在窗口打开时快闪蓝灯。
-3. 在要配对的 Mac 上，从菜单栏选择 `Pair Device...`，选中相符的 `VS-XXXX` 并点击 `Pair`。如果 macOS 弹出蓝牙配对确认，点「配对」。
+- MCU：ESP32-S3-PICO-1-N8R8，8MB Flash / 8MB PSRAM
+- 主键 GPIO11（`primary`），侧键 GPIO12（`secondary`），PMIC IRQ GPIO13
+- IMU：BMI270（加速度 + 陀螺仪，I2C）
+- 音频：ES8311，16kHz/16bit/单声道，I2S
+- 屏幕：135×240 ST7789，LVGL；背光 GPIO38
+- 电源：M5PM1（只有电压与充电状态，无电流 ADC）
 
-设备名末四位来自 eFuse MAC 地址。每台设备记住一台电脑，Mac 应用可以同时连接多台设备。设备进入深睡后，先按语音主键唤醒。
+其他支持：Magiclick 2P5（128×128 LCD、ES8311）、VoiceStick C3 v1（ESP32-C3、
+PDM 麦克风、WS2812 状态灯）。
 
-| 状态（默认按住说话） | 主键 | 侧键 / 取消键 |
-| --- | --- | --- |
-| 未连接 | 按一下进入配对模式 | 无操作 |
-| 已连接、空闲 | 按住开始录音 | 恢复上次可找回的待确认文本 |
-| 录音中 | 松开结束录音 | 继续录音 |
-| 等待识别 | 等待当前识别结束 | 取消识别 |
-| 粘贴倒计时（默认 1 秒） | 暂停倒计时，在同一浮层的正文下方展开确认按钮 | 取消待粘贴文本 |
-| 手动确认 | 粘贴窗口中编辑后的文字 | 取消待粘贴文本 |
+## 构建
 
-macOS 菜单栏里的 `Send Confirmation` 可以选择立即粘贴、1、2、3、5、10、15 秒倒计时或手动确认。确认窗也可以用触控板编辑文字、点 **Send** 粘贴或点 **Cancel** 取消。
-
-StickS3 和 MagiClick 2P5 在录音、识别和暂停确认期间都可以摇晃设备，删除当前文本的最后一句；连续摇晃可以逐句删除，但不会删掉最后一句。录音中还没有产生文字时不会触发。
-
-两个实体键还支持单击、双击、三击和长按手势。主键只在点击说话模式下参与手势判定，按住说话模式保持原来的录音手感；侧键单击默认为取消/恢复。可在托盘右键菜单的 **Settings... → Button Gestures...** 中，为两个键的四种手势分别映射 `None`、`Cancel / Restore`、`Restore Last Input`、`Open Settings` 或 `Toggle Interaction Mode`，映射保存到 `config.toml` 的 `[button_gestures]`。
-
-语音和游戏共用 `button_down` / `button_up` 事件，设备上报按键 ID 和设备时间戳。VoiceStick 0.5.0 需要搭配固件 0.5.0 才能使用输入功能，旧固件仍可连接并从设备菜单升级。桌面应用管理交互状态并回传 `ui_state`。StickS3 显示配对、就绪、录音、识别、待确认、错误和电池状态，空闲 30 秒后调暗背光。接 USB 或充电时保持在调暗状态。
-
-## 音频和 BLE 协议
-
-固件将单声道 PCM 编码成 Opus，通过 BLE 通知发送。桌面应用将 Opus 封装成 Ogg Opus，经 WebSocket 送往火山引擎或 VoiceStick Cloud，结果可显示为浮层、字幕或粘贴到当前输入框。
-
-GATT 服务 UUID 为 `8f2f0b84-6e6f-4b23-88f7-3a3ceafc5100`。以下特征与服务共用前面的 UUID 字段。
-
-| 特征 | 最后四位 | 方向与操作 |
-| --- | --- | --- |
-| `audio_tx` | `5101` | 设备 → 桌面，notify |
-| `state_tx` | `5102` | 设备 → 桌面，notify |
-| `control_rx` | `5103` | 桌面 → 设备，write without response |
-
-完整消息格式和命令见 [BLE 协议](docs/protocol.md)。火山引擎接入细节见 [ASR 说明](docs/volcengine-asr.md)。
-
-## 编译和烧录固件
-
-先激活 ESP-IDF release-v6.1。例如，使用 EIM 安装的环境可以执行：
-
-```sh
-source ~/.espressif/tools/activate_idf_release-v6.1.sh
+### 固件（ESP-IDF v6.x）
+```powershell
+$env:IDF_TOOLS_PATH='C:\Espressif'
+$env:IDF_PYTHON_ENV_PATH='C:\Espressif\tools\python\v6.0\venv'
+. 'C:\esp\6.0\v6.0\esp-idf\export.ps1'
 cd firmware
+python "$env:IDF_PATH\tools\idf.py" -B build-ui build
+python "$env:IDF_PATH\tools\idf.py" -B build-ui -p COMx flash
 ```
+其他板：`-B build-voicestick-c3` / `-B build-magiclick-2p5`。
 
-每种板型使用各自的构建目录。选一组命令，将串口替换为实际端口。
-
-```sh
-# M5Stack StickS3
-idf.py build
-idf.py -p /dev/cu.usbmodemXXXX flash monitor
-
-# VoiceStick C3 v1
-idf.py -B build-c3 -DBOARD=voicestick_c3 build
-idf.py -B build-c3 -p /dev/cu.usbmodemXXXX flash monitor
-
-# Magiclick 2P5
-idf.py -B build-magiclick-2p5 -DBOARD=magiclick_2p5 build
-idf.py -B build-magiclick-2p5 -p /dev/cu.usbmodemXXXX flash monitor
+### Windows 客户端
+先退出正在运行的 VoiceStick，再：
+```powershell
+$env:CMAKE_BUILD_PARALLEL_LEVEL='1'
+tools\build_windows.ps1 -Test
 ```
+产物：`desktop/windows/build-msvc/VoiceStick.exe`。
 
-`boards/<board>/board.cmake` 选择芯片，板级默认配置叠加在固件公共配置之上。可通过 `idf.py -B build-c3 menuconfig` 调整 C3 的麦克风时钟、声道和增益。公共依赖包括 `espressif/button`、`espressif/cjson` 和 `78/esp-opus`。StickS3 和 Magiclick 2P5 使用 `espressif/esp_codec_dev` 和 `lvgl/lvgl`。StickS3 用 `espressif/bmi270` 支持摇晃删除最后一句，Magiclick 的 GC9107 屏幕使用 `espressif/esp_lcd_gc9a01`。Magiclick 和 C3 共用 `espressif/adc_battery_estimation` 估算电量，C3 用 `espressif/led_strip` 驱动状态灯。
+## 文档
+- [docs/README_ZH.md](docs/README_ZH.md) — 文档索引（中文/English）
+- [docs/protocol_ZH.md](docs/protocol_ZH.md) — BLE 协议中文说明
+- [docs/new_feature_test_plan.md](docs/new_feature_test_plan.md) — 新功能测试清单
 
-分区表包含两个 3 MB OTA 槽和一个 1984 KB 存储区。使用旧单应用分区表的 StickS3，需要先通过 USB 运行一次 `idf.py -p /dev/cu.usbmodemXXXX erase-flash flash monitor`，再使用 BLE OTA。该命令会擦除设备上的现有数据。
-
-## 桌面应用与发布
-
-macOS 应用支持 macOS 12 及以上版本：
-
-```sh
-cd desktop/macos
-swift build
-swift run VoiceStickApp
-```
-
-首次运行时允许蓝牙访问。应用通过模拟 Command-V 粘贴文字，如果系统拦截按键，请在系统设置的「辅助功能」中授权运行它的终端或应用。
-
-Linux 客户端使用 GTK4 和 libadwaita，配置文件为 `~/.config/voicestick/config.toml`。依赖、编译命令和 GNOME 顶栏设置见 [Linux 客户端说明](desktop/linux/README.md)。
-
-从仓库根目录生成带 Sparkle 更新支持的 macOS 安装包：
-
-```sh
-SPARKLE_PUBLIC_ED_KEY="..." scripts/build-macos.sh --release
-scripts/make-dmg.sh
-```
-
-生成的 App、ZIP 和签名在 `build/` 下。Windows 在本地签名机运行 `scripts\build-msi.bat`，脚本签名可执行文件、WinSparkle DLL 和 MSI。发布时将 MSI 上传到对应的 GitHub Release，再运行 `Deploy Website to GitHub Pages` 更新 appcast。
-
-推送与 `VERSION` 匹配的 `v<version>` 标签会触发发布流程，生成 macOS 安装包和 StickS3、VoiceStick C3、MagiClick 2P5 固件，并部署网站和 appcast。每款固件都包括 OTA 应用镜像、从偏移 `0x0` 写入的合并镜像和清单。StickS3 沿用原有 OSS 路径。C3 和 MagiClick 2P5 的版本目录和 `latest/` 分别位于 `voicestick/firmwares/voicestick_c3/` 和 `voicestick/firmwares/magiclick_2p5/` 下。macOS 在应用启动、设备连接或重连时检查支持 OTA 的设备，也可从菜单手动刷新。运行期间的定时检查最多每 24 小时一次。开始 OTA 前会校验镜像大小和 SHA-256。
-
-Windows 客户端还支持从托盘设备子菜单选择“从本地固件文件更新…”，直接通过 BLE 写入本机编译的 `firmware/build/voice_stick.bin`（ESP32 应用镜像，最大 3 MiB），不依赖线上清单或版本号，适合开发调试和同版本重刷。必须选择与设备型号匹配的镜像，StickS3 与 Magiclick 2P5 不能混用。旧单应用分区表的设备仍需先通过 USB 执行一次 `erase-flash flash`，否则设备没有 OTA 槽。
-
-CI 使用 `ALIYUN_OSS_ACCESS_KEY_ID`、`ALIYUN_OSS_ACCESS_KEY_SECRET`、`ALIYUN_OSS_ENDPOINT`、`ALIYUN_OSS_BUCKET`，公开下载地址由 `ALIYUN_OSS_PUBLIC_BASE_URL` 配置，`ALIYUN_OSS_PREFIX` 默认是 `voicestick/firmwares`。完整步骤见[发布说明](docs/release.md)。
-
-## macOS 本地配置
-
-从仓库根目录复制示例：
-
-```sh
-mkdir -p "$HOME/Library/Application Support/VoiceStick"
-cp desktop/macos/Config/config.example.toml "$HOME/Library/Application Support/VoiceStick/config.toml"
-```
-
-```toml
-asr_provider = "voicestick_cloud"
-voicestick_api_key = ""
-voicestick_cloud_url = "wss://api.xiaozhi.me/voicestick/asr/"
-openai_api_key = ""
-interaction_mode = "hold_to_talk"
-asr_hotwords = "小智,VoiceStick"
-paired_device_ids = ""
-device_theme_colors = ""
-device_overlay_positions = ""
-auto_enter = true
-overlay_size = "standard"
-debug_audio_cache = false
-# debug_audio_dir = "~/Library/Application Support/VoiceStick/DebugAudio"
-
-[button_gestures]
-primary_single = "none"
-primary_double = "none"
-primary_triple = "none"
-primary_long = "none"
-secondary_single = "cancel_restore"
-secondary_double = "none"
-secondary_triple = "none"
-secondary_long = "none"
-
-[output]
-target = "focused_app"
-transform = "original"
-translation_target = "en"
-
-# 可选：按设备设置字幕翻译
-# [device.C3D8.output]
-# transform = "translate"
-# translation_target = "en"
-```
-
-| 配置 | 用途 |
-| --- | --- |
-| `asr_provider` | macOS 可选 `voicestick_cloud` 或 `openai` |
-| `openai_api_key` | macOS 上 OpenAI 实时转写、整理和翻译共用的 API Key |
-| `llm_base_url`、`llm_api_key`、`llm_model` | 旧版自托管 Cloud 中继可用的文本接口配置 |
-| `interaction_mode` | `hold_to_talk` 按住说话，`click_to_talk` 点击切换 |
-| `asr_hotwords` | 逗号分隔的热词，整理和翻译时也用作术语提示 |
-| `paired_device_ids`、`device_theme_colors`、`device_overlay_positions` | 配对设备 ID、各设备主题色与浮层位置 |
-| `auto_enter` | 粘贴后按回车 |
-| `overlay_size` | Windows 输入浮层大小（整个浮层含文字和按钮一起缩放）：`tiny`、`small`、`standard`（默认）、`large`、`extra_large` |
-| `[button_gestures]` | Windows 客户端两个实体键的单击、双击、三击、长按动作映射；默认侧键单击为 `cancel_restore`，其余为 `none` |
-| `[output]`、`[device.<id>.output]` | 选择当前输入框或字幕，输出原文、整理稿（macOS）或译文，可按设备覆盖 |
-| `debug_audio_cache`、`debug_audio_dir` | 开启 Ogg Opus 调试录音缓存及设置保存目录 |
-
-API Key 仅保存在本机。开启调试缓存后，有效会话保存到 `~/Library/Application Support/VoiceStick/DebugAudio`，文件名包含设备 ID。短于 0.5 秒的录音会被丢弃。
-
-在 macOS 上，从设备菜单选择 **Text Output → Refine**，即可纠正明确的识别错误，并用原语言整理口述内容。ASR 选 **OpenAI Realtime** 时，整理和翻译自动通过同一把 OpenAI API Key 使用 GPT-6 Luna。
-选择 **VoiceStick Cloud** 时，整理和翻译共用 Cloud Key，处理结果通过转写连接返回。
-
-原先选择火山直连的 macOS 用户打开新版后会看到 **VoiceStick Cloud**。可以使用已有的 Cloud Key，或在设置里点 **Apply Trial**。
-
-## 许可证
-
-项目采用 [MIT 许可证](LICENSE)。
+## Fork 维护
+官方仓库：`https://github.com/78/voicestick`。本 fork 以当前产品代码和文档为准；
+同步官方更新时采用“拉取 upstream → 审阅提交 → cherry-pick 需要的修复”，不要直接合并
+不相关的上游历史。

@@ -1,0 +1,20 @@
+# Documentation Index
+
+English · [简体中文](README_ZH.md)
+
+Authoritative docs for **this fork** (version 0.6.44). Upstream is only a source for selective sync.
+
+| Document | English | 中文 | Scope |
+| --- | --- | --- | --- |
+| Product README | [../README.md](../README.md) | [../README_ZH.md](../README_ZH.md) | Features, buttons, settings, build |
+| BLE protocol | [protocol.md](protocol.md) | [protocol_ZH.md](protocol_ZH.md) | GATT, framing, RPC/events, OTA, mouse |
+| BLE idle power | [ble-idle-power.md](ble-idle-power.md) | [ble-idle-power_ZH.md](ble-idle-power_ZH.md) | Windows connection-interval investigation |
+| BLE pairing | [ble-pairing.md](ble-pairing.md) | [ble-pairing_ZH.md](ble-pairing_ZH.md) | Pairing flow, Windows re-pairing bug |
+| Volcengine ASR | [volcengine-asr.md](volcengine-asr.md) | [volcengine-asr_ZH.md](volcengine-asr_ZH.md) | Endpoint/headers/payload/errors |
+| Release process | [release.md](release.md) | [release_ZH.md](release_ZH.md) | Version sources and release flows |
+| Engineering standards | [engineering-standards.md](engineering-standards.md) | (中文原稿) | Coding/architecture/concurrency/tests |
+| New-feature test plan | [new_feature_test_plan.md](new_feature_test_plan.md) | (中文原稿) | Manual acceptance checklist |
+| Button gestures design | [superpowers/specs/2026-12-07-button-gestures-design.md](superpowers/specs/2026-12-07-button-gestures-design.md) | — | Historical design spec |
+
+Conventions: file names use `_ZH.md` for Simplified Chinese. When behaviour changes, update
+both language versions in the same commit.

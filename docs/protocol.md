@@ -776,8 +776,8 @@ The desktop app owns all BLE connections and exposes an open loopback-only WebSo
 
 ## Air-Mouse Data (control type 0x11) and Link Tuning
 
-When the device is in **mouse mode** (entered by double-clicking the primary button), the
-high-rate pointer data is sent as a compact binary frame on the **control_tx** channel
+When the device is in **mouse mode** (toggled by **triple-clicking** the primary button),
+the high-rate pointer data is sent as a compact binary frame on the **control_tx** channel
 instead of JSON events. This keeps per-update overhead tiny and latency low.
 
 ### Binary Mouse Frame (`type = 0x11`)
@@ -800,10 +800,26 @@ ignore it; the JSON `mouse.move` / `mouse.wheel` events remain valid for older h
 | Input | Action |
 | --- | --- |
 | Primary single | left click |
+| Primary double | left double-click |
 | Primary long | hold left button (drag) |
+| Primary triple | toggle mouse mode (enter/exit) |
 | Secondary single | right click |
+| Secondary double | one wheel notch |
 | Secondary long (hold) + tilt up/down | continuous wheel scroll |
-| Primary double | toggle mouse mode |
+
+In **normal mode**, holding the primary button enters a temporary wheel mode: the device
+samples the IMU locally, calibrates (screen hint "滚轮模式：校准中，请保持不动"), then converts
+forward/back tilt into wheel notches ("滚轮模式：倾斜滚动"). Releasing exits.
+
+### Extended RPC methods (current firmware)
+
+| Method | Params | Result |
+| --- | --- | --- |
+| `audio.cue` | `{"kind":1..7}` (1 mouse-on, 2 mouse-off, 3 calibrated, 4 shake-ok, 5 shake-empty, 6 error, 7 polish-done) | `{}`; ignored while capture/audio pipeline is active |
+| `audio.volume` | `{"volume":0..100}` | `{}` |
+| `mouse.mode` | `{"on":true|false}` | `{}` (manual mode switch, mainly for tests) |
+| `wheel.mode` | `{"on":true|false}` | `{}` (normal-mode wheel mode, mainly for tests) |
+| `power.get_stats` | `{}` | `{"est_ma":int,"session_mah":number,"battery_percent":int,"state":string}` |
 
 ### Link tuning for low-latency pointer input
 

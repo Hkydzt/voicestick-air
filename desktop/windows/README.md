@@ -2,6 +2,22 @@
 
 Native Win32/C++20 implementation workspace for the Windows desktop client.
 
+## Current implementation highlights (0.6.44)
+
+- BLE-only air mouse: binary 0x11 frames at 200 Hz, 2M PHY, 7.5 ms connection interval,
+  client-side One-Euro smoothing. WiFi/UDP mouse transport has been removed.
+- Primary triple-click toggles mouse mode: primary single/double/long = left click/double/drag,
+  secondary single = right click, secondary double = one wheel notch, secondary long = tilt scroll.
+- Normal-mode wheel mode: hold primary, wait for calibration hint/ding, tilt to scroll the
+  focused input's window; mouse-mode wheel follows the cursor.
+- Sound cues at 0–100 % volume: recording start/stop, mouse mode enter/exit, calibration done,
+  polish done, shake delete (post-capture only) and errors.
+- Overlay: dark glass, live partial text, editable confirmation, shake delete, long draft support,
+  restore-last-input from a fully visible confirmation window.
+- Power: software current estimate (mA / session mAh) in the tray tooltip and device screen;
+  connected idle deep sleep after 5 min, disconnected after 60 s.
+- Claude Desktop sends with Ctrl+Enter; other applications use Enter after paste.
+
 ## Windows support
 
 VoiceStick supports 64-bit Windows 10 version 1903 / 1909 and newer across

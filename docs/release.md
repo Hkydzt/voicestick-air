@@ -1,5 +1,11 @@
 # VoiceStick Release Process
 
+> Fork note: this repository (`Hkydzt/voicestick`) is a maintained fork; the upstream
+> commands below are kept as a reference. Release from the fork with its own
+> owner/repository names, and do not assume upstream Actions/secrets are available.
+> For local development the Windows client is built with `tools/build_windows.ps1`
+> and firmware is flashed over USB or BLE local OTA.
+
 VoiceStick releases have three moving parts:
 
 - macOS app: built, signed, notarized, and uploaded by GitHub Actions.
