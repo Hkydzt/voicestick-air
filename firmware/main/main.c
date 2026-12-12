@@ -1594,13 +1594,14 @@ static void handle_control_rpc(const char *json)
             s_wheel_calibrated_logged = false;
             (void)s_imu->set_enabled(true, true, 100);
             (void)board_speaker_play_cue(1);
-            ui_status_set_idle_hint("滚轮模式：校准中，请保持不动");
+            ui_status_set_wheel_mode(true);
+            ui_status_set_wheel_calibrating(true);
         } else {
             s_am_fast_cal = false;
             if (!s_imu_stream.active && s_imu) (void)s_imu->set_enabled(false, false, 0);
             (void)board_speaker_play_cue(2);
-            ui_status_set_idle_hint("");
-            render_display_state();
+            ui_status_set_wheel_calibrating(false);
+            ui_status_set_wheel_mode(false);
         }
         ESP_LOGI(TAG, "wheel mode RPC %s", on ? "ON" : "OFF");
         send_rpc_result(has_id, id_num, cJSON_CreateObject());
@@ -2293,7 +2294,8 @@ static void handle_button_gesture(const app_event_t *event)
             s_wheel_calibrated_logged = false;
             (void)s_imu->set_enabled(true, true, 100);
             (void)board_speaker_play_cue(1);
-            ui_status_set_idle_hint("滚轮模式：校准中，请保持不动");
+            ui_status_set_wheel_mode(true);
+            ui_status_set_wheel_calibrating(true);
             ESP_LOGI(TAG, "wheel mode ON (hold)");
         }
         note_activity();
@@ -2305,8 +2307,8 @@ static void handle_button_gesture(const app_event_t *event)
             s_am_fast_cal = false;
             if (!s_imu_stream.active) (void)s_imu->set_enabled(false, false, 0);
             (void)board_speaker_play_cue(2);
-            ui_status_set_idle_hint("");
-            render_display_state();
+            ui_status_set_wheel_calibrating(false);
+            ui_status_set_wheel_mode(false);
             ESP_LOGI(TAG, "wheel mode OFF (release)");
         }
         note_activity();
@@ -2467,7 +2469,7 @@ static void app_event_task(void *arg)
                     if (s_am_calibrated) {
                         if (!s_wheel_calibrated_logged) {
                             s_wheel_calibrated_logged = true;
-                            ui_status_set_idle_hint("滚轮模式：倾斜滚动");
+                            ui_status_set_wheel_calibrating(false);
                             (void)board_speaker_play_cue(3);
                             ESP_LOGI(TAG, "wheel mode calibrated");
                         }

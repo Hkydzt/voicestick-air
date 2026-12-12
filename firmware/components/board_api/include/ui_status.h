@@ -25,6 +25,9 @@ void ui_status_set_idle(void);
 void ui_status_set_mouse_mode(bool on);
 /* While the air-mouse is calibrating, show a "hold still" hint. */
 void ui_status_set_mouse_calibrating(bool calibrating);
+/* Normal-mode wheel UI. */
+void ui_status_set_wheel_mode(bool on);
+void ui_status_set_wheel_calibrating(bool calibrating);
 void ui_status_set_idle_dimmed(bool dimmed);
 const char *ui_status_output_kind(void);
 void ui_status_set_output(uint32_t rgb, uint32_t period_ms, bool low_battery_hint, const char *title, const char *text, const char *icon);

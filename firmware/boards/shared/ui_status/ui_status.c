@@ -61,15 +61,17 @@ static const char *TAG = "ui_status";
 #define PANEL_BAR_COUNT 5
 #define PAIR_RING_COUNT 3
 
-#define COLOR_BG lv_color_hex(0x0a0d0c)
+#define COLOR_BG lv_color_hex(0x050706)
 #define COLOR_BOOT lv_color_hex(0x050706)
 #define COLOR_PANEL lv_color_hex(0x101510)
 #define COLOR_GREEN lv_color_hex(0xd3ff70)
 #define COLOR_TEXT lv_color_hex(0xeff5e6)
-#define COLOR_MUTED lv_color_hex(0x7f8a75)
-#define COLOR_DIM lv_color_hex(0x6d7865)
+#define COLOR_MUTED lv_color_hex(0xa8b49d)
+#define COLOR_DIM lv_color_hex(0x7f8a75)
 #define COLOR_ERROR lv_color_hex(0xff6a4d)
-#define COLOR_CHARGE lv_color_hex(0xffc857)
+#define COLOR_CHARGE lv_color_hex(0xffc742)
+#define COLOR_LINE lv_color_hex(0x1e2a1b)
+#define COLOR_LINE2 lv_color_hex(0x36452c)
 
 typedef enum {
     UI_SCENE_BOOT = 0,
@@ -81,6 +83,7 @@ typedef enum {
     UI_SCENE_NONE,
     UI_SCENE_CONFIRM,
     UI_SCENE_MOUSE,
+    UI_SCENE_WHEEL,
 } ui_scene_t;
 
 static _lock_t s_lvgl_lock;
@@ -115,6 +118,21 @@ static lv_obj_t *s_pair_rings[PAIR_RING_COUNT];
 static lv_obj_t *s_status_label;
 static lv_obj_t *s_confirm_viewport;
 static lv_obj_t *s_confirm_label;
+static lv_obj_t *s_confirm_card;
+static lv_obj_t *s_confirm_draft_label;
+static lv_obj_t *s_inner_frame;
+static lv_obj_t *s_eyebrow_label;
+static lv_obj_t *s_title_bar;
+static lv_obj_t *s_footer_line;
+static lv_obj_t *s_wheel_rail;
+static lv_obj_t *s_wheel_thumb;
+static lv_obj_t *s_wheel_up;
+static lv_obj_t *s_wheel_down;
+static lv_obj_t *s_ota_track;
+static lv_obj_t *s_ota_fill;
+static bool s_ota_active;
+static int s_ota_percent;
+static bool s_wheel_calibrating;
 
 static void confirm_scroll_anim_cb(void *var, int32_t value)
 {
@@ -648,25 +666,49 @@ static void update_texts_locked(void)
     lv_obj_set_style_text_font(s_status_label, &ui_font_serif_24, 0);
     lv_label_set_text(s_status_label, s_status_text);
     lv_label_set_long_mode(s_status_label, LV_LABEL_LONG_DOT);
-    lv_obj_set_width(s_status_label, s_width - 16);
+    lv_obj_set_width(s_status_label, s_width - 24);
     lv_obj_set_height(s_status_label, LV_SIZE_CONTENT);
-    lv_obj_set_style_text_align(s_status_label, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_text_align(s_status_label, LV_TEXT_ALIGN_LEFT, 0);
+    lv_obj_set_pos(s_status_label, 16, 37);
 
-    const int status_y = s_compact ? 85 : 166;
-    lv_obj_align(s_status_label, LV_ALIGN_TOP_MID, 0, status_y);
-
-    if (!s_compact) {
-        lv_obj_align(s_sub_label, LV_ALIGN_TOP_MID, 0, 195);
-        lv_obj_align(s_timer_label, LV_ALIGN_TOP_MID, 0, 195);
-    }
+    lv_obj_set_style_text_font(s_sub_label, &ui_font_sans_10, 0);
+    lv_obj_set_pos(s_sub_label, 16, 66);
+    lv_obj_set_width(s_sub_label, s_width - 25);
+    lv_obj_set_style_text_align(s_sub_label, LV_TEXT_ALIGN_LEFT, 0);
+    lv_obj_set_style_text_font(s_timer_label, &ui_font_barlow_12, 0);
+    lv_obj_align(s_timer_label, LV_ALIGN_TOP_RIGHT, -9, 39);
 
     lv_obj_add_flag(s_sub_label, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(s_timer_label, LV_OBJ_FLAG_HIDDEN);
+
+    const char *eyebrow = "READY";
+    switch (s_scene) {
+    case UI_SCENE_PAIRING: eyebrow = "PAIRING"; break;
+    case UI_SCENE_RECORDING: eyebrow = "LISTENING"; break;
+    case UI_SCENE_TRANSCRIBING: eyebrow = "THINKING"; break;
+    case UI_SCENE_ERROR: eyebrow = "ERROR"; break;
+    case UI_SCENE_CONFIRM: eyebrow = "CONFIRM"; break;
+    case UI_SCENE_MOUSE: eyebrow = "POINTER"; break;
+    case UI_SCENE_WHEEL: eyebrow = "WHEEL"; break;
+    case UI_SCENE_NONE: eyebrow = "DISPLAY"; break;
+    case UI_SCENE_IDLE: eyebrow = "READY"; break;
+    default: eyebrow = ""; break;
+    }
+    if (s_scene == UI_SCENE_TRANSCRIBING) {
+        if (strstr(s_status_text, "润色")) eyebrow = "REFINING";
+        else if (strstr(s_status_text, "重启")) eyebrow = "UPDATE";
+        else if (strstr(s_status_text, "更新")) eyebrow = "UPDATE";
+    }
+    lv_label_set_text(s_eyebrow_label, eyebrow);
+    lv_obj_set_style_bg_color(s_title_bar,
+        (s_scene == UI_SCENE_ERROR ? COLOR_ERROR : COLOR_GREEN), 0);
 
     const char *hint = s_hint_text;
 
     switch (s_scene) {
     case UI_SCENE_IDLE:
+        lv_label_set_text(s_sub_label, "VoiceStick Air");
+        lv_obj_clear_flag(s_sub_label, LV_OBJ_FLAG_HIDDEN);
         hint = s_hint_text[0] ? s_hint_text : s_idle_hint_text;
         break;
     case UI_SCENE_PAIRING:
@@ -680,34 +722,27 @@ static void update_texts_locked(void)
         hint = s_hint_text[0] ? s_hint_text : "在桌面端选择设备";
         break;
     case UI_SCENE_RECORDING:
-        if (s_compact) {
-            hint = "00:00 / 单击停止";
-        } else {
-            lv_label_set_text(s_timer_label, "00:00");
-            lv_obj_clear_flag(s_timer_label, LV_OBJ_FLAG_HIDDEN);
-            hint = "单击主键 · 停止";
-        }
+        lv_label_set_text(s_status_label, "正在聆听");
+        lv_label_set_text(s_timer_label, "00:00");
+        lv_obj_clear_flag(s_timer_label, LV_OBJ_FLAG_HIDDEN);
+        hint = "单击主键 · 停止";
         break;
     case UI_SCENE_TRANSCRIBING:
-        if (!s_compact) {
-            lv_label_set_text(s_sub_label, s_hint_text);
-            lv_obj_clear_flag(s_sub_label, LV_OBJ_FLAG_HIDDEN);
-        }
-        hint = "转写中";
+        lv_label_set_text(s_sub_label, s_hint_text);
+        lv_obj_clear_flag(s_sub_label, LV_OBJ_FLAG_HIDDEN);
+        hint = s_ota_active ? "请勿断开连接" : "摇一摇 · 删除最后一句";
         break;
     case UI_SCENE_ERROR:
-        if (!s_compact && s_hint_text[0]) {
-            lv_label_set_text(s_sub_label, s_hint_text);
-            lv_obj_clear_flag(s_sub_label, LV_OBJ_FLAG_HIDDEN);
-        }
-        hint = "连接中断 · 请重试";
+        lv_label_set_text(s_sub_label, s_hint_text);
+        lv_obj_clear_flag(s_sub_label, LV_OBJ_FLAG_HIDDEN);
+        hint = "主键 · 重试";
         break;
     case UI_SCENE_CONFIRM: {
-        hint = "主键 · 粘贴\n长按主键 · 取消";
-        const int vh = s_compact ? 128 : 150;
+        hint = "主键粘贴 · 长按取消";
+        const int vh = s_compact ? 118 : 150;
         lv_obj_set_height(s_confirm_viewport, vh);
         lv_label_set_text(s_confirm_label, s_hint_text);
-        lv_obj_set_width(s_confirm_label, s_width - 12);
+        lv_obj_set_width(s_confirm_label, s_width - 26);
         lv_obj_set_height(s_confirm_label, LV_SIZE_CONTENT);
         lv_obj_set_style_text_align(s_confirm_label, LV_TEXT_ALIGN_LEFT, 0);
         lv_obj_set_pos(s_confirm_label, 0, 0);
@@ -732,6 +767,18 @@ static void update_texts_locked(void)
         }
         break;
     }
+    case UI_SCENE_MOUSE:
+        lv_label_set_text(s_status_label, "鼠标模式");
+        lv_label_set_text(s_sub_label, s_mouse_calibrating ? "校准中 · 请保持不动" : "单击左键 · 侧键右键");
+        lv_obj_clear_flag(s_sub_label, LV_OBJ_FLAG_HIDDEN);
+        hint = "三击退出 · 长按拖拽";
+        break;
+    case UI_SCENE_WHEEL:
+        lv_label_set_text(s_status_label, "滚轮模式");
+        lv_label_set_text(s_sub_label, s_wheel_calibrating ? "校准中 · 请保持不动" : "倾斜滚动");
+        lv_obj_clear_flag(s_sub_label, LV_OBJ_FLAG_HIDDEN);
+        hint = "按住主键 · 倾斜滚动";
+        break;
     case UI_SCENE_NONE:
         hint = s_hint_text;
         break;
@@ -740,11 +787,11 @@ static void update_texts_locked(void)
         break;
     }
 
-    const bool confirm_hint = s_scene == UI_SCENE_CONFIRM;
-    lv_label_set_long_mode(s_hint_label, confirm_hint ? LV_LABEL_LONG_WRAP : LV_LABEL_LONG_DOT);
-    lv_obj_set_height(s_hint_label, confirm_hint ? 30 : LV_SIZE_CONTENT);
-    lv_obj_align(s_hint_label, LV_ALIGN_BOTTOM_MID, 0,
-                 confirm_hint ? (s_compact ? -4 : -8) : (s_compact ? -2 : -6));
+    lv_obj_set_style_text_font(s_hint_label, &ui_font_sans_9, 0);
+    lv_label_set_long_mode(s_hint_label, LV_LABEL_LONG_DOT);
+    lv_obj_set_width(s_hint_label, s_width - 18);
+    lv_obj_set_height(s_hint_label, LV_SIZE_CONTENT);
+    lv_obj_align(s_hint_label, LV_ALIGN_BOTTOM_MID, 0, -5);
     lv_label_set_text(s_hint_label, hint);
 
     /* Confirm draft is rendered in s_status_label (configured above); the small
@@ -753,8 +800,8 @@ static void update_texts_locked(void)
 
 static void apply_mode_locked(void)
 {
-    const bool orbit_visible = s_scene != UI_SCENE_CONFIRM && s_scene != UI_SCENE_NONE &&
-                               s_scene != UI_SCENE_MOUSE;
+    const bool orbit_visible = s_scene == UI_SCENE_IDLE || s_scene == UI_SCENE_PAIRING ||
+                               s_scene == UI_SCENE_RECORDING;
     if (orbit_visible) {
         lv_obj_clear_flag(s_orbit, LV_OBJ_FLAG_HIDDEN);
     } else {
@@ -787,13 +834,18 @@ static void apply_mode_locked(void)
     lv_obj_set_style_shadow_color(s_core, core_color, 0);
     lv_obj_set_style_bg_color(s_outer_marker, core_color, 0);
 
-    if (s_compact && s_scene == UI_SCENE_CONFIRM) {
-        /* The 108 x 50 compact panel is modal and starts at y=8, above the
-         * 16 px top bar. Hide the bar so the battery and name do not show
-         * through the panel. */
-        lv_obj_add_flag(s_top_bar, LV_OBJ_FLAG_HIDDEN);
-    } else {
-        lv_obj_clear_flag(s_top_bar, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_clear_flag(s_top_bar, LV_OBJ_FLAG_HIDDEN);
+    if (s_eyebrow_label) {
+        if (s_scene == UI_SCENE_BOOT) lv_obj_add_flag(s_eyebrow_label, LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_clear_flag(s_eyebrow_label, LV_OBJ_FLAG_HIDDEN);
+    }
+    if (s_title_bar) {
+        if (s_scene == UI_SCENE_CONFIRM || s_scene == UI_SCENE_BOOT) lv_obj_add_flag(s_title_bar, LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_clear_flag(s_title_bar, LV_OBJ_FLAG_HIDDEN);
+    }
+    if (s_footer_line) {
+        if (s_scene == UI_SCENE_BOOT) lv_obj_add_flag(s_footer_line, LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_clear_flag(s_footer_line, LV_OBJ_FLAG_HIDDEN);
     }
 
     /* Keep the power estimate out of text-heavy scenes (listening / thinking /
@@ -808,13 +860,34 @@ static void apply_mode_locked(void)
     if (s_confirm_viewport) {
         if (s_scene == UI_SCENE_CONFIRM) {
             lv_obj_clear_flag(s_confirm_viewport, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_clear_flag(s_confirm_card, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_clear_flag(s_confirm_draft_label, LV_OBJ_FLAG_HIDDEN);
             lv_obj_add_flag(s_status_label, LV_OBJ_FLAG_HIDDEN);
         } else {
             lv_obj_add_flag(s_confirm_viewport, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_add_flag(s_confirm_card, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_add_flag(s_confirm_draft_label, LV_OBJ_FLAG_HIDDEN);
             lv_obj_clear_flag(s_status_label, LV_OBJ_FLAG_HIDDEN);
             lv_anim_del(s_confirm_label, nullptr);
             lv_obj_set_y(s_confirm_label, 0);
         }
+    }
+    if (s_wheel_rail) {
+        if (s_scene == UI_SCENE_WHEEL) {
+            lv_obj_clear_flag(s_wheel_rail, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_clear_flag(s_wheel_thumb, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_clear_flag(s_wheel_up, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_clear_flag(s_wheel_down, LV_OBJ_FLAG_HIDDEN);
+        } else {
+            lv_obj_add_flag(s_wheel_rail, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_add_flag(s_wheel_thumb, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_add_flag(s_wheel_up, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_add_flag(s_wheel_down, LV_OBJ_FLAG_HIDDEN);
+        }
+    }
+    if (s_ota_track) {
+        if (s_scene == UI_SCENE_TRANSCRIBING && s_ota_active) lv_obj_clear_flag(s_ota_track, LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_add_flag(s_ota_track, LV_OBJ_FLAG_HIDDEN);
     }
 
     /* The draft panel is hidden; the confirmation draft is shown in the big
@@ -917,7 +990,7 @@ static void set_scene(ui_scene_t scene, const char *status, const char *hint)
 
 static void create_top_bar(void)
 {
-    const int top_h = s_compact ? 16 : 22;
+    const int top_h = s_compact ? 20 : 22;
     s_top_bar = make_obj(s_screen, s_width, top_h, COLOR_BG, LV_OPA_COVER);
     lv_obj_set_pos(s_top_bar, 0, 0);
 
@@ -925,15 +998,15 @@ static void create_top_bar(void)
     s_ble_dot = make_circle(s_top_bar, 4, COLOR_GREEN);
     lv_obj_set_pos(s_ble_dot, 8, dot_y);
 
-    s_top_label = make_label(s_top_bar, s_device_name, &ui_font_barlow_12, COLOR_TEXT);
-    lv_obj_set_pos(s_top_label, 16, (top_h - 14) / 2);
-    lv_obj_set_width(s_top_label, s_width - 96);
+    s_top_label = make_label(s_top_bar, "VS AIR", &ui_font_barlow_12, COLOR_TEXT);
+    lv_obj_set_pos(s_top_label, 15, (top_h - 14) / 2);
+    lv_obj_set_width(s_top_label, s_width - 66);
     lv_obj_set_style_text_align(s_top_label, LV_TEXT_ALIGN_LEFT, 0);
     lv_label_set_long_mode(s_top_label, LV_LABEL_LONG_DOT);
 
-    const int shell_w = s_compact ? 14 : 16;
-    const int shell_h = s_compact ? 7 : 8;
-    const int shell_x = s_width - (s_compact ? 45 : 52);
+    const int shell_w = 12;
+    const int shell_h = 6;
+    const int shell_x = s_width - 37;
     s_battery_shell = make_obj(s_top_bar, shell_w, shell_h, COLOR_BG, LV_OPA_TRANSP);
     lv_obj_set_style_border_width(s_battery_shell, 1, 0);
     lv_obj_set_style_border_color(s_battery_shell, COLOR_GREEN, 0);
@@ -951,10 +1024,9 @@ static void create_top_bar(void)
     lv_obj_set_style_radius(s_battery_tip, 1, 0);
     lv_obj_set_pos(s_battery_tip, shell_x + shell_w, (top_h - 4) / 2);
 
-    s_battery_label = make_label(s_top_bar, "--%", &ui_font_barlow_12, COLOR_MUTED);
-    lv_obj_set_pos(s_battery_label, s_width - (s_compact ? 29 : 34),
-                   (top_h - 14) / 2);
-    lv_obj_set_width(s_battery_label, s_compact ? 26 : 30);
+    s_battery_label = make_label(s_top_bar, "--%", &ui_font_sans_9, COLOR_MUTED);
+    lv_obj_set_pos(s_battery_label, s_width - 23, (top_h - 12) / 2);
+    lv_obj_set_width(s_battery_label, 19);
     lv_obj_set_style_text_align(s_battery_label, LV_TEXT_ALIGN_RIGHT, 0);
 
     /* Charging marker shown to the left of the battery while the device is
@@ -966,7 +1038,7 @@ static void create_top_bar(void)
     /* WiFi link indicator: three rising bars (like a signal). Green when
      * connected, dim when not. Sits just left of the charge/battery cluster. */
     {
-        const int wifi_x = shell_x - (s_compact ? 24 : 28);
+        const int wifi_x = shell_x - 21;
         static const int kBarH[3] = {3, 5, 7};
         const int base_y = top_h / 2 + (s_compact ? 3 : 4);
         for (int i = 0; i < 3; ++i) {
@@ -976,15 +1048,15 @@ static void create_top_bar(void)
         }
     }
 
-    lv_obj_t *line = make_obj(s_top_bar, s_width, 1, COLOR_GREEN, LV_OPA_20);
-    lv_obj_set_pos(line, 0, top_h - 1);
+    lv_obj_t *line = make_obj(s_top_bar, s_width - 8, 1, COLOR_LINE, LV_OPA_COVER);
+    lv_obj_set_pos(line, 4, top_h - 1);
 }
 
 static void create_orbit(void)
 {
-    const int orbit_d = s_compact ? 74 : 104;
+    const int orbit_d = s_compact ? 56 : 70;
     s_orbit_d = orbit_d;
-    const int orbit_cy = s_compact ? 54 : 112;
+    const int orbit_cy = s_compact ? 116 : 108;
     const int orbit_x = (s_width - orbit_d) / 2;
     const int orbit_y = orbit_cy - orbit_d / 2;
 
@@ -993,17 +1065,17 @@ static void create_orbit(void)
 
     s_ring_outer = make_circle(s_orbit, orbit_d, COLOR_BG);
     lv_obj_set_style_bg_opa(s_ring_outer, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_width(s_ring_outer, 2, 0);
-    lv_obj_set_style_border_color(s_ring_outer, COLOR_GREEN, 0);
-    lv_obj_set_style_border_opa(s_ring_outer, 76, 0);
+    lv_obj_set_style_border_width(s_ring_outer, 1, 0);
+    lv_obj_set_style_border_color(s_ring_outer, COLOR_LINE2, 0);
+    lv_obj_set_style_border_opa(s_ring_outer, LV_OPA_COVER, 0);
     lv_obj_set_pos(s_ring_outer, 0, 0);
 
-    const int inner_d = s_compact ? 26 : 36;
+    const int inner_d = s_compact ? 20 : 26;
     s_ring_inner = make_circle(s_orbit, inner_d, COLOR_BG);
     lv_obj_set_style_bg_opa(s_ring_inner, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_width(s_ring_inner, 2, 0);
-    lv_obj_set_style_border_color(s_ring_inner, COLOR_GREEN, 0);
-    lv_obj_set_style_border_opa(s_ring_inner, 52, 0);
+    lv_obj_set_style_border_width(s_ring_inner, 1, 0);
+    lv_obj_set_style_border_color(s_ring_inner, COLOR_LINE, 0);
+    lv_obj_set_style_border_opa(s_ring_inner, LV_OPA_COVER, 0);
     lv_obj_set_pos(s_ring_inner, (orbit_d - inner_d) / 2, (orbit_d - inner_d) / 2);
 
     /* Three concentric pulse rings for PAIRING; animated by start_pair_rings(). */
@@ -1039,6 +1111,8 @@ static void create_orbit(void)
 
     s_outer_marker = make_obj(s_orbit, orbit_d, orbit_d, COLOR_BG, LV_OPA_TRANSP);
     lv_obj_set_pos(s_outer_marker, 0, 0);
+    lv_obj_add_flag(s_outer_marker, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(s_ring_mid, LV_OBJ_FLAG_HIDDEN);
     lv_obj_set_style_transform_pivot_x(s_outer_marker, LV_PCT(50), 0);
     lv_obj_set_style_transform_pivot_y(s_outer_marker, LV_PCT(50), 0);
     lv_obj_t *marker = make_obj(s_outer_marker, 2, s_compact ? 4 : 6, COLOR_GREEN, LV_OPA_COVER);
@@ -1055,31 +1129,73 @@ static void create_orbit(void)
     }
     lv_obj_add_flag(s_wave, LV_OBJ_FLAG_HIDDEN);
 
-    s_core = make_circle(s_orbit, 7, COLOR_GREEN);
-    lv_obj_set_pos(s_core, orbit_d / 2 - 3, orbit_d / 2 - 3);
-    lv_obj_set_style_shadow_color(s_core, COLOR_GREEN, 0);
-    lv_obj_set_style_shadow_opa(s_core, 40, 0);
-    lv_obj_set_style_shadow_width(s_core, 10, 0);
+    s_core = make_circle(s_orbit, 5, COLOR_GREEN);
+    lv_obj_set_pos(s_core, orbit_d / 2 - 2, orbit_d / 2 - 2);
 }
 
 static void create_texts(void)
 {
+    s_eyebrow_label = make_label(s_screen, "READY", &ui_font_sans_9, COLOR_DIM);
+    lv_obj_set_pos(s_eyebrow_label, 9, 28);
+    lv_obj_set_width(s_eyebrow_label, s_width - 18);
+    lv_obj_set_style_text_letter_space(s_eyebrow_label, 1, 0);
+
+    s_title_bar = make_obj(s_screen, 2, 24, COLOR_GREEN, LV_OPA_COVER);
+    lv_obj_set_pos(s_title_bar, 9, 40);
+
     s_status_label = make_label(s_screen, "待命", &ui_font_serif_24, COLOR_TEXT);
-    lv_obj_set_width(s_status_label, s_width - 16);
+    lv_obj_set_width(s_status_label, s_width - 24);
     lv_label_set_long_mode(s_status_label, LV_LABEL_LONG_DOT);
-    lv_obj_align(s_status_label, LV_ALIGN_TOP_MID, 0, s_compact ? 85 : 166);
+    lv_obj_set_pos(s_status_label, 16, 37);
+
+    s_footer_line = make_obj(s_screen, s_width - 8, 1, COLOR_LINE, LV_OPA_COVER);
+    lv_obj_set_pos(s_footer_line, 4, s_compact ? 219 : s_height - 21);
 
     /* Confirmation viewport: clips a taller label and auto-scrolls down/up for
      * long polished text, so content is never silently cut off. */
-    s_confirm_viewport = make_obj(s_screen, s_width - 8, s_compact ? 128 : 150,
+    s_confirm_viewport = make_obj(s_screen, s_width - 26, s_compact ? 118 : 140,
                                   COLOR_BG, LV_OPA_TRANSP);
-    lv_obj_set_pos(s_confirm_viewport, 4, s_compact ? 8 : 22);
+    lv_obj_set_pos(s_confirm_viewport, 13, 52);
     lv_obj_clear_flag(s_confirm_viewport, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_flag(s_confirm_viewport, LV_OBJ_FLAG_HIDDEN);
     s_confirm_label = make_label(s_confirm_viewport, "", &ui_font_serif_24, COLOR_TEXT);
     lv_obj_set_width(s_confirm_label, s_width - 12);
     lv_label_set_long_mode(s_confirm_label, LV_LABEL_LONG_WRAP);
     lv_obj_set_pos(s_confirm_label, 0, 0);
+
+    s_confirm_card = make_obj(s_screen, s_width - 14, 140, COLOR_PANEL, LV_OPA_COVER);
+    lv_obj_set_pos(s_confirm_card, 7, 38);
+    lv_obj_set_style_border_width(s_confirm_card, 1, 0);
+    lv_obj_set_style_border_color(s_confirm_card, COLOR_LINE2, 0);
+    lv_obj_set_style_radius(s_confirm_card, 6, 0);
+    lv_obj_add_flag(s_confirm_card, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_move_background(s_confirm_card);
+    s_confirm_draft_label = make_label(s_screen, "DRAFT", &ui_font_sans_9, COLOR_DIM);
+    lv_obj_set_pos(s_confirm_draft_label, 13, 44);
+    lv_obj_add_flag(s_confirm_draft_label, LV_OBJ_FLAG_HIDDEN);
+
+    s_wheel_rail = make_obj(s_screen, 1, 98, COLOR_LINE, LV_OPA_COVER);
+    lv_obj_set_pos(s_wheel_rail, s_width / 2, 76);
+    s_wheel_thumb = make_obj(s_screen, 7, 30, COLOR_GREEN, LV_OPA_COVER);
+    lv_obj_set_pos(s_wheel_thumb, s_width / 2 - 3, 106);
+    lv_obj_set_style_radius(s_wheel_thumb, 3, 0);
+    s_wheel_up = make_label(s_screen, "^", &ui_font_sans_10, COLOR_MUTED);
+    lv_obj_align(s_wheel_up, LV_ALIGN_TOP_MID, 0, 68);
+    s_wheel_down = make_label(s_screen, "v", &ui_font_sans_10, COLOR_MUTED);
+    lv_obj_align(s_wheel_down, LV_ALIGN_TOP_MID, 0, 166);
+    lv_obj_add_flag(s_wheel_rail, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(s_wheel_thumb, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(s_wheel_up, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(s_wheel_down, LV_OBJ_FLAG_HIDDEN);
+
+    s_ota_track = make_obj(s_screen, s_width - 28, 4, COLOR_LINE, LV_OPA_COVER);
+    lv_obj_set_pos(s_ota_track, 14, 108);
+    lv_obj_set_style_radius(s_ota_track, 2, 0);
+    s_ota_fill = make_obj(s_ota_track, 1, 4, COLOR_GREEN, LV_OPA_COVER);
+    lv_obj_set_pos(s_ota_fill, 0, 0);
+    lv_obj_set_style_radius(s_ota_fill, 2, 0);
+    lv_obj_add_flag(s_ota_track, LV_OBJ_FLAG_HIDDEN);
+    s_ota_active = false;
 
     s_sub_label = make_label(s_screen, "", &ui_font_sans_10, COLOR_MUTED);
     lv_obj_set_width(s_sub_label, s_width - 16);
@@ -1319,9 +1435,28 @@ void ui_status_set_mouse_calibrating(bool calibrating)
     s_mouse_calibrating = calibrating;
     _lock_acquire(&s_lvgl_lock);
     if (s_scene == UI_SCENE_MOUSE) {
-        strlcpy(s_status_text, calibrating ? "校准中" : "鼠标模式", sizeof(s_status_text));
+        strlcpy(s_status_text, "鼠标模式", sizeof(s_status_text));
         strlcpy(s_hint_text,
-                calibrating ? "请保持静止 · 正在校准" : "倾斜移动 · 主键点击/拖动 · 长按侧键滚动",
+                calibrating ? "校准中 · 请保持不动" : "倾斜移动 · 主键点击/拖动 · 长按侧键滚动",
+                sizeof(s_hint_text));
+        update_texts_locked();
+    }
+    _lock_release(&s_lvgl_lock);
+}
+
+void ui_status_set_wheel_mode(bool on)
+{
+    if (on) set_scene(UI_SCENE_WHEEL, "滚轮模式", "倾斜滚动");
+    else ui_status_set_idle();
+}
+
+void ui_status_set_wheel_calibrating(bool calibrating)
+{
+    s_wheel_calibrating = calibrating;
+    _lock_acquire(&s_lvgl_lock);
+    if (s_scene == UI_SCENE_WHEEL) {
+        strlcpy(s_status_text, "滚轮模式", sizeof(s_status_text));
+        strlcpy(s_hint_text, calibrating ? "校准中 · 请保持不动" : "倾斜滚动",
                 sizeof(s_hint_text));
         update_texts_locked();
     }
@@ -1353,6 +1488,14 @@ static void create_status_ui(int width)
     lv_obj_set_style_pad_all(s_screen, 0, 0);
     lv_obj_clear_flag(s_screen, LV_OBJ_FLAG_SCROLLABLE);
 
+    s_inner_frame = make_obj(s_screen, s_width - 4, s_height - 4, COLOR_BG, LV_OPA_TRANSP);
+    lv_obj_set_pos(s_inner_frame, 2, 2);
+    lv_obj_set_style_border_width(s_inner_frame, 1, 0);
+    lv_obj_set_style_border_color(s_inner_frame, COLOR_LINE, 0);
+    lv_obj_set_style_border_opa(s_inner_frame, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(s_inner_frame, 6, 0);
+    lv_obj_clear_flag(s_inner_frame, LV_OBJ_FLAG_SCROLLABLE);
+
     create_top_bar();
     create_orbit();
     create_texts();
@@ -1371,9 +1514,7 @@ static void create_status_ui(int width)
 
     s_ready = true;
     s_scene = UI_SCENE_IDLE;
-    if (s_device_name[0]) {
-        lv_label_set_text(s_top_label, s_device_name);
-    }
+    lv_label_set_text(s_top_label, "VS AIR");
     render_current_locked();
     /* Perpetual ring-rotation / core-pulse animations are intentionally NOT
      * started: they redraw forever, keep LVGL from ever going idle, and (after
@@ -1536,7 +1677,7 @@ void ui_status_set_device_name(const char *device_name)
             sizeof(s_device_name));
     _lock_acquire(&s_lvgl_lock);
     if (s_ready) {
-        lv_label_set_text(s_top_label, s_device_name);
+        lv_label_set_text(s_top_label, "VS AIR");
     }
     _lock_release(&s_lvgl_lock);
 }
@@ -1670,6 +1811,7 @@ void ui_status_set_output(uint32_t rgb, uint32_t period_ms, bool low_battery_hin
 
 void ui_status_set_partial_text(const char *text)
 {
+    s_ota_active = false;
     set_scene(UI_SCENE_TRANSCRIBING, "转写", text ? text : "边缘识别");
 }
 
@@ -1680,12 +1822,20 @@ void ui_status_set_ota_progress(uint32_t written, uint32_t size)
     if (size > 0) {
         percent = MIN(100, (written * 100) / size);
     }
-    snprintf(hint, sizeof(hint), "%" PRIu32 "%%", percent);
-    set_scene(UI_SCENE_TRANSCRIBING, "更新中", hint);
+    s_ota_active = true;
+    s_ota_percent = (int)percent;
+    snprintf(hint, sizeof(hint), "正在写入 · %" PRIu32 "%%", percent);
+    set_scene(UI_SCENE_TRANSCRIBING, "更新固件", hint);
+    _lock_acquire(&s_lvgl_lock);
+    if (s_ready && s_ota_fill) {
+        lv_obj_set_width(s_ota_fill, MAX(1, (s_width - 28) * s_ota_percent / 100));
+    }
+    _lock_release(&s_lvgl_lock);
 }
 
 void ui_status_set_ota_rebooting(void)
 {
+    s_ota_active = false;
     set_scene(UI_SCENE_TRANSCRIBING, "重启中", "固件已更新");
 }
 
