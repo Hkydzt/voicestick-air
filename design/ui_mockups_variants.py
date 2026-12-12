@@ -6,12 +6,8 @@ print('VAR START', LW, LH)
 from PIL import Image, ImageDraw
 
 def boot():
-    img,d=bg()
-    d.rounded_rectangle([S(10),S(90),W-S(10),S(150)],radius=S(6),outline=C['line2'],width=S(0.7))
-    text(d,(LW/2,104),'BOOT',7,C['dim'],bold=True,anchor='ma')
-    text(d,(LW/2,120),'沿用现有开机 logo 动画',10,C['text'],anchor='ma')
-    text(d,(LW/2,137),'不重新设计',8,C['accent'],anchor='ma')
-    return img
+    p='design/ui-mockups/screens-v2/00-boot-actual.png'
+    return Image.open(p).convert('RGB').resize((W,H),Image.LANCZOS)
 
 def unpaired():
     img,d=shell('Unpaired',2,'NOT CONNECTED')
