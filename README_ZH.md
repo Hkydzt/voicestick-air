@@ -1,8 +1,8 @@
-# VoiceStick 语音输入与空中鼠标
+# VoiceStick Air 语音输入与空中鼠标
 
 [English](README.md) · 简体中文
 
-VoiceStick 是基于 **M5Stack StickS3（ESP32-S3）** 的 BLE 语音输入 + 空中鼠标设备：
+VoiceStick Air 是基于 **M5Stack StickS3（ESP32-S3）** 的 BLE 语音输入 + 空中鼠标设备：
 录音后经 ASR 识别、可选本地 LLM 润色，再把结果粘贴到当前输入框；同时支持 BLE 空中鼠标、
 倾斜手势、滚轮模式和短提示音。
 

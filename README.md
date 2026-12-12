@@ -1,8 +1,8 @@
-# VoiceStick
+# VoiceStick Air
 
 English · [简体中文](README_ZH.md)
 
-VoiceStick is a BLE voice-input and air-mouse device built on M5Stack StickS3 (ESP32-S3).
+VoiceStick Air is a BLE voice-input and air-mouse device built on M5Stack StickS3 (ESP32-S3).
 It records speech, runs ASR + optional local LLM polish, pastes the result into the
 focused input box, and doubles as a BLE air-mouse with tilt gestures, a wheel mode and
 short UI sound cues.
