@@ -139,7 +139,17 @@ tools\build_windows.ps1 -Test
 - [docs/protocol_ZH.md](docs/protocol_ZH.md) — BLE 协议中文说明
 - [docs/new_feature_test_plan.md](docs/new_feature_test_plan.md) — 新功能测试清单
 
-## Fork 维护
-官方仓库：`https://github.com/78/voicestick`。本 fork 以当前产品代码和文档为准；
-同步官方更新时采用“拉取 upstream → 审阅提交 → cherry-pick 需要的修复”，不要直接合并
-不相关的上游历史。
+## Fork 维护与同步官方
+
+本仓库 remote：
+- `origin` = `https://github.com/Hkydzt/voicestick`（我们的 fork，日常提交/推送）
+- `upstream` = `https://github.com/78/voicestick`（官方，**只 fetch，不 push**）
+
+不要把上游历史整体合并（两边历史不相关）。需要同步官方某个修复/功能时：
+
+1. `git fetch upstream`
+2. 查看具体提交：`git show <hash>`
+3. cherry-pick 或手工移植：`git cherry-pick <hash>`（或只复制最小改动）
+4. 编译测试后 `git push origin main`
+
+只移植符合本 fork 硬件/功能的改动，不要用官方快照覆盖本 fork。

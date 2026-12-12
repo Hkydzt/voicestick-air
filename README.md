@@ -152,7 +152,19 @@ gesture handling and coordinator state machines.
 - [docs/protocol.md](docs/protocol.md) — BLE protocol (v2, current)
 - [docs/new_feature_test_plan.md](docs/new_feature_test_plan.md) — test checklist
 
-## Fork maintenance
-Upstream: `https://github.com/78/voicestick`. This fork keeps the current product code and
-docs authoritative for our hardware. Sync upstream selectively (fetch upstream, inspect
-commits, cherry-pick fixes) rather than merging the unrelated upstream history.
+## Fork maintenance and syncing upstream
+
+Remotes in this checkout:
+- `origin` = `https://github.com/Hkydzt/voicestick` (our fork; push daily work here)
+- `upstream` = `https://github.com/78/voicestick` (official; **fetch only**, no push)
+
+Upstream is never merged wholesale (the histories are unrelated). To adopt a useful upstream
+fix/feature:
+
+1. `git fetch upstream`
+2. Inspect the specific commit: `git show <hash>`
+3. Cherry-pick or port it manually: `git cherry-pick <hash>` (or copy the minimal change)
+4. Build and test, then `git push origin main`
+
+Only port changes that match this fork's hardware/features; do not overwrite the fork with
+upstream snapshots.
