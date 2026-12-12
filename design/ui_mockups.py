@@ -6,9 +6,9 @@ SCALE=3
 LW,LH=135,240
 W,H=LW*SCALE,LH*SCALE
 C={
- 'canvas':'#010102','surface1':'#0F1011','surface2':'#141516','surface3':'#18191A',
- 'hair':'#23252A','hair2':'#34343A','ink':'#F7F8F8','muted':'#D0D6E0','subtle':'#8A8F98','tertiary':'#62666D',
- 'accent':'#5E6AD2','accent_hover':'#828FFF','success':'#27A644','error':'#E5484D','charge':'#F5A623'
+ 'canvas':'#050706','surface1':'#101510','surface2':'#141B13','surface3':'#1A2318',
+ 'hair':'#26331F','hair2':'#36452C','ink':'#EFF5E6','muted':'#C9D3BB','subtle':'#7F8A75','tertiary':'#6D7865',
+ 'accent':'#D3FF70','accent_hover':'#E2FF9A','success':'#D3FF70','error':'#FF6A4D','charge':'#FFC742'
 }
 FONT='C:/Windows/Fonts/msyh.ttc'; FONTB='C:/Windows/Fonts/msyhbd.ttc'
 def S(v): return int(round(v*SCALE))
@@ -106,7 +106,7 @@ def confirm():
     rr(d,(12,190,64,214),4,C['surface2'],C['hair2'],0.8)
     text(d,(38,196),'取消',10,C['muted'],anchor='ma')
     rr(d,(71,190,123,214),4,C['accent'])
-    text(d,(97,196),'发送',10,'#FFFFFF',bold=True,anchor='ma')
+    text(d,(97,196),'发送',10,C['canvas'],bold=True,anchor='ma')
     footer(d,'主键粘贴 · 侧键取消')
     return img
 

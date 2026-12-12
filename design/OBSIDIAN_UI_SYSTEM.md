@@ -1,13 +1,14 @@
 # VoiceStick Air — Obsidian UI 设计语言
 
-版本：0.1（设计稿）  
+版本：0.2（绿色主色版，匹配开机 logo）  
 目标屏幕：**135 × 240，ST7789，RGB565，LVGL**  
+色彩来源：开机 logo `DESIGN_SIGNAL.md`（green #D3FF70 / bg #050706 / panel #101510）  
 视觉稿：[obsidian-ui-sheet.png](ui-mockups/obsidian-ui-sheet.png)  
 单屏：`design/ui-mockups/screens/`
 
 ## 1. 设计原则
 1. **Near-black first**：背景几乎纯黑，界面只靠文字、细线、单一强调色建立层次；不用大色块和渐变。
-2. **One accent**：整机只用一个强调色（薰衣草蓝紫 #5E6AD2），用于“可操作/正在发生”的元素。
+2. **One accent**：整机只用一个强调色 **开机 logo 绿 #D3FF70**，用于“可操作/正在发生”的元素。
 3. **Flat & thin**：纯色面 + 1px 细线 + 4–8px 圆角；不使用阴影、发光、玻璃、图片。
 4. **Content first**：状态文字是主角；装饰只保留一个“核心环/波形/滚轮轨”这类功能性图形。
 5. **Low refresh**：静态状态不持续重绘；动画只在必须表达“正在工作”时使用低帧率（≤10fps）。
@@ -20,21 +21,21 @@
 ### 颜色
 | Token | 值 | 用途 |
 | --- | --- | --- |
-| canvas | #010102 | 全屏背景 |
-| surface-1 | #0F1011 | 卡片/确认框 |
-| surface-2 | #141516 | 次级面板、按钮底 |
-| surface-3 | #18191A | 选中/按下态 |
-| hairline | #23252A | 1px 分隔线、卡片边 |
-| hairline-strong | #34343A | 需要强调的边 |
-| ink | #F7F8F8 | 主文字 |
-| ink-muted | #D0D6E0 | 次文字 |
-| ink-subtle | #8A8F98 | 说明/页脚 |
-| ink-tertiary | #62666D | 极弱信息（power 小字） |
-| accent | #5E6AD2 | 唯一强调色：录音、主按钮、光标点、对勾 |
-| accent-hover | #828FFF | 按下/高亮 |
-| success | #27A644 | 在线点、电量正常 |
-| error | #E5484D | 错误、低电量危险 |
-| charge | #F5A623 | 充电中 |
+| canvas | #050706 | 全屏背景（开机背景同源） |
+| surface-1 | #101510 | 卡片/确认框 |
+| surface-2 | #141B13 | 次级面板、按钮底 |
+| surface-3 | #1A2318 | 选中/按下态 |
+| hairline | #26331F | 1px 分隔线、卡片边 |
+| hairline-strong | #36452C | 需要强调的边 |
+| ink | #EFF5E6 | 主文字 |
+| ink-muted | #C9D3BB | 次文字 |
+| ink-subtle | #7F8A75 | 说明/页脚 |
+| ink-tertiary | #6D7865 | 极弱信息（power 小字） |
+| accent | #D3FF70 | 唯一强调色：录音、主按钮、光标点、对勾 |
+| accent-hover | #E2FF9A | 按下/高亮 |
+| success | #D3FF70 | 在线点、电量正常 |
+| error | #FF6A4D | 错误、低电量危险 |
+| charge | #FFC742 | 充电中 |
 
 ### 圆角
 4px（小标签、波形条）/ 6px（卡片、确认框）/ 8px（大面板）/ 999px（仅圆形指示）。
@@ -69,7 +70,7 @@
 - **Wheel**：垂直轨道 104px + 每 10px 细刻度 + 28px accent 滑块 + 上下 chevron。
 
 ### 按钮
-- 主按钮：accent 填充，白字 10px，圆角 4，高 24，宽≥52。
+- 主按钮：accent 填充，**深色文字**（#050706）10px，圆角 4，高 24，宽≥52。
 - 次按钮：surface-2 填充 + hairline-strong 1px，muted 字。
 - 触摸目标至少 **24px 高**。
 
@@ -109,7 +110,7 @@
 - 状态：沿用 `UI_SCENE_IDLE / RECORDING / TRANSCRIBING / CONFIRM / MOUSE / ERROR`，仅替换视觉。
 
 ## 7. 待确认
-1. 强调色是否用 Linear 紫蓝 **#5E6AD2**，还是改成 VoiceStick 现有绿色主题？
+1. ✅ 强调色已确定：开机 logo 绿 **#D3FF70**（背景 #050706、面板 #101510）。
 2. 待机屏中心是否保留“核心环”（当前视觉稿），还是只保留文字更极简？
 3. 是否把 `~37mA` 显示在待机屏左上角，还是移到顶部状态栏/底栏？
 4. 字体是否接受 Barlow/现有 CJK 字体，还是需要再引入 Geist/Inter（会增加固件体积）。
