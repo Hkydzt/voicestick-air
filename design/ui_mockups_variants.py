@@ -26,7 +26,7 @@ def pairing():
     text(d,(9,40),'配对模式',16,C['text'],bold=True)
     text(d,(9,63),'在桌面端选择设备',8.5,C['muted'])
     # three pulsing arcs
-    cx,cy=LW/2,111
+    cx,cy=LW/2,135
     for r,op in [(12,C['accent']),(22,C['accent_dim']),(32,C['line2'])]:
         d.arc([S(cx-r),S(cy-r),S(cx+r),S(cy+r)],200,340,fill=op,width=S(1.1))
     d.ellipse([S(cx-2),S(cy-2),S(cx+2),S(cy+2)],fill=C['accent'])
