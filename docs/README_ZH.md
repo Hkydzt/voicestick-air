@@ -14,6 +14,7 @@
 | 发布流程 | [release.md](release.md) | [release_ZH.md](release_ZH.md) | 版本来源与发布步骤 |
 | 工程规范 | [engineering-standards.md](engineering-standards.md) | （中文原稿） | 编码/架构/并发/测试 |
 | 新功能测试清单 | [new_feature_test_plan.md](new_feature_test_plan.md) | （中文原稿） | 人工验收清单 |
+| UI 设计语言 | [../design/OBSIDIAN_UI_SYSTEM.md](../design/OBSIDIAN_UI_SYSTEM.md) | （中文原稿） | Obsidian 暗色设计语言与视觉稿 |
 | 按键手势设计 | [superpowers/specs/2026-12-07-button-gestures-design.md](superpowers/specs/2026-12-07-button-gestures-design.md) | — | 历史设计稿 |
 
 约定：中文文件使用 `_ZH.md` 后缀；行为变更时同一次提交中同步更新中英文。

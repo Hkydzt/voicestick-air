@@ -14,6 +14,7 @@ Authoritative docs for **this fork** (version 0.6.44). Upstream is only a source
 | Release process | [release.md](release.md) | [release_ZH.md](release_ZH.md) | Version sources and release flows |
 | Engineering standards | [engineering-standards.md](engineering-standards.md) | (中文原稿) | Coding/architecture/concurrency/tests |
 | New-feature test plan | [new_feature_test_plan.md](new_feature_test_plan.md) | (中文原稿) | Manual acceptance checklist |
+| UI design system | [../design/OBSIDIAN_UI_SYSTEM.md](../design/OBSIDIAN_UI_SYSTEM.md) | (中文原稿) | Obsidian dark UI language + mockups |
 | Button gestures design | [superpowers/specs/2026-12-07-button-gestures-design.md](superpowers/specs/2026-12-07-button-gestures-design.md) | — | Historical design spec |
 
 Conventions: file names use `_ZH.md` for Simplified Chinese. When behaviour changes, update
