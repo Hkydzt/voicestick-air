@@ -289,6 +289,21 @@ static esp_err_t init_power_management(void)
 #endif
 }
 
+static bool ensure_wifi_started(void)
+{
+    if (wifi_manager_ready()) return true;
+    ESP_LOGI(TAG, "wifi not started; lazy init");
+    esp_err_t err = wifi_manager_init();
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "lazy wifi init failed: %s", esp_err_to_name(err));
+        return false;
+    }
+    wifi_manager_status_t st;
+    wifi_manager_get_status(&st);
+    ui_status_set_wifi_connected(st.connected);
+    return true;
+}
+
 static void set_wifi_low_latency(bool on)
 {
     s_wifi_low_latency = on;
@@ -1335,6 +1350,7 @@ static void wifi_scan_rpc_task(void *arg)
 
 static void handle_rpc_wifi_status(bool has_id, double id_num)
 {
+    (void)ensure_wifi_started();
     wifi_manager_status_t status;
     wifi_manager_get_status(&status);
 
@@ -1356,7 +1372,7 @@ static void handle_rpc_wifi_scan(bool has_id, double id_num)
     if (!has_id) {
         return;
     }
-    if (!wifi_manager_ready()) {
+    if (!ensure_wifi_started()) {
         send_rpc_error(has_id, id_num, "wifi_unavailable", "wifi not ready");
         return;
     }
@@ -1381,7 +1397,7 @@ static void handle_rpc_wifi_connect(bool has_id, double id_num, const cJSON *par
     const char *ssid = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(params, "ssid"));
     const char *password = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(params, "password"));
 
-    if (!wifi_manager_ready()) {
+    if (!ensure_wifi_started()) {
         send_rpc_error(has_id, id_num, "wifi_unavailable", "wifi not ready");
     } else if (!ssid || ssid[0] == '\0' || strlen(ssid) > 32 ||
                (password && strlen(password) > 64)) {
@@ -1400,7 +1416,7 @@ static void handle_rpc_wifi_disconnect(bool has_id, double id_num)
     if (!has_id) {
         return;
     }
-    if (!wifi_manager_ready()) {
+    if (!ensure_wifi_started()) {
         send_rpc_error(has_id, id_num, "wifi_unavailable", "wifi not ready");
     } else if (wifi_manager_disconnect() != ESP_OK) {
         send_rpc_error(has_id, id_num, "wifi_unavailable", "disconnect failed");
@@ -1425,6 +1441,10 @@ static void handle_rpc_wifi_ota_start(bool has_id, double id_num, const cJSON *p
     }
     if (strlen(sha) != 64) {
         send_rpc_error(has_id, id_num, "invalid_params", "sha256 must be 64 hex chars");
+        return;
+    }
+    if (!ensure_wifi_started()) {
+        send_rpc_error(has_id, id_num, "wifi_unavailable", "wifi not ready");
         return;
     }
     wifi_manager_status_t wifi_status;
@@ -3378,17 +3398,11 @@ void app_main(void)
         ui_status_set_advertising();
     }
 
-    /* Bring up WiFi after BLE is advertising so a WiFi fault never delays the
-       first connectable advertisement. Failures are non-fatal for BLE. */
+    /* WiFi is lazy-started: normal voice/mouse operation is BLE-only. It is
+       initialized on the first WiFi status/scan/connect/OTA request, saving
+       boot time and idle WiFi current. */
     wifi_manager_set_event_callback(wifi_event_cb);
-    esp_err_t wifi_err = wifi_manager_init();
-    if (wifi_err != ESP_OK) {
-        ESP_LOGW(TAG, "wifi init failed: %s", esp_err_to_name(wifi_err));
-    } else {
-        wifi_manager_status_t ws;
-        wifi_manager_get_status(&ws);
-        ui_status_set_wifi_connected(ws.connected);
-    }
+    ui_status_set_wifi_connected(false);
 
     ESP_LOGI(TAG, "Voice Stick booted (Protocol v%d)", VOICE_BLE_PROTOCOL_VERSION);
 

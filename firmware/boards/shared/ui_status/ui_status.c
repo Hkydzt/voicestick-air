@@ -433,11 +433,6 @@ static void start_pair_rings(void)
 }
 
 
-static void panel_fade_cb(void *var, int32_t value)
-{
-    lv_obj_set_style_opa((lv_obj_t *)var, (lv_opa_t)value, 0);
-}
-
 static void status_fade_cb(void *var, int32_t value)
 {
     lv_obj_set_style_opa((lv_obj_t *)var, (lv_opa_t)value, 0);
@@ -517,39 +512,6 @@ static void record_timer_cb(lv_timer_t *timer)
     } else {
         lv_label_set_text(s_timer_label, text);
     }
-}
-
-static void start_core_anim(void)
-{
-    if (s_core_anim) {
-        lv_anim_delete(s_core, core_anim_cb);
-        s_core_anim = NULL;
-    }
-    lv_anim_t anim;
-    lv_anim_init(&anim);
-    lv_anim_set_var(&anim, s_core);
-    lv_anim_set_exec_cb(&anim, core_anim_cb);
-    lv_anim_set_values(&anim, 140, 255);
-    lv_anim_set_duration(&anim, 2800);
-    lv_anim_set_playback_duration(&anim, 2800);
-    lv_anim_set_repeat_count(&anim, LV_ANIM_REPEAT_INFINITE);
-    s_core_anim = lv_anim_start(&anim);
-}
-
-static void start_ring_anim(void)
-{
-    if (s_ring_anim) {
-        lv_anim_delete(s_ring_mid, ring_anim_cb);
-        s_ring_anim = NULL;
-    }
-    lv_anim_t anim;
-    lv_anim_init(&anim);
-    lv_anim_set_var(&anim, s_ring_mid);
-    lv_anim_set_exec_cb(&anim, ring_anim_cb);
-    lv_anim_set_values(&anim, 0, 3600);
-    lv_anim_set_duration(&anim, 18000);
-    lv_anim_set_repeat_count(&anim, LV_ANIM_REPEAT_INFINITE);
-    s_ring_anim = lv_anim_start(&anim);
 }
 
 /* Move the center dot like a spirit-level bubble: it leans in the tilt
