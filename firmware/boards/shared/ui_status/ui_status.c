@@ -1531,6 +1531,9 @@ static void create_status_ui(int width)
     }
     if (!s_ring_timer) {
         s_ring_timer = lv_timer_create(ring_rotate_timer_cb, 100, NULL);
+        /* V2 keeps the ring static (ring_mid hidden); the old 28-dot rotating
+         * animation is dead work, so pause its timer to avoid idle wakeups. */
+        lv_timer_pause(s_ring_timer);
     }
     /* The boot animation is started by a dedicated task shortly AFTER init
      * (ui_status_start_boot_animation). Starting it inline here is unreliable:
