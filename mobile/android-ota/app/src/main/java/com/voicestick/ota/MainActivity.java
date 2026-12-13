@@ -416,6 +416,10 @@ public class MainActivity extends Activity {
                     g.writeDescriptor(d);
                 }
                 g.requestMtu(247);
+                /* Do not wait for CCCD/auth callbacks: several older firmware
+                 * revisions do not emit them reliably. Enable the button now;
+                 * the auth read below can still downgrade the state. */
+                setReady();
                 setStatus("已连接，正在启用通知…");
             } catch (SecurityException e) {
                 setStatus("启用通知权限失败。");
@@ -440,9 +444,15 @@ public class MainActivity extends Activity {
                 byte[] v = c.getValue();
                 if (status == BluetoothGatt.GATT_SUCCESS && v != null && v.length > 0 && v[0] == 1) {
                     setReady();
-                } else {
+                } else if (status == BluetoothGatt.GATT_INSUFFICIENT_AUTHENTICATION ||
+                           status == BluetoothGatt.GATT_INSUFFICIENT_ENCRYPTION) {
                     ready = false;
-                    setStatus("设备未授权：请按住副键 3 秒进入配对窗口，重新扫描连接。");
+                    setStatus("需要系统配对：请在系统蓝牙中配对 VS-FC30，或按住副键 3 秒后重新连接。");
+                    updateButtons();
+                } else {
+                    /* Old firmware may not expose the auth characteristic value;
+                     * keep the connection usable and let OTA writes decide. */
+                    setStatus("未读到授权值，仍可尝试 OTA；若失败请重新配对。");
                 }
             }
         }
@@ -504,13 +514,16 @@ public class MainActivity extends Activity {
 
     private void setReady() {
         ready = true;
-        setStatus("设备已授权，可选择固件。");
+        setStatus("设备已连接，可开始 OTA；若写入失败请重新配对。");
         updateButtons();
     }
 
     private void updateButtons() {
         runOnUiThread(() -> {
-            startButton.setEnabled(ready && fileSelected && !otaActive);
+            /* Keep it clickable once a GATT connection exists, so a failed
+             * service/auth negotiation can show a useful reason instead of a
+             * permanently dead button. */
+            startButton.setEnabled(gatt != null && fileSelected && !otaActive);
             cancelButton.setEnabled(otaActive);
             scanButton.setEnabled(!otaActive);
             fileButton.setEnabled(!otaActive);
