@@ -519,7 +519,15 @@ public class MainActivity extends Activity {
 
         @Override public void onCharacteristicChanged(BluetoothGatt g, BluetoothGattCharacteristic c) {
             if (!OTA_TX.equals(c.getUuid())) return;
-            String json = new String(c.getValue(), StandardCharsets.UTF_8);
+            byte[] raw = c.getValue();
+            if (raw == null || raw.length < 4) return;
+            /* OTA state frame: version(1), type(0x30), payload_len(le16), JSON. */
+            int payloadLen = (raw[2] & 0xff) | ((raw[3] & 0xff) << 8);
+            int start = 4;
+            if (payloadLen <= 0 || start + payloadLen > raw.length) {
+                payloadLen = raw.length - start;
+            }
+            String json = new String(raw, start, payloadLen, StandardCharsets.UTF_8);
             try {
                 JSONObject o = new JSONObject(json);
                 String event = o.optString("event");
