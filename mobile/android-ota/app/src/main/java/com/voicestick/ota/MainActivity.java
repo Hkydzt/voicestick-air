@@ -16,7 +16,10 @@ import android.bluetooth.le.BluetoothLeScanner;
 import android.bluetooth.le.ScanCallback;
 import android.bluetooth.le.ScanResult;
 import android.bluetooth.le.ScanSettings;
+import android.content.BroadcastReceiver;
+import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.net.Uri;
@@ -60,6 +63,7 @@ public class MainActivity extends Activity {
     private BluetoothAdapter adapter;
     private BluetoothLeScanner scanner;
     private BluetoothGatt gatt;
+    private BluetoothDevice currentDevice;
     private BluetoothGattCharacteristic otaRx;
     private BluetoothGattCharacteristic otaTx;
     private BluetoothGattCharacteristic auth;
@@ -101,6 +105,12 @@ public class MainActivity extends Activity {
         adapter = bm != null ? bm.getAdapter() : null;
         if (adapter == null || !adapter.isEnabled()) {
             setStatus("蓝牙不可用，请打开手机蓝牙。");
+        }
+        IntentFilter bondFilter = new IntentFilter(BluetoothDevice.ACTION_BOND_STATE_CHANGED);
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(bondReceiver, bondFilter, Context.RECEIVER_NOT_EXPORTED);
+        } else {
+            registerReceiver(bondReceiver, bondFilter);
         }
         ensurePermissions();
     }
@@ -337,6 +347,7 @@ public class MainActivity extends Activity {
     private void connect(BluetoothDevice device) {
         try {
             if (gatt != null) gatt.close();
+            currentDevice = device;
             gatt = device.connectGatt(this, false, gattCallback, BluetoothDevice.TRANSPORT_LE);
             setStatus("连接中…");
             deviceView.setText("设备：" + device.getName() + " / " + device.getAddress());
@@ -344,6 +355,52 @@ public class MainActivity extends Activity {
             setStatus("没有连接权限。");
         }
     }
+
+    private void requestBondIfNeeded(BluetoothGatt g) {
+        if (currentDevice == null) return;
+        try {
+            if (currentDevice.getBondState() == BluetoothDevice.BOND_BONDED) {
+                if (auth != null && g != null) {
+                    try { g.readCharacteristic(auth); } catch (SecurityException ignored) {}
+                } else {
+                    setReady();
+                }
+                return;
+            }
+            if (currentDevice.getBondState() != BluetoothDevice.BOND_BONDING) {
+                setStatus("设备在配对模式：请在系统弹窗点“配对”，完成后会自动继续。");
+                if (!currentDevice.createBond()) {
+                    setStatus("无法发起系统配对：请按住副键 3 秒，重新扫描连接。");
+                }
+            }
+        } catch (SecurityException e) {
+            setStatus("没有系统配对权限。");
+        }
+    }
+
+    private final BroadcastReceiver bondReceiver = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            if (!BluetoothDevice.ACTION_BOND_STATE_CHANGED.equals(intent.getAction())) return;
+            BluetoothDevice d = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE);
+            if (d == null || currentDevice == null || !d.getAddress().equals(currentDevice.getAddress())) return;
+            int state = intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, BluetoothDevice.BOND_NONE);
+            if (state == BluetoothDevice.BOND_BONDED) {
+                setStatus("系统配对成功，正在验证授权…");
+                if (gatt != null) {
+                    main.postDelayed(() -> {
+                        try {
+                            if (auth != null) gatt.readCharacteristic(auth);
+                            else setReady();
+                        } catch (SecurityException e) { setStatus("读取授权失败。"); }
+                    }, 350);
+                }
+            } else if (state == BluetoothDevice.BOND_NONE) {
+                ready = false;
+                setStatus("系统配对已取消；请按住副键 3 秒后重新连接。");
+                updateButtons();
+            }
+        }
+    };
 
     private final BluetoothGattCallback gattCallback = new BluetoothGattCallback() {
         @Override public void onConnectionStateChange(BluetoothGatt g, int status, int newState) {
@@ -416,11 +473,8 @@ public class MainActivity extends Activity {
                     g.writeDescriptor(d);
                 }
                 g.requestMtu(247);
-                /* Do not wait for CCCD/auth callbacks: several older firmware
-                 * revisions do not emit them reliably. Enable the button now;
-                 * the auth read below can still downgrade the state. */
-                setReady();
-                setStatus("已连接，正在启用通知…");
+                setStatus("已找到 OTA 服务，正在准备系统配对…");
+                requestBondIfNeeded(g);
             } catch (SecurityException e) {
                 setStatus("启用通知权限失败。");
             }
@@ -447,7 +501,8 @@ public class MainActivity extends Activity {
                 } else if (status == BluetoothGatt.GATT_INSUFFICIENT_AUTHENTICATION ||
                            status == BluetoothGatt.GATT_INSUFFICIENT_ENCRYPTION) {
                     ready = false;
-                    setStatus("需要系统配对：请在系统蓝牙中配对 VS-FC30，或按住副键 3 秒后重新连接。");
+                    setStatus("需要系统配对，正在重新发起…");
+                    requestBondIfNeeded(g);
                     updateButtons();
                 } else {
                     /* Old firmware may not expose the auth characteristic value;
@@ -590,6 +645,16 @@ public class MainActivity extends Activity {
             setStatus("还没有选择固件：请点“选择固件”选择 VoiceStick-0.6.44.bin。");
             return;
         }
+        try {
+            if (currentDevice != null && currentDevice.getBondState() != BluetoothDevice.BOND_BONDED) {
+                setStatus("还没有系统配对：请在弹出的配对请求点“配对”，然后重试。");
+                requestBondIfNeeded(gatt);
+                return;
+            }
+        } catch (SecurityException e) {
+            setStatus("没有读取配对状态的权限。");
+            return;
+        }
         if (!ready) {
             /* Old firmware may not expose the auth value; still try OTA. */
             setStatus("授权未确认，先尝试 OTA；若设备拒绝请重新配对。");
@@ -665,6 +730,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        try { unregisterReceiver(bondReceiver); } catch (Exception ignored) {}
         stopScan();
         if (gatt != null) {
             try { gatt.close(); } catch (Exception ignored) {}
