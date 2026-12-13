@@ -520,10 +520,9 @@ public class MainActivity extends Activity {
 
     private void updateButtons() {
         runOnUiThread(() -> {
-            /* Keep it clickable once a GATT connection exists, so a failed
-             * service/auth negotiation can show a useful reason instead of a
-             * permanently dead button. */
-            startButton.setEnabled(gatt != null && fileSelected && !otaActive);
+            /* Always clickable: the click handler explains exactly what is
+             * missing instead of leaving the user with a dead button. */
+            startButton.setEnabled(!otaActive);
             cancelButton.setEnabled(otaActive);
             scanButton.setEnabled(!otaActive);
             fileButton.setEnabled(!otaActive);
@@ -583,9 +582,17 @@ public class MainActivity extends Activity {
     }
 
     private void startOta() {
-        if (!ready || gatt == null || otaRx == null || firmware == null) {
-            setStatus("请先连接已授权设备并选择固件。");
+        if (gatt == null || otaRx == null) {
+            setStatus("OTA 服务尚未就绪：请先扫描连接 VS-XXXX。");
             return;
+        }
+        if (firmware == null) {
+            setStatus("还没有选择固件：请点“选择固件”选择 VoiceStick-0.6.44.bin。");
+            return;
+        }
+        if (!ready) {
+            /* Old firmware may not expose the auth value; still try OTA. */
+            setStatus("授权未确认，先尝试 OTA；若设备拒绝请重新配对。");
         }
         transferId = new Random().nextInt(Integer.MAX_VALUE - 1) + 1;
         otaActive = true;
