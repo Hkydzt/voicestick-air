@@ -349,7 +349,19 @@ public class MainActivity extends Activity {
         @Override public void onConnectionStateChange(BluetoothGatt g, int status, int newState) {
             if (newState == BluetoothProfile.STATE_CONNECTED) {
                 setStatus("已连接，发现 GATT 服务…");
-                try { g.discoverServices(); } catch (SecurityException e) { setStatus("服务发现失败。"); }
+                try {
+                    // Android caches GATT tables per device. Ask the stack to refresh
+                    // before discovery; if the hidden API is unavailable this is a no-op.
+                    try {
+                        java.lang.reflect.Method refresh = BluetoothGatt.class.getMethod("refresh");
+                        refresh.invoke(g);
+                    } catch (Exception ignored) {}
+                    final BluetoothGatt gg = g;
+                    main.postDelayed(() -> {
+                        try { gg.discoverServices(); }
+                        catch (SecurityException e) { setStatus("服务发现失败。"); }
+                    }, 250);
+                } catch (SecurityException e) { setStatus("服务发现失败。"); }
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                 ready = false;
                 otaActive = false;
@@ -365,7 +377,25 @@ public class MainActivity extends Activity {
             }
             BluetoothGattService svc = g.getService(SERVICE);
             if (svc == null) {
-                setStatus("设备没有 VoiceStick 服务。");
+                // Some Android stacks return a stale/renamed service table after a
+                // firmware update. Fall back to locating the OTA characteristics in
+                // any discovered service, then report the actual service list.
+                for (BluetoothGattService candidate : g.getServices()) {
+                    if (candidate.getCharacteristic(OTA_RX) != null &&
+                        candidate.getCharacteristic(OTA_TX) != null) {
+                        svc = candidate;
+                        break;
+                    }
+                }
+            }
+            if (svc == null) {
+                StringBuilder uuids = new StringBuilder();
+                for (BluetoothGattService s : g.getServices()) {
+                    if (uuids.length() > 0) uuids.append(", ");
+                    uuids.append(s.getUuid().toString());
+                }
+                setStatus("找不到 VoiceStick OTA 服务。发现服务: " +
+                        (uuids.length() == 0 ? "无（请先在系统蓝牙里忘记 VS-FC30，再按住副键3秒重配）" : uuids));
                 return;
             }
             otaRx = svc.getCharacteristic(OTA_RX);
