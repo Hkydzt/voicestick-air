@@ -1312,7 +1312,7 @@ static void start_boot_animations(void)
 
     /* Animation finishes ~2.6s; hold the finished boot screen ~0.9s more before
      * hiding it and entering the main UI ("停顿一会再进主程序"). */
-    lv_timer_t *timer = lv_timer_create(boot_timer_cb, 3500, NULL);
+    lv_timer_t *timer = lv_timer_create(boot_timer_cb, 3700, NULL);
     lv_timer_set_repeat_count(timer, 1);
 }
 
@@ -1324,6 +1324,9 @@ void ui_status_start_boot_animation(void)
         s_boot_active = true;
         lv_obj_clear_flag(s_boot_layer, LV_OBJ_FLAG_HIDDEN);
         start_boot_animations();
+        /* Force the first animated frame out now: at 20 fps the normal refresh
+         * timer can lag the boot sound by up to 50 ms. */
+        lv_refr_now(NULL);
     }
     _lock_release(&s_lvgl_lock);
 }
