@@ -72,6 +72,7 @@ public class MainActivity extends Activity {
     private boolean ready;
     private boolean sending;
     private boolean otaActive;
+    private boolean writeBusy;
     private boolean fileSelected;
     private byte[] firmware;
     private int offset;
@@ -565,6 +566,7 @@ public class MainActivity extends Activity {
 
         @Override public void onCharacteristicWrite(BluetoothGatt g, BluetoothGattCharacteristic c, int status) {
             if (!OTA_RX.equals(c.getUuid())) return;
+            synchronized (MainActivity.this) { writeBusy = false; }
             if (status != BluetoothGatt.GATT_SUCCESS) {
                 otaActive = false;
                 sending = false;
@@ -676,7 +678,13 @@ public class MainActivity extends Activity {
         updateButtons();
         ByteBuffer b = ByteBuffer.allocate(12).order(ByteOrder.LITTLE_ENDIAN);
         b.put((byte) 1).put((byte) 0x20).putShort((short) 12).putInt(firmware.length).putInt(transferId);
-        writeOta(b.array());
+        if (!writeOta(b.array())) {
+            main.postDelayed(() -> {
+                if (otaActive && !sending && offset == 0) {
+                    writeOta(b.array());
+                }
+            }, 60);
+        }
     }
 
     private int chunkSize() {
@@ -694,7 +702,13 @@ public class MainActivity extends Activity {
         b.put((byte) 1).put((byte) 0x21).putShort((short) 12).putInt(transferId).putInt(offset);
         b.put(firmware, offset, n);
         offset += n;
-        writeOta(b.array());
+        if (!writeOta(b.array())) {
+            /* A previous GATT operation is still in flight. Let its callback
+             * resume us instead of aborting the whole OTA. */
+            offset -= n;
+            main.postDelayed(this::pump, 30);
+            return;
+        }
         setOtaProgress(offset * 100 / firmware.length);
     }
 
@@ -706,22 +720,22 @@ public class MainActivity extends Activity {
         writeOta(b.array());
     }
 
-    private void writeOta(byte[] data) {
-        if (otaRx == null || gatt == null) return;
+    private synchronized boolean writeOta(byte[] data) {
+        if (otaRx == null || gatt == null) return false;
+        if (writeBusy) return false;
         try {
             otaRx.setWriteType(BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT);
             otaRx.setValue(data);
+            writeBusy = true;
             if (!gatt.writeCharacteristic(otaRx)) {
-                otaActive = false;
-                sending = false;
-                setStatus("BLE 写入队列忙，OTA 中止。");
-                updateButtons();
+                writeBusy = false;
+                return false;
             }
+            return true;
         } catch (SecurityException e) {
-            otaActive = false;
-            sending = false;
+            writeBusy = false;
             setStatus("没有 OTA 写入权限。");
-            updateButtons();
+            return false;
         }
     }
 
