@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "VoiceStick Agent 提醒",
+    "description": "DeepSeek Harness 回合正常完成时向 VoiceStick 发送提醒。"
+  }
+}

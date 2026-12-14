@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "VoiceStick Agent Notifier",
+    "description": "Sends a VoiceStick reminder when a DeepSeek Harness turn completes normally."
+  }
+}

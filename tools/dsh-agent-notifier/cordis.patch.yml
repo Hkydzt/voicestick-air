@@ -1,0 +1,4 @@
+- insert:
+    - id: voicestick-agent-notifier
+      name: '@local/voicestick-agent-notifier'
+      config: {}
