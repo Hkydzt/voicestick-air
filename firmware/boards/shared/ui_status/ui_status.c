@@ -1159,7 +1159,7 @@ static void create_texts(void)
     lv_obj_set_pos(s_confirm_viewport, 13, 58);
     lv_obj_clear_flag(s_confirm_viewport, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_flag(s_confirm_viewport, LV_OBJ_FLAG_HIDDEN);
-    s_confirm_label = make_label(s_confirm_viewport, "", &ui_font_sans_10, COLOR_TEXT);
+    s_confirm_label = make_label(s_confirm_viewport, "", &ui_font_sans_12_cjk, COLOR_TEXT);
     lv_obj_set_width(s_confirm_label, s_width - 12);
     lv_label_set_long_mode(s_confirm_label, LV_LABEL_LONG_WRAP);
     lv_obj_set_pos(s_confirm_label, 0, 0);
