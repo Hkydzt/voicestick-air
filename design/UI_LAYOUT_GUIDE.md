@@ -38,7 +38,7 @@
 
 ### 滚轮模式
 - 轨道：`s_wheel_rail`，x=屏幕中线、y=106、高=88；
-- 滑块：`s_wheel_thumb`，y=135、高=30；
+- 滑块：`s_wheel_thumb`，y=135、高=30；运行时由 `ui_status_set_wheel_tilt(-1..1)` 随实际前后倾斜移动（滑轨 106–194）。
 - 顶部说明：`UI_SCENE_WHEEL` 分支。
 
 ### 顶栏

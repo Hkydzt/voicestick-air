@@ -182,6 +182,8 @@ static bool s_wheel_mode;          /* normal mode: primary double toggles wheel 
 static int64_t s_wheel_next_us;
 static bool s_wheel_calibrated_logged;
 static float s_am_wheel_accum;
+static bool s_wheel_tilt_zero_valid;
+static float s_wheel_tilt_zero;
 static int s_mouse_udp_sock = -1;
 static struct sockaddr_in s_mouse_udp_addr;
 static bool s_mouse_udp_ready;
@@ -1612,15 +1614,18 @@ static void handle_control_rpc(const char *json)
             am_reset();
             s_am_fast_cal = true;
             s_wheel_calibrated_logged = false;
+            s_wheel_tilt_zero_valid = false;
             (void)s_imu->set_enabled(true, true, 100);
             (void)board_speaker_play_cue(1);
             ui_status_set_wheel_mode(true);
+            ui_status_set_wheel_tilt(0.0f);
             ui_status_set_wheel_calibrating(true);
         } else {
             s_am_fast_cal = false;
             if (!s_imu_stream.active && s_imu) (void)s_imu->set_enabled(false, false, 0);
             (void)board_speaker_play_cue(2);
             ui_status_set_wheel_calibrating(false);
+            ui_status_set_wheel_tilt(0.0f);
             ui_status_set_wheel_mode(false);
         }
         ESP_LOGI(TAG, "wheel mode RPC %s", on ? "ON" : "OFF");
@@ -2312,9 +2317,11 @@ static void handle_button_gesture(const app_event_t *event)
             am_reset();
             s_am_fast_cal = true;
             s_wheel_calibrated_logged = false;
+            s_wheel_tilt_zero_valid = false;
             (void)s_imu->set_enabled(true, true, 100);
             (void)board_speaker_play_cue(1);
             ui_status_set_wheel_mode(true);
+            ui_status_set_wheel_tilt(0.0f);
             ui_status_set_wheel_calibrating(true);
             ESP_LOGI(TAG, "wheel mode ON (hold)");
         }
@@ -2328,6 +2335,7 @@ static void handle_button_gesture(const app_event_t *event)
             if (!s_imu_stream.active) (void)s_imu->set_enabled(false, false, 0);
             (void)board_speaker_play_cue(2);
             ui_status_set_wheel_calibrating(false);
+            ui_status_set_wheel_tilt(0.0f);
             ui_status_set_wheel_mode(false);
             ESP_LOGI(TAG, "wheel mode OFF (release)");
         }
@@ -2487,9 +2495,21 @@ static void app_event_task(void *arg)
                                               (float)az_raw / lsb);
                     am_sample(gyro_p, accel_p, wnow);
                     if (s_am_calibrated) {
+                        const float pitch_deg = atan2f(accel_p.y,
+                            sqrtf(accel_p.x * accel_p.x + accel_p.z * accel_p.z)) *
+                            57.29578f;
+                        if (!s_wheel_tilt_zero_valid) {
+                            s_wheel_tilt_zero = pitch_deg;
+                            s_wheel_tilt_zero_valid = true;
+                        }
+                        float tilt_norm = (pitch_deg - s_wheel_tilt_zero) / 25.0f;
+                        if (tilt_norm < -1.0f) tilt_norm = -1.0f;
+                        if (tilt_norm > 1.0f) tilt_norm = 1.0f;
+                        ui_status_set_wheel_tilt(tilt_norm);
                         if (!s_wheel_calibrated_logged) {
                             s_wheel_calibrated_logged = true;
                             ui_status_set_wheel_calibrating(false);
+            ui_status_set_wheel_tilt(0.0f);
                             (void)board_speaker_play_cue(3);
                             ESP_LOGI(TAG, "wheel mode calibrated");
                         }

@@ -28,6 +28,8 @@ void ui_status_set_mouse_calibrating(bool calibrating);
 /* Normal-mode wheel UI. */
 void ui_status_set_wheel_mode(bool on);
 void ui_status_set_wheel_calibrating(bool calibrating);
+/* Live normalized tilt for the wheel page: -1 = top, +1 = bottom. */
+void ui_status_set_wheel_tilt(float tilt);
 void ui_status_set_idle_dimmed(bool dimmed);
 const char *ui_status_output_kind(void);
 void ui_status_set_output(uint32_t rgb, uint32_t period_ms, bool low_battery_hint, const char *title, const char *text, const char *icon);

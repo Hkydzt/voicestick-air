@@ -1447,6 +1447,20 @@ void ui_status_set_wheel_calibrating(bool calibrating)
     _lock_release(&s_lvgl_lock);
 }
 
+void ui_status_set_wheel_tilt(float tilt)
+{
+    if (tilt < -1.0f) tilt = -1.0f;
+    if (tilt > 1.0f) tilt = 1.0f;
+    _lock_acquire(&s_lvgl_lock);
+    if (s_ready && s_scene == UI_SCENE_WHEEL && s_wheel_thumb) {
+        /* Rail y=106..194, thumb height 30 -> 58px travel. */
+        const int travel = 58;
+        const int y = 106 + (int)((1.0f - tilt) * 0.5f * (float)travel + 0.5f);
+        lv_obj_set_pos(s_wheel_thumb, s_width / 2 - 3, y);
+    }
+    _lock_release(&s_lvgl_lock);
+}
+
 void ui_status_set_wifi_connected(bool connected)
 {
     s_wifi_connected = connected;
