@@ -1,4 +1,4 @@
 ﻿version=0.6.44
-build_time=2026-12-14 10:53:10
+build_time=2026-12-14 10:56:15
 sha256=E6E3610CF852ECDD62BD90415150EA3FB6BB097231AA2E111D631F923E1825F8
-ui=transcript viewport scroll + empty fallback
+ui=transcript scroll viewport + fallback; client final text
