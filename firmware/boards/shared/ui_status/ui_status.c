@@ -729,7 +729,7 @@ static void update_texts_locked(void)
         hint = "主键 · 重试";
         break;
     case UI_SCENE_CONFIRM: {
-        hint = "主键粘贴 · 长按取消";
+        hint = "主键粘贴 · 双击取消";
         const int vh = s_compact ? 142 : 150;
         lv_obj_set_height(s_confirm_viewport, vh);
         lv_label_set_text(s_confirm_label, s_hint_text);
