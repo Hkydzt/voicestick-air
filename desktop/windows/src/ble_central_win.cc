@@ -213,7 +213,7 @@ std::string PreviewBytes(std::span<const std::uint8_t> bytes, std::size_t limit 
     return out;
 }
 
-std::string TruncateUtf8(std::string_view text, std::size_t max_bytes = 80) {
+std::string TruncateUtf8(std::string_view text, std::size_t max_bytes = 600) {
     if (text.size() <= max_bytes) return std::string(text);
     std::size_t end = max_bytes;
     while (end > 0 && (static_cast<unsigned char>(text[end]) & 0xC0) == 0x80) --end;
@@ -428,7 +428,7 @@ void BleCentralWin::SetVoiceWindow(const std::string& device_id, bool active) {
 void BleCentralWin::SetDisplay(const std::string& scene,
                                const std::string& text,
                                const std::optional<std::string>& device_id) {
-    const auto trimmed = TruncateUtf8(text, 80);
+    const auto trimmed = TruncateUtf8(text, 600);
     std::vector<std::pair<std::string, std::shared_ptr<DeviceSession>>> targets;
     {
         std::lock_guard lock(mutex_);
