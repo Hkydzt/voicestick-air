@@ -2276,9 +2276,11 @@ static void agent_alarm_task(void *arg)
 {
     (void)arg;
     while (true) {
-        if (s_agent_alert_active && !s_audio_stream.capturing &&
-            !audio_pipeline_is_running()) {
-            (void)board_speaker_play_cue(7);
+        if (s_agent_alert_active) {
+            note_activity();
+            if (!s_audio_stream.capturing && !audio_pipeline_is_running()) {
+                (void)board_speaker_play_cue(7);
+            }
         }
         vTaskDelay(pdMS_TO_TICKS(1800));
     }
