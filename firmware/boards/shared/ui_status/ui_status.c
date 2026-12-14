@@ -626,16 +626,16 @@ static void update_texts_locked(void)
     lv_obj_set_width(s_status_label, s_width - 24);
     lv_obj_set_height(s_status_label, LV_SIZE_CONTENT);
     lv_obj_set_style_text_align(s_status_label, LV_TEXT_ALIGN_LEFT, 0);
-    lv_obj_set_pos(s_status_label, 16, 37);
+    lv_obj_set_pos(s_status_label, 16, 46);
 
     lv_obj_set_style_text_font(s_sub_label, &ui_font_sans_10, 0);
     lv_label_set_long_mode(s_sub_label, LV_LABEL_LONG_WRAP);
-    lv_obj_set_pos(s_sub_label, 16, 66);
+    lv_obj_set_pos(s_sub_label, 16, 84);
     lv_obj_set_width(s_sub_label, s_width - 25);
     lv_obj_set_height(s_sub_label, LV_SIZE_CONTENT);
     lv_obj_set_style_text_align(s_sub_label, LV_TEXT_ALIGN_LEFT, 0);
     lv_obj_set_style_text_font(s_timer_label, &ui_font_barlow_12, 0);
-    lv_obj_align(s_timer_label, LV_ALIGN_TOP_RIGHT, -9, 64);
+    lv_obj_align(s_timer_label, LV_ALIGN_TOP_RIGHT, -9, 82);
 
     lv_obj_add_flag(s_sub_label, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(s_timer_label, LV_OBJ_FLAG_HIDDEN);
@@ -1018,7 +1018,7 @@ static void create_orbit(void)
 {
     const int orbit_d = s_compact ? 56 : 70;
     s_orbit_d = orbit_d;
-    const int orbit_cy = s_compact ? 132 : 120;
+    const int orbit_cy = s_compact ? 136 : 120;
     const int orbit_x = (s_width - orbit_d) / 2;
     const int orbit_y = orbit_cy - orbit_d / 2;
 
@@ -1104,12 +1104,12 @@ static void create_texts(void)
     lv_obj_set_style_text_letter_space(s_eyebrow_label, 1, 0);
 
     s_title_bar = make_obj(s_screen, 2, 24, COLOR_GREEN, LV_OPA_COVER);
-    lv_obj_set_pos(s_title_bar, 9, 40);
+    lv_obj_set_pos(s_title_bar, 9, 44);
 
     s_status_label = make_label(s_screen, "待命", &ui_font_serif_24, COLOR_TEXT);
     lv_obj_set_width(s_status_label, s_width - 24);
     lv_label_set_long_mode(s_status_label, LV_LABEL_LONG_DOT);
-    lv_obj_set_pos(s_status_label, 16, 37);
+    lv_obj_set_pos(s_status_label, 16, 46);
 
     s_footer_line = make_obj(s_screen, s_width - 8, 1, COLOR_LINE, LV_OPA_COVER);
     lv_obj_set_pos(s_footer_line, 4, s_compact ? 219 : s_height - 21);
@@ -1121,7 +1121,7 @@ static void create_texts(void)
     lv_obj_set_pos(s_confirm_viewport, 13, 58);
     lv_obj_clear_flag(s_confirm_viewport, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_flag(s_confirm_viewport, LV_OBJ_FLAG_HIDDEN);
-    s_confirm_label = make_label(s_confirm_viewport, "", &ui_font_sans_10_cjk, COLOR_TEXT);
+    s_confirm_label = make_label(s_confirm_viewport, "", &ui_font_sans_10, COLOR_TEXT);
     lv_obj_set_width(s_confirm_label, s_width - 12);
     lv_label_set_long_mode(s_confirm_label, LV_LABEL_LONG_WRAP);
     lv_obj_set_pos(s_confirm_label, 0, 0);
