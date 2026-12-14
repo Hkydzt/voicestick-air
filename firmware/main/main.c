@@ -139,6 +139,21 @@ static struct {
 static display_scene_t s_display_scene = DISPLAY_SCENE_IDLE;
 static char s_display_text[768];
 static char s_output_title[32], s_output_icon[12];
+
+/* ---- Agent completion notifications over WiFi/UDP ---- */
+static int s_agent_udp_sock = -1;
+static struct sockaddr_in s_agent_peer;
+static bool s_agent_peer_valid;
+static bool s_agent_alert_active;
+static char s_agent_id[64];
+static int s_agent_index;
+static int s_agent_count;
+static int s_agent_icon_chunks;
+static int s_agent_icon_received;
+static uint16_t s_agent_icon_buf[32 * 32];
+static char s_agent_name[64];
+static char s_agent_title[128];
+static char s_agent_message[512];
 static uint32_t s_output_rgb, s_output_period_ms;
 static bool s_output_low_battery_hint;
 static bool s_display_dimmed;
@@ -2240,6 +2255,117 @@ static void mouse_emit_wheel(int delta)
     (void)voice_ble_send_mouse_bin(2, (int16_t)delta, 0);
 }
 
+static void agent_send_ack(void)
+{
+    if (s_agent_udp_sock < 0 || !s_agent_peer_valid) return;
+    char json[128];
+    snprintf(json, sizeof(json), "{\"type\":\"ack\",\"id\":\"%s\"}", s_agent_id);
+    (void)sendto(s_agent_udp_sock, json, strlen(json), 0,
+                 (struct sockaddr *)&s_agent_peer, sizeof(s_agent_peer));
+}
+
+static void agent_dismiss(void)
+{
+    if (!s_agent_alert_active) return;
+    s_agent_alert_active = false;
+    agent_send_ack();
+    ui_status_clear_agent();
+}
+
+static void agent_alarm_task(void *arg)
+{
+    (void)arg;
+    while (true) {
+        if (s_agent_alert_active && !s_audio_stream.capturing &&
+            !audio_pipeline_is_running()) {
+            (void)board_speaker_play_cue(7);
+        }
+        vTaskDelay(pdMS_TO_TICKS(1800));
+    }
+}
+
+static void agent_udp_task(void *arg)
+{
+    (void)arg;
+    s_agent_udp_sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (s_agent_udp_sock < 0) {
+        ESP_LOGE(TAG, "agent udp socket failed");
+        vTaskDelete(NULL);
+        return;
+    }
+    struct sockaddr_in addr = {0};
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_ANY);
+    addr.sin_port = htons(17861);
+    if (bind(s_agent_udp_sock, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
+        ESP_LOGE(TAG, "agent udp bind failed");
+        close(s_agent_udp_sock);
+        s_agent_udp_sock = -1;
+        vTaskDelete(NULL);
+        return;
+    }
+    uint8_t buf[1400];
+    while (true) {
+        struct sockaddr_in peer;
+        socklen_t plen = sizeof(peer);
+        int n = recvfrom(s_agent_udp_sock, buf, sizeof(buf), 0,
+                         (struct sockaddr *)&peer, &plen);
+        if (n <= 0) continue;
+        if (n >= 4 && memcmp(buf, "AIVS", 4) == 0 && buf[4] == 2) {
+            if (n < 8 || !s_agent_alert_active) continue;
+            const int chunk = buf[5];
+            const int count = buf[6];
+            if (count <= 0 || count > 8 || chunk < 0 || chunk >= count) continue;
+            const int payload = n - 8;
+            if (payload <= 0) continue;
+            const int off = chunk * 1024;
+            if (off + payload > (int)sizeof(s_agent_icon_buf)) continue;
+            memcpy((uint8_t *)s_agent_icon_buf + off, buf + 8, payload);
+            ++s_agent_icon_received;
+            if (s_agent_icon_received >= count) {
+                ui_status_set_agent(s_agent_name, s_agent_title, s_agent_message,
+                                    s_agent_index, s_agent_count, s_agent_icon_buf);
+            }
+            continue;
+        }
+        /* JSON metadata packet. */
+        if (n >= (int)sizeof(buf) - 1) continue;
+        buf[n] = 0;
+        cJSON *root = cJSON_Parse((const char *)buf);
+        if (!root) continue;
+        const cJSON *type = cJSON_GetObjectItemCaseSensitive(root, "type");
+        if (cJSON_IsString(type) && strcmp(type->valuestring, "agent") == 0) {
+            const char *id = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(root, "id"));
+            const char *name = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(root, "agent"));
+            const char *title = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(root, "title"));
+            const char *message = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(root, "message"));
+            const cJSON *index = cJSON_GetObjectItemCaseSensitive(root, "index");
+            const cJSON *count = cJSON_GetObjectItemCaseSensitive(root, "count");
+            const cJSON *chunks = cJSON_GetObjectItemCaseSensitive(root, "icon_chunks");
+            strlcpy(s_agent_id, id ? id : "", sizeof(s_agent_id));
+            strlcpy(s_agent_name, name ? name : "Agent", sizeof(s_agent_name));
+            strlcpy(s_agent_title, title ? title : "任务完成", sizeof(s_agent_title));
+            strlcpy(s_agent_message, message ? message : "", sizeof(s_agent_message));
+            s_agent_index = cJSON_IsNumber(index) ? index->valueint : 1;
+            s_agent_count = cJSON_IsNumber(count) ? count->valueint : 1;
+            s_agent_icon_chunks = cJSON_IsNumber(chunks) ? chunks->valueint : 0;
+            s_agent_icon_received = 0;
+            s_agent_peer = peer;
+            s_agent_peer_valid = true;
+            s_agent_alert_active = true;
+            note_activity();
+            if (s_agent_icon_chunks <= 0) {
+                ui_status_set_agent(s_agent_name, s_agent_title, s_agent_message,
+                                    s_agent_index, s_agent_count, NULL);
+            } else {
+                ui_status_set_agent(s_agent_name, s_agent_title, s_agent_message,
+                                    s_agent_index, s_agent_count, NULL);
+            }
+        }
+        cJSON_Delete(root);
+    }
+}
+
 static void handle_button_gesture(const app_event_t *event)
 {
     const uint32_t idx = event->button;
@@ -2249,6 +2375,10 @@ static void handle_button_gesture(const app_event_t *event)
     const char *gname = button_gesture_name(event->gesture);
     const bool is_primary = strcmp(s_buttons[idx].name, "primary") == 0;
     const bool is_secondary = strcmp(s_buttons[idx].name, "secondary") == 0;
+    if (s_agent_alert_active && is_primary && event->gesture == BUTTON_GESTURE_SINGLE) {
+        agent_dismiss();
+        return;
+    }
 
     /* Double-click the PRIMARY button to toggle the mouse-like focus mode.
      * This is reserved (not user-configurable). */
@@ -3388,6 +3518,8 @@ void app_main(void)
     voice_ble_set_control_callback(ble_control_cb);
     voice_ble_set_ota_callback(ble_ota_cb);
     ESP_ERROR_CHECK(init_buttons());
+    xTaskCreate(agent_udp_task, "agent_udp", 4096, NULL, 4, NULL);
+    xTaskCreate(agent_alarm_task, "agent_alarm", 3072, NULL, 3, NULL);
 
     /* Hold the app on the boot screen until the boot animation AND boot sound
      * both finish. Starting BLE/WiFi bring-up inside the animation window

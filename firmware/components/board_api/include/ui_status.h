@@ -30,6 +30,10 @@ void ui_status_set_wheel_mode(bool on);
 void ui_status_set_wheel_calibrating(bool calibrating);
 /* Live normalized tilt for the wheel page: -1 = top, +1 = bottom. */
 void ui_status_set_wheel_tilt(float tilt);
+/* Agent completion alert; icon is 32x32 RGB565 (2048 bytes) copied into RAM. */
+void ui_status_set_agent(const char *agent, const char *title, const char *message,
+                         int index, int count, const uint16_t *icon_rgb565);
+void ui_status_clear_agent(void);
 void ui_status_set_idle_dimmed(bool dimmed);
 const char *ui_status_output_kind(void);
 void ui_status_set_output(uint32_t rgb, uint32_t period_ms, bool low_battery_hint, const char *title, const char *text, const char *icon);

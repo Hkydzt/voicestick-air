@@ -84,6 +84,7 @@ typedef enum {
     UI_SCENE_CONFIRM,
     UI_SCENE_MOUSE,
     UI_SCENE_WHEEL,
+    UI_SCENE_AGENT,
 } ui_scene_t;
 
 static _lock_t s_lvgl_lock;
@@ -122,6 +123,24 @@ static lv_obj_t *s_confirm_label;
 static lv_obj_t *s_confirm_card;
 static lv_obj_t *s_trans_viewport;
 static lv_obj_t *s_trans_label;
+static lv_obj_t *s_agent_icon_obj;
+static lv_obj_t *s_agent_message;
+static lv_obj_t *s_agent_queue;
+static uint16_t s_agent_icon_buf[32 * 32];
+static bool s_agent_has_icon;
+static int s_agent_index;
+static int s_agent_count;
+static char s_agent_message_text[256];
+static lv_image_dsc_t s_agent_img = {
+    .header.magic = LV_IMAGE_HEADER_MAGIC,
+    .header.cf = LV_COLOR_FORMAT_RGB565,
+    .header.flags = 0,
+    .header.w = 32,
+    .header.h = 32,
+    .header.stride = 64,
+    .data_size = sizeof(s_agent_icon_buf),
+    .data = (const uint8_t *)s_agent_icon_buf,
+};
 static lv_obj_t *s_confirm_draft_label;
 static lv_obj_t *s_inner_frame;
 static lv_obj_t *s_eyebrow_label;
@@ -634,6 +653,7 @@ static void update_texts_locked(void)
     lv_label_set_long_mode(s_sub_label, LV_LABEL_LONG_WRAP);
     lv_obj_set_pos(s_sub_label, 16, 80);
     lv_obj_set_width(s_sub_label, s_width - 25);
+    lv_obj_set_style_text_align(s_sub_label, LV_TEXT_ALIGN_LEFT, 0);
     lv_obj_set_height(s_sub_label, LV_SIZE_CONTENT);
     lv_obj_set_style_text_align(s_sub_label, LV_TEXT_ALIGN_LEFT, 0);
     lv_obj_set_style_text_font(s_timer_label, &ui_font_barlow_12, 0);
@@ -646,6 +666,9 @@ static void update_texts_locked(void)
         lv_anim_del(s_trans_label, nullptr);
         lv_obj_set_y(s_trans_label, 0);
     }
+    if (s_agent_icon_obj) lv_obj_add_flag(s_agent_icon_obj, LV_OBJ_FLAG_HIDDEN);
+    if (s_agent_queue) lv_obj_add_flag(s_agent_queue, LV_OBJ_FLAG_HIDDEN);
+    if (s_agent_message) lv_obj_add_flag(s_agent_message, LV_OBJ_FLAG_HIDDEN);
 
     const char *eyebrow = "READY";
     switch (s_scene) {
@@ -775,6 +798,22 @@ static void update_texts_locked(void)
         lv_obj_set_style_text_align(s_sub_label, LV_TEXT_ALIGN_CENTER, 0);
         lv_obj_clear_flag(s_sub_label, LV_OBJ_FLAG_HIDDEN);
         hint = "松开主键 · 退出";
+        break;
+    case UI_SCENE_AGENT:
+        lv_obj_set_pos(s_status_label, 16, 70);
+        lv_label_set_text(s_sub_label, s_hint_text[0] ? s_hint_text : "任务完成");
+        lv_obj_set_pos(s_sub_label, 16, 102);
+        lv_obj_clear_flag(s_sub_label, LV_OBJ_FLAG_HIDDEN);
+        lv_label_set_text(s_agent_message, s_agent_message_text);
+        lv_obj_clear_flag(s_agent_message, LV_OBJ_FLAG_HIDDEN);
+        if (s_agent_has_icon) lv_obj_clear_flag(s_agent_icon_obj, LV_OBJ_FLAG_HIDDEN);
+        if (s_agent_count > 1) {
+            char queue[16];
+            snprintf(queue, sizeof(queue), "%d/%d", s_agent_index, s_agent_count);
+            lv_label_set_text(s_agent_queue, queue);
+            lv_obj_clear_flag(s_agent_queue, LV_OBJ_FLAG_HIDDEN);
+        }
+        hint = "主键 · 打开";
         break;
     case UI_SCENE_NONE:
         hint = s_hint_text;
@@ -1174,6 +1213,24 @@ static void create_texts(void)
     lv_label_set_long_mode(s_trans_label, LV_LABEL_LONG_WRAP);
     lv_obj_set_pos(s_trans_label, 0, 0);
 
+    s_agent_icon_obj = lv_image_create(s_screen);
+    lv_image_set_src(s_agent_icon_obj, &s_agent_img);
+    lv_obj_set_pos(s_agent_icon_obj, (s_width - 32) / 2, 34);
+    lv_obj_add_flag(s_agent_icon_obj, LV_OBJ_FLAG_HIDDEN);
+
+    s_agent_queue = make_label(s_screen, "", &ui_font_sans_10, COLOR_MUTED);
+    lv_obj_set_width(s_agent_queue, s_width - 18);
+    lv_obj_set_style_text_align(s_agent_queue, LV_TEXT_ALIGN_RIGHT, 0);
+    lv_obj_set_pos(s_agent_queue, 9, 34);
+    lv_obj_add_flag(s_agent_queue, LV_OBJ_FLAG_HIDDEN);
+
+    s_agent_message = make_label(s_screen, "", &ui_font_sans_10, COLOR_MUTED);
+    lv_obj_set_width(s_agent_message, s_width - 18);
+    lv_label_set_long_mode(s_agent_message, LV_LABEL_LONG_WRAP);
+    lv_obj_set_pos(s_agent_message, 9, 122);
+    lv_obj_set_height(s_agent_message, 86);
+    lv_obj_add_flag(s_agent_message, LV_OBJ_FLAG_HIDDEN);
+
     s_confirm_card = make_obj(s_screen, s_width - 14, s_compact ? 170 : 140,
                               COLOR_PANEL, LV_OPA_COVER);
     lv_obj_set_pos(s_confirm_card, 7, 38);
@@ -1501,6 +1558,26 @@ void ui_status_set_wheel_tilt(float tilt)
         lv_obj_set_pos(s_wheel_thumb, s_width / 2 - 3, y);
     }
     _lock_release(&s_lvgl_lock);
+}
+
+void ui_status_set_agent(const char *agent, const char *title, const char *message,
+                         int index, int count, const uint16_t *icon_rgb565)
+{
+    _lock_acquire(&s_lvgl_lock);
+    s_agent_index = index;
+    s_agent_count = count;
+    strlcpy(s_agent_message_text, message ? message : "", sizeof(s_agent_message_text));
+    s_agent_has_icon = icon_rgb565 != NULL;
+    if (s_agent_has_icon) {
+        memcpy(s_agent_icon_buf, icon_rgb565, sizeof(s_agent_icon_buf));
+    }
+    _lock_release(&s_lvgl_lock);
+    set_scene(UI_SCENE_AGENT, agent ? agent : "Agent", title ? title : "任务完成");
+}
+
+void ui_status_clear_agent(void)
+{
+    ui_status_set_idle();
 }
 
 void ui_status_set_wifi_connected(bool connected)
