@@ -167,6 +167,10 @@ static int64_t s_fast_downlink_until_us;
 static int64_t s_fast_downlink_next_nop_us;
 static bool s_ota_updating;
 static bool s_wifi_ota_active;
+/* Sticky from audio capture start until the device returns to Ready. It closes
+ * the gaps between recording -> ASR/thinking -> polish -> confirmation, so an
+ * Agent alert can never steal the primary-button confirmation press. */
+static bool s_agent_interaction_blocked;
 static bool s_pairing_open;
 static bool s_recording_pm_locked;
 static bool s_ota_pm_locked;
@@ -660,6 +664,7 @@ static bool start_audio_capture(void)
         s_ota_updating || voice_ble_ota_is_active() || !voice_ble_is_connected()) {
         return false;
     }
+    s_agent_interaction_blocked = true;
     esp_err_t err = acquire_recording_pm_locks();
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "acquire recording pm lock failed: %s", esp_err_to_name(err));
@@ -1257,6 +1262,7 @@ static void handle_rpc_display_set(bool has_id, double id_num, const cJSON *para
         return;
     }
 
+    s_agent_interaction_blocked = (scene != DISPLAY_SCENE_IDLE);
     s_display_scene = scene;
     strlcpy(s_display_text, text_item ? text_item->valuestring : "", sizeof(s_display_text));
     if (scene == DISPLAY_SCENE_IDLE || scene == DISPLAY_SCENE_ERROR) {
@@ -1710,6 +1716,10 @@ static void handle_control_rpc(const char *json)
                    strlen(title) >= sizeof(s_output_title) || strlen(text) >= sizeof(s_display_text))) {
             send_rpc_error(has_id, id_num, "invalid_params", "invalid LCD content");
         } else {
+            if (strcmp(kind, "lcd") == 0) {
+                const bool ready = title && (strcmp(title, "Ready") == 0 || strcmp(title, "Idle") == 0);
+                s_agent_interaction_blocked = !ready;
+            }
             s_display_scene = DISPLAY_DIRECT;
             s_output_rgb = rgb;
             s_output_period_ms = period_ms;
@@ -2293,9 +2303,11 @@ static void agent_alarm_task(void *arg)
     (void)arg;
     while (true) {
         if (s_agent_alert_active) {
-            note_activity();
-            if (!s_audio_stream.capturing && !audio_pipeline_is_running()) {
-                (void)board_speaker_play_cue(7);
+            if (!s_agent_interaction_blocked) {
+                note_activity();
+                if (!s_audio_stream.capturing && !audio_pipeline_is_running()) {
+                    (void)board_speaker_play_cue(7);
+                }
             }
         }
         vTaskDelay(pdMS_TO_TICKS(1800));
@@ -2304,7 +2316,8 @@ static void agent_alarm_task(void *arg)
 
 static bool agent_notification_blocked(void)
 {
-    if (s_ota_updating || s_audio_stream.capturing || audio_pipeline_is_running()) {
+    if (s_agent_interaction_blocked || s_ota_updating || s_audio_stream.capturing ||
+        audio_pipeline_is_running()) {
         return true;
     }
     if (s_display_scene == DISPLAY_SCENE_RECORDING || s_display_scene == DISPLAY_SCENE_BUSY) {
@@ -2568,6 +2581,9 @@ static void handle_button_gesture(const app_event_t *event)
 
 static void ble_connection_cb(bool connected)
 {
+    if (!connected) {
+        s_agent_interaction_blocked = false;
+    }
     queue_app_event(connected ? APP_EVENT_BLE_CONNECTED : APP_EVENT_BLE_DISCONNECTED);
 }
 
@@ -3137,6 +3153,7 @@ static void app_event_task(void *arg)
             break;
         case APP_EVENT_OTA_BEGIN:
             s_ota_updating = true;
+            s_agent_interaction_blocked = true;
             close_all_streams(true, "ota");
             stop_fast_downlink_window();
             if (acquire_ota_pm_locks() != ESP_OK) {
@@ -3173,6 +3190,7 @@ static void app_event_task(void *arg)
             }
             s_wifi_ota_active = false;
             s_ota_updating = false;
+            s_agent_interaction_blocked = false;
             release_ota_pm_locks();
             s_display_scene = DISPLAY_SCENE_IDLE;
             s_display_text[0] = '\0';
