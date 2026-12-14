@@ -823,7 +823,7 @@ static void update_texts_locked(void)
         break;
     }
 
-    lv_obj_set_style_text_font(s_hint_label, &ui_font_sans_9, 0);
+    lv_obj_set_style_text_font(s_hint_label, &ui_font_sans_10, 0);
     lv_label_set_long_mode(s_hint_label, LV_LABEL_LONG_DOT);
     lv_obj_set_width(s_hint_label, s_width - 18);
     lv_obj_set_height(s_hint_label, LV_SIZE_CONTENT);
@@ -1198,7 +1198,7 @@ static void create_texts(void)
     lv_obj_set_pos(s_confirm_viewport, 13, 58);
     lv_obj_clear_flag(s_confirm_viewport, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_flag(s_confirm_viewport, LV_OBJ_FLAG_HIDDEN);
-    s_confirm_label = make_label(s_confirm_viewport, "", &ui_font_sans_12_cjk, COLOR_TEXT);
+    s_confirm_label = make_label(s_confirm_viewport, "", &ui_font_serif_12, COLOR_TEXT);
     lv_obj_set_width(s_confirm_label, s_width - 12);
     lv_label_set_long_mode(s_confirm_label, LV_LABEL_LONG_WRAP);
     lv_obj_set_pos(s_confirm_label, 0, 0);
