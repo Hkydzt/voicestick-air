@@ -411,9 +411,6 @@ INT_PTR SettingsDialog::HandleMessage(UINT message, WPARAM w_param, LPARAM l_par
                 config_.SetActiveApiKey(Utf8(GetWindowText(api_key_edit_)));
                 config_.asr_provider = static_cast<AsrProvider>(SendMessageW(provider_combo_, CB_GETCURSEL, 0, 0));
                 SetWindowTextW(api_key_edit_, Utf16(config_.ActiveApiKey()).c_str());
-    SendMessageW(agent_alerts_check_, BM_SETCHECK,
-                 config_.agent_alerts_enabled ? BST_CHECKED : BST_UNCHECKED, 0);
-    SetWindowTextW(agent_alerts_port_edit_, std::to_wstring(config_.agent_alerts_port).c_str());
                 UpdateProviderVisibility();
             }
             return TRUE;
@@ -700,6 +697,9 @@ void SettingsDialog::BuildControls() {
 void SettingsDialog::LoadConfigIntoControls() {
     SendMessageW(provider_combo_, CB_SETCURSEL, static_cast<WPARAM>(config_.asr_provider), 0);
     SetWindowTextW(api_key_edit_, Utf16(config_.ActiveApiKey()).c_str());
+    SendMessageW(agent_alerts_check_, BM_SETCHECK,
+                 config_.agent_alerts_enabled ? BST_CHECKED : BST_UNCHECKED, 0);
+    SetWindowTextW(agent_alerts_port_edit_, std::to_wstring(config_.agent_alerts_port).c_str());
 
     SetWindowTextW(hotwords_edit_, Utf16(JoinHotwords(config_.asr_hotwords)).c_str());
     SetWindowTextW(llm_base_edit_, Utf16(config_.llm_base_url).c_str());
