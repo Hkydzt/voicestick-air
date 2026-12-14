@@ -36,6 +36,14 @@
 
 static const char *TAG = "voice_stick";
 
+/* LVGL object pool: prefer PSRAM, fall back to internal RAM. */
+void *voicestick_lvgl_mem_alloc(size_t size)
+{
+    void *p = heap_caps_malloc(size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!p) p = heap_caps_malloc(size, MALLOC_CAP_8BIT);
+    return p;
+}
+
 #define BATTERY_REFRESH_FALLBACK_US (10 * 1000000ULL)
 #define ACTIVE_WINDOW_TIMEOUT_MS (15 * 1000)
 #define ACTIVE_WINDOW_TIMEOUT_US (ACTIVE_WINDOW_TIMEOUT_MS * 1000ULL)
