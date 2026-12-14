@@ -1706,6 +1706,11 @@ static void AppendHistoryLine(const std::string& device_id, const std::string& t
     }
 }
 
+enum class PolishLevel { kNone, kLight, kStandard };
+static PolishLevel ClassifyPolish(const std::string& text);
+static const char* PolishLevelName(PolishLevel level);
+static std::string RefineLocally(const std::string& in);
+
 void VoiceStickCoordinator::FinishWithFinalText(const AsrFinalResult& final_result) {
     if (pasted_final_text_) return;
     pasted_final_text_ = true;
@@ -1735,6 +1740,23 @@ void VoiceStickCoordinator::FinishWithFinalText(const AsrFinalResult& final_resu
         SendUiStateForActiveDevice("thinking", text);
     }
     if (profile.transform != TextTransform::kOriginal) {
+        if (profile.transform == TextTransform::kRefine) {
+            const PolishLevel polish_plan = ClassifyPolish(text);
+            LogCoordinatorLine(std::string("polish plan=") + PolishLevelName(polish_plan));
+            if (polish_plan == PolishLevel::kNone) {
+                RememberInput(text);
+                EnterPendingConfirmation(text, "asr_final");
+                return;
+            }
+            if (polish_plan == PolishLevel::kLight) {
+                std::string polished = RefineLocally(text);
+                if (polished.empty()) polished = text;
+                RememberInput(polished);
+                if (active_device_id_.has_value()) ble_->PlayAudioCue(*active_device_id_, 7);
+                EnterPendingConfirmation(polished, "text_transform_final");
+                return;
+            }
+        }
         if (profile.transform == TextTransform::kRefine) ui_->ShowPartial(text, active_device_id_);
         ui_->SetStatus(profile.transform == TextTransform::kRefine ? "润色中" : "翻译中");
         const auto generation = ++text_transform_generation_;
@@ -2011,6 +2033,61 @@ static std::string RefineLocally(const std::string& in) {
     const auto first = r.find_first_not_of(' ');
     const auto last = r.find_last_not_of(' ');
     return first == std::string::npos ? std::string() : r.substr(first, last - first + 1);
+}
+
+struct PolishMetrics {
+    std::size_t chars = 0;
+    int sentences = 1;
+    int clauses = 1;
+    bool filler = false;
+    bool repeat = false;
+};
+
+static PolishMetrics MeasurePolish(const std::string& text) {
+    PolishMetrics m;
+    const auto cp = DecodeCp(text);
+    m.chars = cp.size();
+    int sentence_breaks = 0;
+    int clause_breaks = 0;
+    bool last_sentence_end = false;
+    for (std::size_t i = 0; i < cp.size(); ++i) {
+        const std::uint32_t c = cp[i];
+        const bool sentence_end = (c == 0x3002 || c == 0xFF01 || c == 0xFF1F || c == '!' || c == '?');
+        if (sentence_end) ++sentence_breaks;
+        if (c == 0xFF0C || c == 0x3001 || c == 0xFF1B || c == 0xFF1A || c == ',' || c == ';' || c == ':') {
+            ++clause_breaks;
+        }
+        if (c == 0x55EF || c == 0x5443) m.filler = true; /* 嗯 呃 */
+        if (c == 0x5C31 && i + 2 < cp.size() && cp[i + 1] == 0x662F && cp[i + 2] == 0x8BF4) {
+            m.filler = true; /* 就是说 */
+        }
+        last_sentence_end = sentence_end;
+    }
+    m.sentences = sentence_breaks + (last_sentence_end ? 0 : 1);
+    if (m.sentences < 1) m.sentences = 1;
+    m.clauses = 1 + clause_breaks;
+    m.repeat = (RefineLocally(text) != text);
+    return m;
+}
+
+static PolishLevel ClassifyPolish(const std::string& text) {
+    const PolishMetrics m = MeasurePolish(text);
+    if (m.chars <= 20 && m.sentences <= 1 && m.clauses <= 1 && !m.filler && !m.repeat) {
+        return PolishLevel::kNone;
+    }
+    if (m.chars <= 60 && m.sentences <= 2) {
+        return PolishLevel::kLight;
+    }
+    return PolishLevel::kStandard;
+}
+
+static const char* PolishLevelName(PolishLevel level) {
+    switch (level) {
+    case PolishLevel::kNone: return "none";
+    case PolishLevel::kLight: return "light";
+    case PolishLevel::kStandard: return "standard";
+    }
+    return "standard";
 }
 
 static bool RefineResultSuspicious(const std::string& out, const std::string& src) {
