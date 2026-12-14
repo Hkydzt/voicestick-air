@@ -660,6 +660,8 @@ void SettingsDialog::BuildControls() {
     agent_alerts_port_edit_ = remember(CreateEdit(hwnd_, ctrl_x + Dp(190), y,
                                                   Dp(80), Dp(24), kIdAgentAlertsPort,
                                                   instance_, ES_NUMBER));
+    SendMessageW(agent_alerts_port_edit_, EM_SETCUEBANNER, TRUE,
+                 reinterpret_cast<LPARAM>(L"端口 17860"));
     agent_scan_button_ = remember(CreateButton(hwnd_, L"扫描本机 Agent…", ctrl_x + Dp(280), y,
                                                Dp(150), Dp(24), kIdAgentScan, instance_));
     y += row_h + Dp(6);
@@ -796,6 +798,8 @@ void SettingsDialog::SaveSettings() {
     const auto vol_sel = SendMessageW(audio_volume_combo_, CB_GETCURSEL, 0, 0);
     if (vol_sel >= 0 && vol_sel < static_cast<LPARAM>(std::size(kAudioCueVolumePercents))) {
         updated.audio_cue_volume_percent = kAudioCueVolumePercents[vol_sel];
+    }
+
     updated.agent_alerts_enabled =
         SendMessageW(agent_alerts_check_, BM_GETCHECK, 0, 0) == BST_CHECKED;
     {
@@ -804,7 +808,7 @@ void SettingsDialog::SaveSettings() {
         int port = _wtoi(port_text);
         if (port >= 1024 && port <= 65535) updated.agent_alerts_port = port;
     }
-    }
+    updated.agent_notify_agents = config_.agent_notify_agents;
 
     updated.debug_audio_cache = SendMessageW(debug_audio_check_, BM_GETCHECK, 0, 0) == BST_CHECKED;
 
