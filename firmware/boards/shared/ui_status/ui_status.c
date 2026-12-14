@@ -343,7 +343,7 @@ static void pair_ring_anim_cb(void *var, int32_t value)
 {
     lv_obj_t *ring = (lv_obj_t *)var;
     const int index = (int)(intptr_t)lv_obj_get_user_data(ring);
-    const int max_d = s_compact ? 66 : 96;
+    const int max_d = s_compact ? 52 : 70;
     const int min_d = s_compact ? 18 : 24;
 
     if (value <= 0) {
@@ -505,13 +505,7 @@ static void record_timer_cb(lv_timer_t *timer)
     ++s_record_seconds;
     char text[16];
     snprintf(text, sizeof(text), "%02d:%02d", s_record_seconds / 60, s_record_seconds % 60);
-    if (s_compact) {
-        char hint[32];
-        snprintf(hint, sizeof(hint), "%s / 松开", text);
-        lv_label_set_text(s_hint_label, hint);
-    } else {
-        lv_label_set_text(s_timer_label, text);
-    }
+    lv_label_set_text(s_timer_label, text);
 }
 
 /* Move the center dot like a spirit-level bubble: it leans in the tilt
@@ -704,7 +698,7 @@ static void update_texts_locked(void)
         break;
     case UI_SCENE_CONFIRM: {
         hint = "主键粘贴 · 长按取消";
-        const int vh = s_compact ? 118 : 150;
+        const int vh = s_compact ? 142 : 150;
         lv_obj_set_height(s_confirm_viewport, vh);
         lv_label_set_text(s_confirm_label, s_hint_text);
         lv_obj_set_width(s_confirm_label, s_width - 26);
@@ -1024,7 +1018,7 @@ static void create_orbit(void)
 {
     const int orbit_d = s_compact ? 56 : 70;
     s_orbit_d = orbit_d;
-    const int orbit_cy = s_compact ? 116 : 108;
+    const int orbit_cy = s_compact ? 132 : 120;
     const int orbit_x = (s_width - orbit_d) / 2;
     const int orbit_y = orbit_cy - orbit_d / 2;
 
@@ -1087,8 +1081,9 @@ static void create_orbit(void)
     lv_obj_set_style_radius(marker, 1, 0);
     lv_obj_set_pos(marker, orbit_d / 2 - 1, 0);
 
-    s_wave = make_obj(s_orbit, 60, 26, COLOR_BG, LV_OPA_TRANSP);
-    lv_obj_set_pos(s_wave, orbit_d / 2 - 30, orbit_d / 2 - 13);
+    const int wave_w = s_compact ? 52 : 60;
+    s_wave = make_obj(s_orbit, wave_w, 26, COLOR_BG, LV_OPA_TRANSP);
+    lv_obj_set_pos(s_wave, orbit_d / 2 - wave_w / 2, orbit_d / 2 - 13);
     for (int i = 0; i < WAVE_BAR_COUNT; ++i) {
         s_wave_bars[i] = make_obj(s_wave, 2, 3, COLOR_GREEN, LV_OPA_COVER);
         lv_obj_set_style_radius(s_wave_bars[i], 1, 0);
@@ -1121,17 +1116,18 @@ static void create_texts(void)
 
     /* Confirmation viewport: clips a taller label and auto-scrolls down/up for
      * long polished text, so content is never silently cut off. */
-    s_confirm_viewport = make_obj(s_screen, s_width - 26, s_compact ? 118 : 140,
+    s_confirm_viewport = make_obj(s_screen, s_width - 26, s_compact ? 142 : 140,
                                   COLOR_BG, LV_OPA_TRANSP);
-    lv_obj_set_pos(s_confirm_viewport, 13, 52);
+    lv_obj_set_pos(s_confirm_viewport, 13, 58);
     lv_obj_clear_flag(s_confirm_viewport, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_flag(s_confirm_viewport, LV_OBJ_FLAG_HIDDEN);
-    s_confirm_label = make_label(s_confirm_viewport, "", &ui_font_serif_24, COLOR_TEXT);
+    s_confirm_label = make_label(s_confirm_viewport, "", &ui_font_sans_10_cjk, COLOR_TEXT);
     lv_obj_set_width(s_confirm_label, s_width - 12);
     lv_label_set_long_mode(s_confirm_label, LV_LABEL_LONG_WRAP);
     lv_obj_set_pos(s_confirm_label, 0, 0);
 
-    s_confirm_card = make_obj(s_screen, s_width - 14, 140, COLOR_PANEL, LV_OPA_COVER);
+    s_confirm_card = make_obj(s_screen, s_width - 14, s_compact ? 170 : 140,
+                              COLOR_PANEL, LV_OPA_COVER);
     lv_obj_set_pos(s_confirm_card, 7, 38);
     lv_obj_set_style_border_width(s_confirm_card, 1, 0);
     lv_obj_set_style_border_color(s_confirm_card, COLOR_LINE2, 0);
@@ -1139,7 +1135,7 @@ static void create_texts(void)
     lv_obj_add_flag(s_confirm_card, LV_OBJ_FLAG_HIDDEN);
     lv_obj_move_background(s_confirm_card);
     s_confirm_draft_label = make_label(s_screen, "DRAFT", &ui_font_sans_9, COLOR_DIM);
-    lv_obj_set_pos(s_confirm_draft_label, 13, 44);
+    lv_obj_set_pos(s_confirm_draft_label, 13, 46);
     lv_obj_add_flag(s_confirm_draft_label, LV_OBJ_FLAG_HIDDEN);
 
     s_wheel_rail = make_obj(s_screen, 1, 98, COLOR_LINE, LV_OPA_COVER);
@@ -1183,8 +1179,11 @@ static void create_texts(void)
 
     /* Live estimated current, small text under the top bar. */
     s_power_label = make_label(s_screen, s_power_text, &ui_font_sans_10, COLOR_TEXT);
-    lv_obj_set_pos(s_power_label, 4, s_compact ? 18 : 24);
-    lv_obj_set_width(s_power_label, s_width - 8);
+    /* Small power estimate lives above the footer, right-aligned; never in the
+     * title/eyebrow zone. */
+    lv_obj_set_width(s_power_label, s_width - 18);
+    lv_obj_set_style_text_align(s_power_label, LV_TEXT_ALIGN_RIGHT, 0);
+    lv_obj_align(s_power_label, LV_ALIGN_BOTTOM_RIGHT, -9, -30);
     lv_obj_set_style_text_align(s_power_label, LV_TEXT_ALIGN_LEFT, 0);
 }
 
@@ -1373,7 +1372,7 @@ static void create_mouse_layer(void)
 
     const int rw = s_compact ? 66 : 84;
     const int rh = s_compact ? 46 : 56;
-    const int cy = s_compact ? -6 : -12;
+    const int cy = s_compact ? 8 : 0;
 
     lv_obj_t *box = make_obj(s_mouse_layer, rw, rh, COLOR_BG, LV_OPA_TRANSP);
     lv_obj_set_style_border_color(box, COLOR_GREEN, 0);
@@ -1451,7 +1450,10 @@ static void create_status_ui(int width)
 {
     s_width = width;
     s_height = board_lcd_config().height;
-    s_compact = s_height < 180;
+    /* The V2 layout is designed for the 135x240 StickS3 panel; width is the
+     * reliable discriminator (height-only would select the old large-screen
+     * branch and push the main icon too high). */
+    s_compact = (s_height < 180) || (s_width <= 160);
 
     s_screen = lv_obj_create(NULL);
     lv_obj_set_style_bg_color(s_screen, COLOR_BG, 0);

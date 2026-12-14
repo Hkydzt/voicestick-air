@@ -1,4 +1,4 @@
 ﻿version=0.6.44
-build_time=2026-12-13 15:54:47
-sha256=3B6B7B9A8F82CB48F524CD017D552812F2EE6BC5CE5A9364CD34D07A1B5428BC
-boot=2.6s sound+2.6s animation, 3.7s hold, first frame forced
+build_time=2026-12-14 10:04:04
+sha256=8636D5A6821EB7235D430C346F5346C604EEB50AB9083D27DCB2AE4DBD6176C3
+layout=V2 tight 135x240, main icon lower, confirm card enlarged
