@@ -729,6 +729,9 @@ static void update_texts_locked(void)
     case UI_SCENE_MOUSE:
         lv_label_set_text(s_status_label, "鼠标模式");
         lv_label_set_text(s_sub_label, s_mouse_calibrating ? "校准中 · 请保持不动" : "单击左键 · 侧键右键");
+        lv_obj_set_pos(s_sub_label, 0, 80);
+        lv_obj_set_width(s_sub_label, s_width);
+        lv_obj_set_style_text_align(s_sub_label, LV_TEXT_ALIGN_CENTER, 0);
         lv_obj_clear_flag(s_sub_label, LV_OBJ_FLAG_HIDDEN);
         hint = "三击退出 · 长按拖拽";
         break;
@@ -1387,6 +1390,14 @@ static void create_mouse_layer(void)
     lv_obj_align(left, LV_ALIGN_CENTER, -(rw / 2 + 12), cy);
     lv_obj_t *right = make_label(s_mouse_layer, ">", &ui_font_serif_24, COLOR_GREEN);
     lv_obj_align(right, LV_ALIGN_CENTER, (rw / 2 + 12), cy);
+
+    /* Use the empty lower third as a compact control legend. */
+    lv_obj_t *legend = make_label(s_mouse_layer, "单击 · 左键\n侧键 · 右键\n长按 · 拖拽",
+                                  &ui_font_sans_10, COLOR_MUTED);
+    lv_obj_set_width(legend, s_width);
+    lv_obj_set_style_text_align(legend, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_text_line_space(legend, 3, 0);
+    lv_obj_align(legend, LV_ALIGN_TOP_MID, 0, 162);
 }
 
 void ui_status_set_mouse_mode(bool on)
