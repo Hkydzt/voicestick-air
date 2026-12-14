@@ -630,12 +630,12 @@ static void update_texts_locked(void)
 
     lv_obj_set_style_text_font(s_sub_label, &ui_font_sans_10, 0);
     lv_label_set_long_mode(s_sub_label, LV_LABEL_LONG_WRAP);
-    lv_obj_set_pos(s_sub_label, 16, 84);
+    lv_obj_set_pos(s_sub_label, 16, 80);
     lv_obj_set_width(s_sub_label, s_width - 25);
     lv_obj_set_height(s_sub_label, LV_SIZE_CONTENT);
     lv_obj_set_style_text_align(s_sub_label, LV_TEXT_ALIGN_LEFT, 0);
     lv_obj_set_style_text_font(s_timer_label, &ui_font_barlow_12, 0);
-    lv_obj_align(s_timer_label, LV_ALIGN_TOP_RIGHT, -9, 82);
+    lv_obj_align(s_timer_label, LV_ALIGN_TOP_RIGHT, -9, 78);
 
     lv_obj_add_flag(s_sub_label, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(s_timer_label, LV_OBJ_FLAG_HIDDEN);
@@ -1018,7 +1018,7 @@ static void create_orbit(void)
 {
     const int orbit_d = s_compact ? 56 : 70;
     s_orbit_d = orbit_d;
-    const int orbit_cy = s_compact ? 136 : 120;
+    const int orbit_cy = 120;
     const int orbit_x = (s_width - orbit_d) / 2;
     const int orbit_y = orbit_cy - orbit_d / 2;
 
@@ -1138,10 +1138,10 @@ static void create_texts(void)
     lv_obj_set_pos(s_confirm_draft_label, 13, 46);
     lv_obj_add_flag(s_confirm_draft_label, LV_OBJ_FLAG_HIDDEN);
 
-    s_wheel_rail = make_obj(s_screen, 1, 98, COLOR_LINE, LV_OPA_COVER);
+    s_wheel_rail = make_obj(s_screen, 1, 88, COLOR_LINE, LV_OPA_COVER);
     lv_obj_set_pos(s_wheel_rail, s_width / 2, 76);
     s_wheel_thumb = make_obj(s_screen, 7, 30, COLOR_GREEN, LV_OPA_COVER);
-    lv_obj_set_pos(s_wheel_thumb, s_width / 2 - 3, 106);
+    lv_obj_set_pos(s_wheel_thumb, s_width / 2 - 3, 105);
     lv_obj_set_style_radius(s_wheel_thumb, 3, 0);
     s_wheel_up = make_label(s_screen, "^", &ui_font_sans_10, COLOR_MUTED);
     lv_obj_align(s_wheel_up, LV_ALIGN_TOP_MID, 0, 68);
@@ -1372,7 +1372,7 @@ static void create_mouse_layer(void)
 
     const int rw = s_compact ? 66 : 84;
     const int rh = s_compact ? 46 : 56;
-    const int cy = s_compact ? 8 : 0;
+    const int cy = 0;
 
     lv_obj_t *box = make_obj(s_mouse_layer, rw, rh, COLOR_BG, LV_OPA_TRANSP);
     lv_obj_set_style_border_color(box, COLOR_GREEN, 0);
