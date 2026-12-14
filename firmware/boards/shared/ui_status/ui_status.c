@@ -1021,7 +1021,7 @@ static void create_orbit(void)
 {
     const int orbit_d = s_compact ? 56 : 70;
     s_orbit_d = orbit_d;
-    const int orbit_cy = 120;
+    const int orbit_cy = 125;
     const int orbit_x = (s_width - orbit_d) / 2;
     const int orbit_y = orbit_cy - orbit_d / 2;
 
@@ -1142,9 +1142,9 @@ static void create_texts(void)
     lv_obj_add_flag(s_confirm_draft_label, LV_OBJ_FLAG_HIDDEN);
 
     s_wheel_rail = make_obj(s_screen, 1, 88, COLOR_LINE, LV_OPA_COVER);
-    lv_obj_set_pos(s_wheel_rail, s_width / 2, 76);
+    lv_obj_set_pos(s_wheel_rail, s_width / 2, 81);
     s_wheel_thumb = make_obj(s_screen, 7, 30, COLOR_GREEN, LV_OPA_COVER);
-    lv_obj_set_pos(s_wheel_thumb, s_width / 2 - 3, 105);
+    lv_obj_set_pos(s_wheel_thumb, s_width / 2 - 3, 110);
     lv_obj_set_style_radius(s_wheel_thumb, 3, 0);
     s_wheel_up = make_label(s_screen, "^", &ui_font_sans_10, COLOR_MUTED);
     lv_obj_align(s_wheel_up, LV_ALIGN_TOP_MID, 0, 68);
@@ -1375,7 +1375,7 @@ static void create_mouse_layer(void)
 
     const int rw = s_compact ? 66 : 84;
     const int rh = s_compact ? 46 : 56;
-    const int cy = 0;
+    const int cy = 5;
 
     lv_obj_t *box = make_obj(s_mouse_layer, rw, rh, COLOR_BG, LV_OPA_TRANSP);
     lv_obj_set_style_border_color(box, COLOR_GREEN, 0);

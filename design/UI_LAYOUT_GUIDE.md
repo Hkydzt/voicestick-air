@@ -10,7 +10,7 @@
 | 眉题（READY / LISTENING…） | 28 | `s_eyebrow_label` |
 | 一级标题 | 46 | `s_status_label`，24px serif |
 | 副标题 | 80 | `s_sub_label`，10px sans；鼠标模式会居中 |
-| 主图标中心 | 120 | `s_orbit` 中心；鼠标准星也在这里 |
+| 主图标中心 | 125 | `s_orbit` 中心；鼠标准星也在这里 |
 | 页脚分隔线 | 219 | `s_footer_line` |
 | 底部操作提示 | 224–235 | `s_hint_label`，居中 |
 
@@ -23,7 +23,7 @@
 - 待机功耗小字：`s_power_label` 当前右下，底部上方 30px。
 
 ### 鼠标模式（重点）
-- 准星中心：`create_mouse_layer()` 的 `cy`，当前 **0**（相对屏幕中心 120）；
+- 准星中心：`create_mouse_layer()` 的 `cy`，当前 **5**（相对屏幕中心 120，即绝对 y=125）；
 - 准星大小：`rw` / `rh`；
 - 下方操作说明：同一函数里 `legend`，当前 y=162，三行：
   `单击 · 左键 / 侧键 · 右键 / 长按 · 拖拽`；
