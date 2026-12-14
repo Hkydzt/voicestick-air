@@ -60,9 +60,7 @@ export function apply(ctx) {
         " stopReason=" + JSON.stringify(info?.stopReason));
     if (activeSubagents > 0) --activeSubagents;
     if (info?.id) subagentIds.delete(String(info.id));
-    if (info?.stopReason !== "completed") return;
-    const id = "dsh-sub:" + String(info?.id ?? info?.runId ?? "unknown") + ":" +
-               String(info?.runId ?? "");
-    notify(id, "子任务完成", "DeepSeek Harness 子任务完成");
+    /* Subagent completion is deliberately silent. Only the main session
+       turn/end produces a VoiceStick Agent notification. */
   });
 }
