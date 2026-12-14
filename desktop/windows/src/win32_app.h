@@ -1,6 +1,7 @@
 #pragma once
 
 #include "app_config.h"
+#include "agent_bridge.h"
 #include "firmware_update_dialog.h"
 #include "input_injector_win.h"
 #include "onboarding_dialog.h"
@@ -73,6 +74,7 @@ private:
     bool ShowOnboarding();
     void ShowPairDeviceDialog();
     void ShowSettings();
+    void UpdateAgentBridge();
     void SaveInputOptions();
     void SaveDeviceThemeColor(const std::string& device_id, OverlayThemeColor color);
     void SaveDeviceOverlayPosition(const std::string& device_id, OverlayPosition position);
@@ -122,6 +124,7 @@ private:
     std::vector<std::string> paired_device_ids_;
     std::set<std::string> reconnecting_devices_;
     std::map<std::string, DeviceInfo> device_info_map_;
+    std::unique_ptr<AgentBridge> agent_bridge_;
     std::map<std::string, DeviceBatteryStatus> battery_status_by_device_id_;
     std::map<std::string, DeviceFirmwareInfo> firmware_info_map_;
     std::uint64_t firmware_info_revision_ = 0;

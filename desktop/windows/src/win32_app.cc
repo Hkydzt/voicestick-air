@@ -1,4 +1,5 @@
 #include "win32_app.h"
+#include "agent_bridge.h"
 #include "ui_theme.h"
 #include "device_history.h"
 
@@ -395,6 +396,7 @@ int Win32App::Run() {
 
         RegisterTaskbarMessage();
         AddTrayIcon();
+        UpdateAgentBridge();
 
         LogLine("Initializing WinSparkle");
         win_sparkle_set_appcast_url(VOICESTICK_APPCAST_URL);
@@ -1103,6 +1105,10 @@ LRESULT Win32App::HandleMessage(UINT message, WPARAM w_param, LPARAM l_param) {
 void Win32App::ShutdownAndQuit() {
     if (is_shutting_down_) return;
     is_shutting_down_ = true;
+    if (agent_bridge_) {
+        agent_bridge_->Stop();
+        agent_bridge_.reset();
+    }
     if (pair_device_dialog_) pair_device_dialog_->Close();
     pair_device_dialog_.reset();
     if (coordinator_) coordinator_->Shutdown();
@@ -1550,6 +1556,23 @@ void Win32App::ShowPairDeviceDialog() {
     if (ble_central_) ble_central_->SetPairingDialogOpen(false);
 }
 
+void Win32App::UpdateAgentBridge() {
+    if (agent_bridge_) {
+        agent_bridge_->Stop();
+        agent_bridge_.reset();
+    }
+    if (!config_.agent_alerts_enabled) return;
+    auto bridge = std::make_unique<AgentBridge>();
+    std::string error;
+    if (bridge->Start(static_cast<uint16_t>(config_.agent_alerts_port), &error)) {
+        agent_bridge_ = std::move(bridge);
+        LogLine("Agent bridge listening on 127.0.0.1:" +
+                std::to_string(config_.agent_alerts_port));
+    } else {
+        LogLine("Agent bridge start failed: " + error);
+    }
+}
+
 void Win32App::ShowSettings() {
     if (!settings_dialog_) {
         settings_dialog_ = std::make_unique<SettingsDialog>(instance_, hwnd_, config_);
@@ -1563,6 +1586,7 @@ void Win32App::ShowSettings() {
                 }
             }
             if (overlay_) { overlay_->SetSize(config_.overlay_size); overlay_->ReloadThemeFont(); }
+        UpdateAgentBridge();
             LogLine("Settings saved");
         };
     }

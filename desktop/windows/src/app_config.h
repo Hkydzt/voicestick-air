@@ -116,6 +116,8 @@ struct AppConfig {
     int audio_cue_volume_percent = 80;  /* device cue volume 0..100 */
     bool debug_audio_cache = false;
     std::filesystem::path debug_audio_directory;
+    bool agent_alerts_enabled = false;
+    int agent_alerts_port = 17860;
 
     static std::filesystem::path ConfigDirectory();
     static std::filesystem::path ConfigPath();

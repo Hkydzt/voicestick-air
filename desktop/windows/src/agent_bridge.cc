@@ -1,0 +1,331 @@
+#include "agent_bridge.h"
+
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <Windows.h>
+#include <shellapi.h>
+
+#include "cJSON.h"
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cstring>
+#include <mutex>
+#include <thread>
+
+namespace voicestick {
+namespace {
+
+constexpr uint16_t kDevicePort = 17861;
+constexpr uint16_t kAckPort = 17862;
+
+std::string Base64Decode(const std::string& in) {
+    static const signed char table[256] = {
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,62,-1,-1,-1,63,
+        52,53,54,55,56,57,58,59,60,61,-1,-1,-1,-1,-1,-1,
+        -1,0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,
+        15,16,17,18,19,20,21,22,23,24,25,-1,-1,-1,-1,-1,
+        -1,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,
+        41,42,43,44,45,46,47,48,49,50,51,-1,-1,-1,-1,-1,
+    };
+    std::string out;
+    int val = 0, bits = -8;
+    for (unsigned char ch : in) {
+        if (ch >= 128 || table[ch] < 0) continue;
+        val = (val << 6) + table[ch];
+        bits += 6;
+        if (bits >= 0) {
+            out.push_back(static_cast<char>((val >> bits) & 0xff));
+            bits -= 8;
+        }
+    }
+    return out;
+}
+
+std::string JsonString(cJSON* root, const char* key) {
+    cJSON* item = cJSON_GetObjectItemCaseSensitive(root, key);
+    return cJSON_IsString(item) && item->valuestring ? item->valuestring : "";
+}
+
+void OpenTarget(const std::string& kind, const std::string& url) {
+    if (kind == "claude_desktop") {
+        struct State { bool found; } state{false};
+        EnumWindows([](HWND hwnd, LPARAM lp) -> BOOL {
+            auto* state = reinterpret_cast<State*>(lp);
+            DWORD pid = 0;
+            GetWindowThreadProcessId(hwnd, &pid);
+            if (!pid) return TRUE;
+            HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+            if (!process) return TRUE;
+            wchar_t path[4096] = {};
+            DWORD len = 4096;
+            const BOOL ok = QueryFullProcessImageNameW(process, 0, path, &len);
+            CloseHandle(process);
+            if (!ok) return TRUE;
+            std::wstring name(path);
+            std::transform(name.begin(), name.end(), name.begin(), ::towlower);
+            if (name.size() >= 9 && name.substr(name.size() - 9) == L"claude.exe" &&
+                IsWindowVisible(hwnd)) {
+                ShowWindow(hwnd, SW_RESTORE);
+                SetForegroundWindow(hwnd);
+                state->found = true;
+                return FALSE;
+            }
+            return TRUE;
+        }, reinterpret_cast<LPARAM>(&state));
+        if (state.found) return;
+        ShellExecuteW(nullptr, L"open", L"claude://", nullptr, nullptr, SW_SHOWNORMAL);
+        return;
+    }
+    if (!url.empty()) {
+        std::wstring wide(url.begin(), url.end());
+        ShellExecuteW(nullptr, L"open", wide.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    }
+}
+
+} // namespace
+
+class AgentBridge::Impl {
+public:
+    ~Impl() { Stop(); }
+
+    bool Start(uint16_t http_port, std::string* error) {
+        WSADATA data{};
+        if (WSAStartup(MAKEWORD(2, 2), &data) != 0) {
+            if (error) *error = "WSAStartup failed";
+            return false;
+        }
+        http_socket_ = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        udp_socket_ = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+        if (http_socket_ == INVALID_SOCKET || udp_socket_ == INVALID_SOCKET) {
+            if (error) *error = "socket create failed";
+            Stop();
+            return false;
+        }
+        BOOL reuse = TRUE;
+        setsockopt(http_socket_, SOL_SOCKET, SO_REUSEADDR, (const char*)&reuse, sizeof(reuse));
+        setsockopt(udp_socket_, SOL_SOCKET, SO_REUSEADDR, (const char*)&reuse, sizeof(reuse));
+        BOOL broadcast = TRUE;
+        setsockopt(udp_socket_, SOL_SOCKET, SO_BROADCAST, (const char*)&broadcast, sizeof(broadcast));
+
+        sockaddr_in http_addr{};
+        http_addr.sin_family = AF_INET;
+        http_addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        http_addr.sin_port = htons(http_port);
+        if (bind(http_socket_, (sockaddr*)&http_addr, sizeof(http_addr)) != 0 ||
+            listen(http_socket_, 8) != 0) {
+            if (error) *error = "HTTP port bind failed";
+            Stop();
+            return false;
+        }
+        sockaddr_in udp_addr{};
+        udp_addr.sin_family = AF_INET;
+        udp_addr.sin_addr.s_addr = htonl(INADDR_ANY);
+        udp_addr.sin_port = htons(kAckPort);
+        if (bind(udp_socket_, (sockaddr*)&udp_addr, sizeof(udp_addr)) != 0) {
+            if (error) *error = "UDP ack port bind failed";
+            Stop();
+            return false;
+        }
+        running_ = true;
+        http_thread_ = std::thread([this] { HttpLoop(); });
+        udp_thread_ = std::thread([this] { UdpLoop(); });
+        return true;
+    }
+
+    void Stop() {
+        if (!running_) return;
+        running_ = false;
+        if (http_socket_ != INVALID_SOCKET) {
+            shutdown(http_socket_, SD_BOTH);
+            closesocket(http_socket_);
+            http_socket_ = INVALID_SOCKET;
+        }
+        if (udp_socket_ != INVALID_SOCKET) {
+            closesocket(udp_socket_);
+            udp_socket_ = INVALID_SOCKET;
+        }
+        if (http_thread_.joinable()) http_thread_.join();
+        if (udp_thread_.joinable()) udp_thread_.join();
+        WSACleanup();
+    }
+
+private:
+    void HttpLoop() {
+        while (running_) {
+            SOCKET client = accept(http_socket_, nullptr, nullptr);
+            if (client == INVALID_SOCKET) break;
+            std::string request;
+            char buffer[4096];
+            int n;
+            while ((n = recv(client, buffer, sizeof(buffer), 0)) > 0) {
+                request.append(buffer, n);
+                if (request.find("\r\n\r\n") != std::string::npos) break;
+            }
+            const auto split = request.find("\r\n\r\n");
+            std::string body;
+            std::string path;
+            if (split != std::string::npos) {
+                const std::string headers = request.substr(0, split);
+                const auto line_end = headers.find("\r\n");
+                const std::string first_line = headers.substr(0, line_end);
+                const auto first_space = first_line.find(' ');
+                const auto second_space = first_line.find(' ', first_space + 1);
+                if (first_space != std::string::npos && second_space != std::string::npos) {
+                    path = first_line.substr(first_space + 1, second_space - first_space - 1);
+                }
+                const auto marker = headers.find("Content-Length:");
+                if (marker != std::string::npos) {
+                    const int length = std::atoi(headers.c_str() + marker + 15);
+                    body = request.substr(split + 4);
+                    while ((int)body.size() < length && (n = recv(client, buffer, sizeof(buffer), 0)) > 0) {
+                        body.append(buffer, n);
+                    }
+                    if ((int)body.size() > length) body.resize(length);
+                }
+            }
+            const bool ok = path == "/agent/complete" && !body.empty();
+            if (ok) HandleComplete(body);
+            const char* response = ok ? "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}"
+                                      : "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+            send(client, response, (int)strlen(response), 0);
+            closesocket(client);
+        }
+    }
+
+    void HandleComplete(const std::string& body) {
+        cJSON* root = cJSON_Parse(body.c_str());
+        if (!root) return;
+        Item item;
+        item.id = JsonString(root, "id");
+        item.agent = JsonString(root, "agent");
+        item.title = JsonString(root, "title");
+        item.message = JsonString(root, "message");
+        cJSON* open = cJSON_GetObjectItemCaseSensitive(root, "open");
+        if (cJSON_IsObject(open)) {
+            item.open_kind = JsonString(open, "kind");
+            item.open_url = JsonString(open, "url");
+        }
+        const std::string icon_b64 = JsonString(root, "icon_rgb565_base64");
+        if (!icon_b64.empty()) {
+            auto icon = Base64Decode(icon_b64);
+            if (icon.size() >= 2048) {
+                icon.resize(2048);
+                item.icon.assign(icon.begin(), icon.end());
+            }
+        }
+        cJSON_Delete(root);
+        if (item.id.empty()) return;
+        std::lock_guard lock(mutex_);
+        for (auto& existing : queue_) {
+            if (existing.id == item.id) {
+                existing = item;
+                return;
+            }
+        }
+        queue_.push_back(std::move(item));
+    }
+
+    void UdpLoop() {
+        uint8_t buffer[2048];
+        auto last_broadcast = std::chrono::steady_clock::now() - std::chrono::seconds(10);
+        while (running_) {
+            timeval tv{0, 100000};
+            fd_set set;
+            FD_ZERO(&set);
+            FD_SET(udp_socket_, &set);
+            if (select(0, &set, nullptr, nullptr, &tv) > 0) {
+                sockaddr_in peer{};
+                int peer_len = sizeof(peer);
+                int n = recvfrom(udp_socket_, (char*)buffer, sizeof(buffer), 0,
+                                 (sockaddr*)&peer, &peer_len);
+                if (n > 0) {
+                    cJSON* root = cJSON_ParseWithLength((const char*)buffer, n);
+                    if (root) {
+                        const std::string type = JsonString(root, "type");
+                        const std::string id = JsonString(root, "id");
+                        cJSON_Delete(root);
+                        if (type == "ack") {
+                            Item done;
+                            bool found = false;
+                            {
+                                std::lock_guard lock(mutex_);
+                                if (!queue_.empty() && queue_.front().id == id) {
+                                    done = queue_.front();
+                                    queue_.erase(queue_.begin());
+                                    found = true;
+                                }
+                            }
+                            if (found) OpenTarget(done.open_kind, done.open_url);
+                            last_broadcast = std::chrono::steady_clock::now() - std::chrono::seconds(10);
+                        }
+                    }
+                }
+            }
+            if (std::chrono::steady_clock::now() - last_broadcast >= std::chrono::milliseconds(2500)) {
+                BroadcastCurrent();
+                last_broadcast = std::chrono::steady_clock::now();
+            }
+        }
+    }
+
+    void BroadcastCurrent() {
+        Item item;
+        int count = 0;
+        {
+            std::lock_guard lock(mutex_);
+            if (queue_.empty()) return;
+            item = queue_.front();
+            count = (int)queue_.size();
+        }
+        cJSON* root = cJSON_CreateObject();
+        cJSON_AddStringToObject(root, "type", "agent");
+        cJSON_AddStringToObject(root, "id", item.id.c_str());
+        cJSON_AddStringToObject(root, "agent", item.agent.c_str());
+        cJSON_AddStringToObject(root, "title", item.title.c_str());
+        cJSON_AddStringToObject(root, "message", item.message.c_str());
+        cJSON_AddNumberToObject(root, "index", 1);
+        cJSON_AddNumberToObject(root, "count", count);
+        cJSON_AddNumberToObject(root, "icon_chunks", item.icon.empty() ? 0 : 2);
+        char* text = cJSON_PrintUnformatted(root);
+        cJSON_Delete(root);
+        if (!text) return;
+        sockaddr_in addr{};
+        addr.sin_family = AF_INET;
+        addr.sin_port = htons(kDevicePort);
+        addr.sin_addr.s_addr = htonl(INADDR_BROADCAST);
+        sendto(udp_socket_, text, (int)strlen(text), 0, (sockaddr*)&addr, sizeof(addr));
+        cJSON_free(text);
+        for (int i = 0; i < 2 && !item.icon.empty(); ++i) {
+            uint8_t packet[8 + 1024] = {'A','I','V','S',2,(uint8_t)i,2,0};
+            const int off = i * 1024;
+            memcpy(packet + 8, item.icon.data() + off, 1024);
+            sendto(udp_socket_, (const char*)packet, sizeof(packet), 0,
+                   (sockaddr*)&addr, sizeof(addr));
+        }
+    }
+
+    std::atomic<bool> running_{false};
+    SOCKET http_socket_ = INVALID_SOCKET;
+    SOCKET udp_socket_ = INVALID_SOCKET;
+    std::thread http_thread_;
+    std::thread udp_thread_;
+    std::mutex mutex_;
+    std::vector<Item> queue_;
+};
+
+AgentBridge::AgentBridge() : impl_(std::make_unique<Impl>()) {}
+AgentBridge::~AgentBridge() = default;
+bool AgentBridge::Start(uint16_t http_port, std::string* error) {
+    running_ = impl_->Start(http_port, error);
+    return running_;
+}
+void AgentBridge::Stop() {
+    impl_->Stop();
+    running_ = false;
+}
+
+} // namespace voicestick

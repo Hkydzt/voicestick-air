@@ -261,6 +261,11 @@ void ApplyConfigValue(AppConfig& config, const std::string& key, const std::stri
         else { config.mouse_sensitivity_x_percent = v; config.mouse_sensitivity_y_percent = v; }
     }
     if (key == "debug_audio_cache") config.debug_audio_cache = BoolValue(value, config.debug_audio_cache);
+    if (key == "agent_alerts_enabled") config.agent_alerts_enabled = BoolValue(value, config.agent_alerts_enabled);
+    if (key == "agent_alerts_port") {
+        try { config.agent_alerts_port = std::stoi(value); } catch (...) {}
+        if (config.agent_alerts_port < 1024 || config.agent_alerts_port > 65535) config.agent_alerts_port = 17860;
+    }
     if (key == "debug_audio_dir" && !value.empty()) config.debug_audio_directory = std::filesystem::path(value);
     if (key == "paired_device") {
         auto entry = ParsePairedDeviceEntry(value);
@@ -415,6 +420,10 @@ AppConfig AppConfig::Load() {
         }
         if (auto value = TomlBool(table, "auto_enter")) config.auto_enter = *value;
         if (auto value = TomlBool(table, "debug_audio_cache")) config.debug_audio_cache = *value;
+        if (auto value = TomlBool(table, "agent_alerts_enabled")) config.agent_alerts_enabled = *value;
+        if (const auto v = table["agent_alerts_port"].value<int>(); v && *v >= 1024 && *v <= 65535) {
+            config.agent_alerts_port = *v;
+        }
         if (auto value = TomlString(table, "debug_audio_dir"); value && !value->empty()) {
             config.debug_audio_directory = std::filesystem::path(*value);
         }
@@ -474,6 +483,8 @@ void AppConfig::Save() const {
     output << "mouse_sensitivity_y_percent = " << mouse_sensitivity_y_percent << "\n";
     output << "auto_enter = " << (auto_enter ? "true" : "false") << "\n";
     output << "debug_audio_cache = " << (debug_audio_cache ? "true" : "false") << "\n";
+    output << "agent_alerts_enabled = " << (agent_alerts_enabled ? "true" : "false") << "\n";
+    output << "agent_alerts_port = " << agent_alerts_port << "\n";
     output << "debug_audio_dir = \"" << TomlEscape(debug_audio_directory.string()) << "\"\n";
     if (!paired_devices.empty()) {
         output << "paired_device = [\n";

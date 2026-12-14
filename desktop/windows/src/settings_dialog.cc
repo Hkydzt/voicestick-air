@@ -406,6 +406,9 @@ INT_PTR SettingsDialog::HandleMessage(UINT message, WPARAM w_param, LPARAM l_par
                 config_.SetActiveApiKey(Utf8(GetWindowText(api_key_edit_)));
                 config_.asr_provider = static_cast<AsrProvider>(SendMessageW(provider_combo_, CB_GETCURSEL, 0, 0));
                 SetWindowTextW(api_key_edit_, Utf16(config_.ActiveApiKey()).c_str());
+    SendMessageW(agent_alerts_check_, BM_SETCHECK,
+                 config_.agent_alerts_enabled ? BST_CHECKED : BST_UNCHECKED, 0);
+    SetWindowTextW(agent_alerts_port_edit_, std::to_wstring(config_.agent_alerts_port).c_str());
                 UpdateProviderVisibility();
             }
             return TRUE;
@@ -645,6 +648,15 @@ void SettingsDialog::BuildControls() {
     }
     y += row_h + Dp(6);
 
+    remember_label(CreateLabel(hwnd_, L"Agent 提醒：", Dp(10), y + Dp(3), label_w, Dp(20), instance_));
+    agent_alerts_check_ = remember(CreateButton(hwnd_, L"启用本地 HTTP 提醒", ctrl_x, y,
+                                                Dp(180), Dp(22), kIdAgentAlertsCheck,
+                                                instance_, BS_AUTOCHECKBOX));
+    agent_alerts_port_edit_ = remember(CreateEdit(hwnd_, ctrl_x + Dp(190), y,
+                                                  Dp(80), Dp(24), kIdAgentAlertsPort,
+                                                  instance_, ES_NUMBER));
+    y += row_h + Dp(6);
+
     remember_label(CreateLabel(hwnd_, L"调试：", Dp(10), y + Dp(3), label_w,
                                Dp(20), instance_));
     debug_audio_check_ = remember(CreateButton(hwnd_, L"保存调试音频文件", ctrl_x, y,
@@ -777,6 +789,14 @@ void SettingsDialog::SaveSettings() {
     const auto vol_sel = SendMessageW(audio_volume_combo_, CB_GETCURSEL, 0, 0);
     if (vol_sel >= 0 && vol_sel < static_cast<LPARAM>(std::size(kAudioCueVolumePercents))) {
         updated.audio_cue_volume_percent = kAudioCueVolumePercents[vol_sel];
+    updated.agent_alerts_enabled =
+        SendMessageW(agent_alerts_check_, BM_GETCHECK, 0, 0) == BST_CHECKED;
+    {
+        wchar_t port_text[32] = {};
+        GetWindowTextW(agent_alerts_port_edit_, port_text, 32);
+        int port = _wtoi(port_text);
+        if (port >= 1024 && port <= 65535) updated.agent_alerts_port = port;
+    }
     }
 
     updated.debug_audio_cache = SendMessageW(debug_audio_check_, BM_GETCHECK, 0, 0) == BST_CHECKED;
