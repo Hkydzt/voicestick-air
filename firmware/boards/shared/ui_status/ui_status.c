@@ -55,7 +55,7 @@ static const char *TAG = "ui_status";
 #define LCD_BACKLIGHT_LEDC_CHANNEL LEDC_CHANNEL_0
 
 #define UI_STATUS_TEXT_MAX 64
-#define UI_HINT_TEXT_MAX 160
+#define UI_HINT_TEXT_MAX 768
 #define UI_DEVICE_NAME_MAX 24
 #define WAVE_BAR_COUNT 17
 #define PANEL_BAR_COUNT 5
@@ -679,7 +679,7 @@ static void update_texts_locked(void)
         break;
     case UI_SCENE_PAIRING:
         if (!s_compact) {
-            char sub[UI_HINT_TEXT_MAX];
+            char sub[128];
             strlcpy(sub, s_device_name, sizeof(sub));
             strlcat(sub, " · 蓝牙", sizeof(sub));
             lv_label_set_text(s_sub_label, sub);

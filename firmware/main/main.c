@@ -137,7 +137,7 @@ static struct {
 } s_imu_stream;
 
 static display_scene_t s_display_scene = DISPLAY_SCENE_IDLE;
-static char s_display_text[96];
+static char s_display_text[768];
 static char s_output_title[32], s_output_icon[12];
 static uint32_t s_output_rgb, s_output_period_ms;
 static bool s_output_low_battery_hint;
