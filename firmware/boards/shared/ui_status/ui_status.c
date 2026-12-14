@@ -1436,6 +1436,17 @@ void ui_status_start_boot_animation(void)
     _lock_release(&s_lvgl_lock);
 }
 
+void ui_status_skip_boot_animation(void)
+{
+    _lock_acquire(&s_lvgl_lock);
+    s_boot_played = true;
+    s_boot_active = false;
+    if (s_boot_layer) {
+        lv_obj_add_flag(s_boot_layer, LV_OBJ_FLAG_HIDDEN);
+    }
+    _lock_release(&s_lvgl_lock);
+}
+
 /* Low-rate ring rotation (~10 fps). A continuous lv_anim redraws every frame
  * and kept LVGL from ever idling (watchdog); 10 fps is cheap and looks the same. */
 static void ring_rotate_timer_cb(lv_timer_t *timer)

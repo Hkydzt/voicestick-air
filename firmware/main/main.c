@@ -3521,11 +3521,16 @@ void app_main(void)
     ESP_ERROR_CHECK(board_init());
     s_imu = board_imu();
     ESP_ERROR_CHECK(ui_status_init());
-    /* Start the boot cue together with the boot animation (parallel task so it
-     * does not delay BLE advertising). */
-    s_boot_sound_done = xSemaphoreCreateBinary();
-    xTaskCreate(boot_sound_task, "boot_snd", 6144, NULL, 5, NULL);
-    xTaskCreate(boot_anim_task, "boot_anim", 3072, NULL, 4, NULL);
+    const bool fast_wake = esp_reset_reason() == ESP_RST_DEEPSLEEP;
+    if (fast_wake) {
+        /* Button/timer wake from deep sleep goes straight to the main UI. */
+        ui_status_skip_boot_animation();
+    } else {
+        /* Cold boot: start the boot cue and animation together. */
+        s_boot_sound_done = xSemaphoreCreateBinary();
+        xTaskCreate(boot_sound_task, "boot_snd", 6144, NULL, 5, NULL);
+        xTaskCreate(boot_anim_task, "boot_anim", 3072, NULL, 4, NULL);
+    }
     ESP_ERROR_CHECK(init_inactivity_timer());
     ESP_ERROR_CHECK(init_screen_off_timer());
     ESP_ERROR_CHECK(init_handshake_timer());
@@ -3550,7 +3555,7 @@ void app_main(void)
     }
     vTaskDelay(pdMS_TO_TICKS(60));  /* let the final boot frame settle */
 
-    esp_err_t err = voice_ble_init(primary_woke_device());
+    esp_err_t err = voice_ble_init(fast_wake && primary_woke_device());
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "BLE init failed: %s", esp_err_to_name(err));
         ui_status_set_error("BLE init failed");

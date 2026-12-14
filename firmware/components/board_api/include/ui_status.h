@@ -20,6 +20,8 @@ void ui_status_set_screen_asleep(bool asleep);
 /* Start the boot animation (call it when the boot sound actually begins, so the
  * two stay in sync). create_status_ui() no longer auto-starts it. */
 void ui_status_start_boot_animation(void);
+/* Hide the boot layer immediately on deep-sleep wake; no animation/audio. */
+void ui_status_skip_boot_animation(void);
 void ui_status_set_idle(void);
 /* Mouse-like focus mode screen (double-click primary to toggle). */
 void ui_status_set_mouse_mode(bool on);
