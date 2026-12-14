@@ -665,7 +665,13 @@ static bool start_audio_capture(void)
         ESP_LOGE(TAG, "acquire recording pm lock failed: %s", esp_err_to_name(err));
         return false;
     }
-    (void)board_speaker_play_record_start();
+    {
+        const esp_err_t cue_err = board_speaker_play_record_start();
+        if (cue_err != ESP_OK) {
+            ESP_LOGW(TAG, "record start cue failed: %s", esp_err_to_name(cue_err));
+            (void)board_speaker_play_cue(3);
+        }
+    }
     err = audio_pipeline_start(s_audio_stream.stream_id, s_audio_stream.seq);
     if (err != ESP_OK) {
         release_recording_pm_locks();

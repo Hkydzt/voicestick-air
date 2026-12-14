@@ -338,8 +338,12 @@ static esp_err_t play_two_note_cue(float f1, float f2, float duration_sec)
     const int total_frames = (int)(FEEDBACK_SAMPLE_RATE * duration_sec);
     if (total_frames <= 0) return ESP_ERR_INVALID_ARG;
     const size_t bytes = (size_t)total_frames * FEEDBACK_CHANNELS * sizeof(int16_t);
-    int16_t *pcm = heap_caps_malloc(bytes, MALLOC_CAP_8BIT);
-    if (!pcm) return ESP_ERR_NO_MEM;
+    int16_t *pcm = heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!pcm) pcm = heap_caps_malloc(bytes, MALLOC_CAP_8BIT);
+    if (!pcm) {
+        ESP_LOGW(TAG, "record cue pcm alloc failed: %u bytes", (unsigned)bytes);
+        return ESP_ERR_NO_MEM;
+    }
     const float fade_len = 0.04f;
     const float fade_start = duration_sec - fade_len;
     for (int i = 0; i < total_frames; ++i) {
