@@ -120,6 +120,8 @@ static lv_obj_t *s_status_label;
 static lv_obj_t *s_confirm_viewport;
 static lv_obj_t *s_confirm_label;
 static lv_obj_t *s_confirm_card;
+static lv_obj_t *s_trans_viewport;
+static lv_obj_t *s_trans_label;
 static lv_obj_t *s_confirm_draft_label;
 static lv_obj_t *s_inner_frame;
 static lv_obj_t *s_eyebrow_label;
@@ -639,6 +641,11 @@ static void update_texts_locked(void)
 
     lv_obj_add_flag(s_sub_label, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(s_timer_label, LV_OBJ_FLAG_HIDDEN);
+    if (s_trans_viewport) {
+        lv_obj_add_flag(s_trans_viewport, LV_OBJ_FLAG_HIDDEN);
+        lv_anim_del(s_trans_label, nullptr);
+        lv_obj_set_y(s_trans_label, 0);
+    }
 
     const char *eyebrow = "READY";
     switch (s_scene) {
@@ -686,11 +693,36 @@ static void update_texts_locked(void)
         lv_obj_clear_flag(s_timer_label, LV_OBJ_FLAG_HIDDEN);
         hint = "单击主键 · 停止";
         break;
-    case UI_SCENE_TRANSCRIBING:
-        lv_label_set_text(s_sub_label, s_hint_text);
-        lv_obj_clear_flag(s_sub_label, LV_OBJ_FLAG_HIDDEN);
+    case UI_SCENE_TRANSCRIBING: {
+        lv_obj_add_flag(s_sub_label, LV_OBJ_FLAG_HIDDEN);
+        lv_label_set_text(s_trans_label, s_hint_text[0] ? s_hint_text : "正在识别语音…");
+        lv_obj_set_width(s_trans_label, s_width - 18);
+        lv_obj_set_height(s_trans_label, LV_SIZE_CONTENT);
+        lv_obj_set_pos(s_trans_label, 0, 0);
+        lv_obj_update_layout(s_trans_label);
+        const int vh = s_compact ? 132 : 150;
+        lv_obj_set_height(s_trans_viewport, vh);
+        const int overflow = lv_obj_get_height(s_trans_label) - vh;
+        lv_anim_del(s_trans_label, nullptr);
+        if (overflow > 4) {
+            uint32_t dur = (uint32_t)overflow * 28u;
+            if (dur < 2200) dur = 2200;
+            if (dur > 16000) dur = 16000;
+            lv_anim_t a;
+            lv_anim_init(&a);
+            lv_anim_set_var(&a, s_trans_label);
+            lv_anim_set_exec_cb(&a, confirm_scroll_anim_cb);
+            lv_anim_set_values(&a, 0, -overflow);
+            lv_anim_set_duration(&a, dur);
+            lv_anim_set_playback_duration(&a, dur);
+            lv_anim_set_repeat_count(&a, LV_ANIM_REPEAT_INFINITE);
+            lv_anim_set_path_cb(&a, lv_anim_path_ease_in_out);
+            lv_anim_start(&a);
+        }
+        lv_obj_clear_flag(s_trans_viewport, LV_OBJ_FLAG_HIDDEN);
         hint = s_ota_active ? "请勿断开连接" : "摇一摇 · 删除最后一句";
         break;
+    }
     case UI_SCENE_ERROR:
         lv_label_set_text(s_sub_label, s_hint_text);
         lv_obj_clear_flag(s_sub_label, LV_OBJ_FLAG_HIDDEN);
@@ -1131,6 +1163,16 @@ static void create_texts(void)
     lv_obj_set_width(s_confirm_label, s_width - 12);
     lv_label_set_long_mode(s_confirm_label, LV_LABEL_LONG_WRAP);
     lv_obj_set_pos(s_confirm_label, 0, 0);
+
+    s_trans_viewport = make_obj(s_screen, s_width - 18, s_compact ? 132 : 150,
+                                 COLOR_BG, LV_OPA_TRANSP);
+    lv_obj_set_pos(s_trans_viewport, 9, 78);
+    lv_obj_clear_flag(s_trans_viewport, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(s_trans_viewport, LV_OBJ_FLAG_HIDDEN);
+    s_trans_label = make_label(s_trans_viewport, "", &ui_font_sans_10, COLOR_TEXT);
+    lv_obj_set_width(s_trans_label, s_width - 18);
+    lv_label_set_long_mode(s_trans_label, LV_LABEL_LONG_WRAP);
+    lv_obj_set_pos(s_trans_label, 0, 0);
 
     s_confirm_card = make_obj(s_screen, s_width - 14, s_compact ? 170 : 140,
                               COLOR_PANEL, LV_OPA_COVER);
