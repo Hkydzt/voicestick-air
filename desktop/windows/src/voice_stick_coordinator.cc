@@ -1712,6 +1712,11 @@ void VoiceStickCoordinator::FinishWithFinalText(const AsrFinalResult& final_resu
         EnterReady("empty_final_done", false);
         return;
     }
+    /* Make sure the device gets the final transcript even if no late partial
+     * was sent (otherwise the Thinking page can stay empty until confirmation). */
+    if (active_device_id_.has_value()) {
+        SendUiStateForActiveDevice("thinking", text);
+    }
     if (profile.transform != TextTransform::kOriginal) {
         if (profile.transform == TextTransform::kRefine) ui_->ShowPartial(text, active_device_id_);
         ui_->SetStatus(profile.transform == TextTransform::kRefine ? "润色中" : "翻译中");
