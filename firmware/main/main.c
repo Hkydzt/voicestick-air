@@ -2299,10 +2299,19 @@ static void agent_alarm_task(void *arg)
 static void agent_udp_task(void *arg)
 {
     (void)arg;
-    /* lwIP/esp_netif is initialized lazily with WiFi. Creating a socket before
-     * that asserts in tcpip_send_msg_wait_sem (Invalid mbox) at boot. */
+    /* Agent reminders need WiFi. The normal UI keeps WiFi lazy, but when the
+     * agent link is present we initialize it once the boot settles. */
+    vTaskDelay(pdMS_TO_TICKS(1500));
+    if (!wifi_manager_ready()) {
+        esp_err_t wifi_err = wifi_manager_init();
+        if (wifi_err != ESP_OK) {
+            ESP_LOGW(TAG, "agent wifi init failed: %s", esp_err_to_name(wifi_err));
+        }
+    }
+    /* lwIP/esp_netif is initialized by wifi_manager_init; never create a socket
+     * before that (tcpip_send_msg_wait_sem Invalid mbox). */
     while (!wifi_manager_ready()) {
-        vTaskDelay(pdMS_TO_TICKS(1000));
+        vTaskDelay(pdMS_TO_TICKS(500));
     }
     s_agent_udp_sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     if (s_agent_udp_sock < 0) {
