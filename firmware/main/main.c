@@ -20,6 +20,7 @@
 #include "driver/gpio.h"
 #include "esp_app_desc.h"
 #include "esp_log.h"
+#include "esp_heap_caps.h"
 #include "esp_pm.h"
 #include "esp_sleep.h"
 #include "esp_system.h"
@@ -3656,6 +3657,11 @@ void app_main(void)
     wifi_manager_set_event_callback(wifi_event_cb);
     ui_status_set_wifi_connected(false);
 
+    ESP_LOGI(TAG, "heap boot: internal_free=%u internal_largest=%u psram_free=%u psram_largest=%u",
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
     ESP_LOGI(TAG, "Voice Stick booted (Protocol v%d)", VOICE_BLE_PROTOCOL_VERSION);
 
     update_battery_status();
