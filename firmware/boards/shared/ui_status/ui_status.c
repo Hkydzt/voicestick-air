@@ -1062,7 +1062,8 @@ static void create_top_bar(void)
 
     s_battery_label = make_label(s_top_bar, "--%", &ui_font_sans_9, COLOR_MUTED);
     lv_obj_set_pos(s_battery_label, s_width - 23, (top_h - 12) / 2);
-    lv_obj_set_width(s_battery_label, 19);
+    /* 100% needs more than 19 px at 9 px; keep it on one line. */
+    lv_obj_set_width(s_battery_label, 23);
     lv_obj_set_style_text_align(s_battery_label, LV_TEXT_ALIGN_RIGHT, 0);
 
     /* Charging marker shown to the left of the battery while the device is
