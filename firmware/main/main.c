@@ -142,6 +142,9 @@ static char s_output_title[32], s_output_icon[12];
 
 /* ---- Agent completion notifications over WiFi/UDP ---- */
 static int s_agent_udp_sock = -1;
+static TaskHandle_t s_agent_udp_task_handle;
+static TaskHandle_t s_agent_alarm_task_handle;
+static void agent_tasks_stop_for_ota(void);
 static struct sockaddr_in s_agent_peer;
 static bool s_agent_peer_valid;
 static bool s_agent_alert_active;
@@ -1497,6 +1500,8 @@ static void handle_rpc_wifi_ota_start(bool has_id, double id_num, const cJSON *p
         return;
     }
 
+    /* Free the two agent task stacks before creating the 8 KB OTA task. */
+    agent_tasks_stop_for_ota();
     s_wifi_ota_active = true;
     set_wifi_low_latency(true);  /* full-speed radio for the download */
     esp_err_t err = wifi_ota_start(url, sha, (uint32_t)size, wifi_ota_progress_cb,
@@ -2311,6 +2316,24 @@ static void agent_alarm_task(void *arg)
             }
         }
         vTaskDelay(pdMS_TO_TICKS(1800));
+    }
+}
+
+static void agent_tasks_stop_for_ota(void)
+{
+    s_agent_peer_valid = false;
+    s_agent_alert_active = false;
+    if (s_agent_udp_sock >= 0) {
+        close(s_agent_udp_sock);
+        s_agent_udp_sock = -1;
+    }
+    if (s_agent_udp_task_handle) {
+        vTaskDelete(s_agent_udp_task_handle);
+        s_agent_udp_task_handle = NULL;
+    }
+    if (s_agent_alarm_task_handle) {
+        vTaskDelete(s_agent_alarm_task_handle);
+        s_agent_alarm_task_handle = NULL;
     }
 }
 
@@ -3595,8 +3618,8 @@ void app_main(void)
     voice_ble_set_control_callback(ble_control_cb);
     voice_ble_set_ota_callback(ble_ota_cb);
     ESP_ERROR_CHECK(init_buttons());
-    xTaskCreate(agent_udp_task, "agent_udp", 4096, NULL, 4, NULL);
-    xTaskCreate(agent_alarm_task, "agent_alarm", 3072, NULL, 3, NULL);
+    xTaskCreate(agent_udp_task, "agent_udp", 4096, NULL, 4, &s_agent_udp_task_handle);
+    xTaskCreate(agent_alarm_task, "agent_alarm", 3072, NULL, 3, &s_agent_alarm_task_handle);
 
     /* Hold the app on the boot screen until the boot animation AND boot sound
      * both finish. Starting BLE/WiFi bring-up inside the animation window
