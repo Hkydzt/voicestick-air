@@ -321,6 +321,18 @@ static bool ensure_wifi_started(void)
     return true;
 }
 
+static bool wait_wifi_connected(uint32_t timeout_ms)
+{
+    const int64_t deadline = esp_timer_get_time() + (int64_t)timeout_ms * 1000;
+    while (esp_timer_get_time() < deadline) {
+        wifi_manager_status_t status;
+        wifi_manager_get_status(&status);
+        if (status.connected) return true;
+        vTaskDelay(pdMS_TO_TICKS(100));
+    }
+    return false;
+}
+
 static void set_wifi_low_latency(bool on)
 {
     s_wifi_low_latency = on;
@@ -1464,10 +1476,8 @@ static void handle_rpc_wifi_ota_start(bool has_id, double id_num, const cJSON *p
         send_rpc_error(has_id, id_num, "wifi_unavailable", "wifi not ready");
         return;
     }
-    wifi_manager_status_t wifi_status;
-    wifi_manager_get_status(&wifi_status);
-    if (!wifi_status.connected) {
-        send_rpc_error(has_id, id_num, "wifi_unavailable", "wifi not connected");
+    if (!wait_wifi_connected(15000)) {
+        send_rpc_error(has_id, id_num, "wifi_unavailable", "wifi connecting");
         return;
     }
     if (s_ota_updating || voice_ble_ota_is_active() || wifi_ota_is_active()) {
@@ -3111,7 +3121,8 @@ static void app_event_task(void *arg)
             }
             break;
         case APP_EVENT_OTA_DONE:
-            ui_status_set_ota_rebooting();
+            /* Do not push a "rebooting" prompt to the device after the image
+             * transfer; the device will reboot on its own. */
             if (s_wifi_ota_active) {
                 (void)voice_ble_send_event("ota.done", now_timestamp_ms(),
                                            "{\"reboot_ms\":1500}");
