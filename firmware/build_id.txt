@@ -1,4 +1,4 @@
 ﻿version=0.6.44
-build_time=2026-12-14 16:10:35
+build_time=2026-12-14 16:16:45
 sha256=494113C0AE92E90D72FA372CD5D66045C865DC79B6EAC98E91DEA8B90E7DB3F3
-wifi_ota=internal task stack; free agent tasks before OTA; 4K buffer
+agent=stacks internal; OTA stack internal
