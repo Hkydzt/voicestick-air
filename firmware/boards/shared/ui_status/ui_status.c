@@ -739,7 +739,7 @@ static void update_texts_locked(void)
         lv_label_set_text(s_status_label, "滚轮模式");
         lv_label_set_text(s_sub_label, s_wheel_calibrating ? "校准中 · 请保持不动" : "倾斜滚动");
         lv_obj_clear_flag(s_sub_label, LV_OBJ_FLAG_HIDDEN);
-        hint = "按住主键 · 倾斜滚动";
+        hint = "松开主键 · 退出";
         break;
     case UI_SCENE_NONE:
         hint = s_hint_text;
