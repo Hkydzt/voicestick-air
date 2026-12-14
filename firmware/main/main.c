@@ -2296,6 +2296,22 @@ static void agent_alarm_task(void *arg)
     }
 }
 
+static bool agent_notification_blocked(void)
+{
+    if (s_ota_updating || s_audio_stream.capturing || audio_pipeline_is_running()) {
+        return true;
+    }
+    if (s_display_scene == DISPLAY_SCENE_RECORDING || s_display_scene == DISPLAY_SCENE_BUSY) {
+        return true;
+    }
+    if (s_display_scene == DISPLAY_DIRECT &&
+        (strstr(s_output_title, "润色") || strstr(s_output_title, "转写") ||
+         strstr(s_output_title, "识别") || strstr(s_output_title, "翻译"))) {
+        return true;
+    }
+    return s_agent_alert_active;
+}
+
 static void agent_udp_task(void *arg)
 {
     (void)arg;
@@ -2361,6 +2377,11 @@ static void agent_udp_task(void *arg)
         if (!root) continue;
         const cJSON *type = cJSON_GetObjectItemCaseSensitive(root, "type");
         if (cJSON_IsString(type) && strcmp(type->valuestring, "agent") == 0) {
+            if (agent_notification_blocked()) {
+                ESP_LOGI(TAG, "agent notification deferred: device busy");
+                cJSON_Delete(root);
+                continue;
+            }
             const char *id = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(root, "id"));
             const char *name = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(root, "agent"));
             const char *title = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(root, "title"));
