@@ -25,19 +25,44 @@ function log(line) {
   try { fs.appendFileSync("C:\\Users\\Admin\\.dsh\\voicestick-agent-notifier.log", new Date().toISOString() + " " + line + "\n"); } catch {}
 }
 
+function notify(id, title, message) {
+  log("post id=" + id);
+  void post({
+    id,
+    agent: "DeepSeek Harness",
+    title,
+    message,
+    open: { kind: "url", url: "D:\\DSH\\DeepSeek Harness.exe" }
+  });
+}
+
 export function apply(ctx) {
   log("apply");
+  const subagentIds = new Set();
+  let activeSubagents = 0;
+  ctx.on("subagent/start", (info) => {
+    ++activeSubagents;
+    if (info?.id) subagentIds.add(String(info.id));
+    log("subagent/start runId=" + String(info?.runId) + " id=" + String(info?.id));
+  });
   ctx.on("session/event", (session, event) => {
     log("event:" + String(event?.type) + " reason=" + JSON.stringify(event?.data?.reason));
     if (!event || event.type !== "turn/end") return;
     if (event.data?.reason?.kind !== "completed") return;
     const sid = session?.id?.toString?.() ?? "unknown";
-    void post({
-      id: "dsh:" + sid + ":" + String(event.data.turn),
-      agent: "DeepSeek Harness",
-      title: "任务完成",
-      message: "DSH 已完成任务",
-      open: { kind: "url", url: "D:\\DSH\\DeepSeek Harness.exe" }
-    });
+    if (activeSubagents > 0 || subagentIds.has(sid)) return; /* handled once by subagent/end */
+    notify("dsh:" + sid + ":" + String(event.data.turn), "任务完成", "DSH 已完成任务");
+  });
+
+  /* DSH subagent (one "镜头"/subtask) completion. */
+  ctx.on("subagent/end", (info) => {
+    log("subagent/end runId=" + String(info?.runId) + " id=" + String(info?.id) +
+        " stopReason=" + JSON.stringify(info?.stopReason));
+    if (activeSubagents > 0) --activeSubagents;
+    if (info?.id) subagentIds.delete(String(info.id));
+    if (info?.stopReason !== "completed") return;
+    const id = "dsh-sub:" + String(info?.id ?? info?.runId ?? "unknown") + ":" +
+               String(info?.runId ?? "");
+    notify(id, "子任务完成", "DeepSeek Harness 子任务完成");
   });
 }
