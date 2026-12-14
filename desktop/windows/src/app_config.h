@@ -118,6 +118,7 @@ struct AppConfig {
     std::filesystem::path debug_audio_directory;
     bool agent_alerts_enabled = false;
     int agent_alerts_port = 17860;
+    std::vector<std::string> agent_notify_agents;
 
     static std::filesystem::path ConfigDirectory();
     static std::filesystem::path ConfigPath();

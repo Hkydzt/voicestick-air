@@ -86,6 +86,7 @@ private:
     void LoadConfigIntoControls();
     void SaveSettings();
     void ShowButtonGestures();
+    void ScanLocalAgents();
     void UpdateProviderVisibility();
     void ApplyTrialApiKey();
     void ChooseDebugDirectory();
@@ -108,6 +109,7 @@ private:
     HWND audio_volume_combo_ = nullptr;
     HWND agent_alerts_check_ = nullptr;
     HWND agent_alerts_port_edit_ = nullptr;
+    HWND agent_scan_button_ = nullptr;
     HWND llm_base_edit_ = nullptr;
     HWND llm_model_edit_ = nullptr;
     HWND llm_key_edit_ = nullptr;
@@ -148,6 +150,7 @@ private:
     static constexpr UINT kIdAudioVolumeCombo = 2028;
     static constexpr UINT kIdAgentAlertsCheck = 2029;
     static constexpr UINT kIdAgentAlertsPort = 2030;
+    static constexpr UINT kIdAgentScan = 2031;
 };
 
 } // namespace voicestick

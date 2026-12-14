@@ -1,4 +1,6 @@
 #include "settings_dialog.h"
+
+#include "agent_detector.h"
 #include "api_key_edit.h"
 #include "device_history.h"
 #include "dpi_util.h"
@@ -377,6 +379,9 @@ INT_PTR SettingsDialog::HandleMessage(UINT message, WPARAM w_param, LPARAM l_par
         case kIdButtonGestures:
             ShowButtonGestures();
             return TRUE;
+        case kIdAgentScan:
+            ScanLocalAgents();
+            return TRUE;
         case kIdSuggestHotwords:
             SuggestHotwordsFromHistory(hotwords_edit_);
             return TRUE;
@@ -655,6 +660,8 @@ void SettingsDialog::BuildControls() {
     agent_alerts_port_edit_ = remember(CreateEdit(hwnd_, ctrl_x + Dp(190), y,
                                                   Dp(80), Dp(24), kIdAgentAlertsPort,
                                                   instance_, ES_NUMBER));
+    agent_scan_button_ = remember(CreateButton(hwnd_, L"扫描本机 Agent…", ctrl_x + Dp(280), y,
+                                               Dp(150), Dp(24), kIdAgentScan, instance_));
     y += row_h + Dp(6);
 
     remember_label(CreateLabel(hwnd_, L"调试：", Dp(10), y + Dp(3), label_w,
@@ -813,6 +820,31 @@ void SettingsDialog::SaveSettings() {
     config_ = std::move(updated);
     EndDialog(hwnd_, IDOK);
     if (on_config_changed) on_config_changed(config_);
+}
+
+void SettingsDialog::ScanLocalAgents() {
+    const auto agents = DetectLocalAgents();
+    if (agents.empty()) {
+        MessageBoxW(hwnd_, L"未在本机发现 Claude Desktop、Claude Code 或 DeepSeek Harness。",
+                    L"扫描 Agent", MB_OK | MB_ICONINFORMATION);
+        return;
+    }
+    int added = 0;
+    for (const auto& agent : agents) {
+        if (std::find(config_.agent_notify_agents.begin(), config_.agent_notify_agents.end(),
+                      agent.id) != config_.agent_notify_agents.end()) {
+            continue;
+        }
+        std::wstring message = L"发现 " + agent.name + L"\n\n" + agent.path +
+                               L"\n\n是否为它添加完成通知？";
+        if (MessageBoxW(hwnd_, message.c_str(), L"扫描 Agent",
+                        MB_YESNO | MB_ICONQUESTION) == IDYES) {
+            config_.agent_notify_agents.push_back(agent.id);
+            ++added;
+        }
+    }
+    MessageBoxW(hwnd_, (L"扫描完成，已添加 " + std::to_wstring(added) + L" 个 Agent。").c_str(),
+                L"扫描 Agent", MB_OK | MB_ICONINFORMATION);
 }
 
 void SettingsDialog::ShowButtonGestures() {

@@ -266,6 +266,7 @@ void ApplyConfigValue(AppConfig& config, const std::string& key, const std::stri
         try { config.agent_alerts_port = std::stoi(value); } catch (...) {}
         if (config.agent_alerts_port < 1024 || config.agent_alerts_port > 65535) config.agent_alerts_port = 17860;
     }
+    if (key == "agent_notify_agents") config.agent_notify_agents = ParseHotwordList(value);
     if (key == "debug_audio_dir" && !value.empty()) config.debug_audio_directory = std::filesystem::path(value);
     if (key == "paired_device") {
         auto entry = ParsePairedDeviceEntry(value);
@@ -424,6 +425,7 @@ AppConfig AppConfig::Load() {
         if (const auto v = table["agent_alerts_port"].value<int>(); v && *v >= 1024 && *v <= 65535) {
             config.agent_alerts_port = *v;
         }
+        config.agent_notify_agents = TomlStringArray(table, "agent_notify_agents");
         if (auto value = TomlString(table, "debug_audio_dir"); value && !value->empty()) {
             config.debug_audio_directory = std::filesystem::path(*value);
         }
@@ -485,6 +487,12 @@ void AppConfig::Save() const {
     output << "debug_audio_cache = " << (debug_audio_cache ? "true" : "false") << "\n";
     output << "agent_alerts_enabled = " << (agent_alerts_enabled ? "true" : "false") << "\n";
     output << "agent_alerts_port = " << agent_alerts_port << "\n";
+    output << "agent_notify_agents = [";
+    for (std::size_t i = 0; i < agent_notify_agents.size(); ++i) {
+        if (i) output << ", ";
+        output << "\"" << TomlEscape(agent_notify_agents[i]) << "\"";
+    }
+    output << "]\n";
     output << "debug_audio_dir = \"" << TomlEscape(debug_audio_directory.string()) << "\"\n";
     if (!paired_devices.empty()) {
         output << "paired_device = [\n";

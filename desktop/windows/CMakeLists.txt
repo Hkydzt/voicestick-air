@@ -79,6 +79,7 @@ add_executable(VoiceStickApp WIN32
     src/wifi_dialog.cc
     src/http_server.cc
     src/agent_bridge.cc
+    src/agent_detector.cc
     src/overlay_window.cc
     src/subtitle_window.cc
     src/pair_device_dialog.cc
