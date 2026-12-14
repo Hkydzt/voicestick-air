@@ -738,6 +738,9 @@ static void update_texts_locked(void)
     case UI_SCENE_WHEEL:
         lv_label_set_text(s_status_label, "滚轮模式");
         lv_label_set_text(s_sub_label, s_wheel_calibrating ? "校准中 · 请保持不动" : "倾斜滚动");
+        lv_obj_set_pos(s_sub_label, 0, 80);
+        lv_obj_set_width(s_sub_label, s_width);
+        lv_obj_set_style_text_align(s_sub_label, LV_TEXT_ALIGN_CENTER, 0);
         lv_obj_clear_flag(s_sub_label, LV_OBJ_FLAG_HIDDEN);
         hint = "松开主键 · 退出";
         break;
@@ -1142,14 +1145,14 @@ static void create_texts(void)
     lv_obj_add_flag(s_confirm_draft_label, LV_OBJ_FLAG_HIDDEN);
 
     s_wheel_rail = make_obj(s_screen, 1, 88, COLOR_LINE, LV_OPA_COVER);
-    lv_obj_set_pos(s_wheel_rail, s_width / 2, 81);
+    lv_obj_set_pos(s_wheel_rail, s_width / 2, 106);
     s_wheel_thumb = make_obj(s_screen, 7, 30, COLOR_GREEN, LV_OPA_COVER);
-    lv_obj_set_pos(s_wheel_thumb, s_width / 2 - 3, 110);
+    lv_obj_set_pos(s_wheel_thumb, s_width / 2 - 3, 135);
     lv_obj_set_style_radius(s_wheel_thumb, 3, 0);
     s_wheel_up = make_label(s_screen, "^", &ui_font_sans_10, COLOR_MUTED);
-    lv_obj_align(s_wheel_up, LV_ALIGN_TOP_MID, 0, 68);
+    lv_obj_align(s_wheel_up, LV_ALIGN_TOP_MID, 0, 93);
     s_wheel_down = make_label(s_screen, "v", &ui_font_sans_10, COLOR_MUTED);
-    lv_obj_align(s_wheel_down, LV_ALIGN_TOP_MID, 0, 166);
+    lv_obj_align(s_wheel_down, LV_ALIGN_TOP_MID, 0, 196);
     lv_obj_add_flag(s_wheel_rail, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(s_wheel_thumb, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(s_wheel_up, LV_OBJ_FLAG_HIDDEN);

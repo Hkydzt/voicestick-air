@@ -37,8 +37,8 @@
 - 正文现在用 `ui_font_sans_10`（带 CJK fallback），不要再改回 `ui_font_serif_24`，否则 24px 会撑出卡片。
 
 ### 滚轮模式
-- 轨道：`s_wheel_rail`，x=屏幕中线、y=76、高=88；
-- 滑块：`s_wheel_thumb`，y=105、高=30；
+- 轨道：`s_wheel_rail`，x=屏幕中线、y=106、高=88；
+- 滑块：`s_wheel_thumb`，y=135、高=30；
 - 顶部说明：`UI_SCENE_WHEEL` 分支。
 
 ### 顶栏
