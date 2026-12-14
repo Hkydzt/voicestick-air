@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "esp_http_client.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_ota_ops.h"
 #include "esp_system.h"
@@ -15,7 +16,7 @@
 static const char *TAG = "wifi_ota";
 
 #define WIFI_OTA_TASK_STACK 8192
-#define WIFI_OTA_BUFFER_SIZE 16384
+#define WIFI_OTA_BUFFER_SIZE 4096
 #define WIFI_OTA_PROGRESS_STEP (64 * 1024)
 #define WIFI_OTA_REBOOT_DELAY_MS 1500
 
@@ -26,6 +27,7 @@ typedef struct {
     wifi_ota_progress_cb_t on_progress;
     wifi_ota_done_cb_t on_done;
     wifi_ota_error_cb_t on_error;
+    bool task_ext_stack;
 } wifi_ota_job_t;
 
 static volatile bool s_active;
@@ -38,6 +40,7 @@ bool wifi_ota_is_active(void)
 static void wifi_ota_task(void *arg)
 {
     wifi_ota_job_t *job = (wifi_ota_job_t *)arg;
+    const bool task_ext_stack = job->task_ext_stack;
     char *buf = NULL;
     esp_http_client_handle_t client = NULL;
     esp_ota_handle_t ota_handle = 0;
@@ -47,7 +50,8 @@ static void wifi_ota_task(void *arg)
     uint32_t written = 0;
     uint32_t next_report = WIFI_OTA_PROGRESS_STEP;
 
-    buf = (char *)malloc(WIFI_OTA_BUFFER_SIZE);
+    buf = (char *)heap_caps_malloc(WIFI_OTA_BUFFER_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!buf) buf = (char *)heap_caps_malloc(WIFI_OTA_BUFFER_SIZE, MALLOC_CAP_8BIT);
     if (!buf) {
         err_code = "no_mem";
         goto fail;
@@ -171,7 +175,7 @@ static void wifi_ota_task(void *arg)
 
     vTaskDelay(pdMS_TO_TICKS(WIFI_OTA_REBOOT_DELAY_MS));
     esp_restart();
-    vTaskDelete(NULL);
+    if (task_ext_stack) vTaskDeleteWithCaps(NULL); else vTaskDelete(NULL);
     return;
 
 fail:
@@ -191,7 +195,7 @@ fail:
     }
     s_active = false;
     free(job);
-    vTaskDelete(NULL);
+    if (task_ext_stack) vTaskDeleteWithCaps(NULL); else vTaskDelete(NULL);
 }
 
 esp_err_t wifi_ota_start(const char *url, const char *sha256_hex, uint32_t expected_size,
@@ -221,7 +225,20 @@ esp_err_t wifi_ota_start(const char *url, const char *sha256_hex, uint32_t expec
     job->on_error = on_error;
 
     s_active = true;
-    if (xTaskCreate(wifi_ota_task, "wifi_ota", WIFI_OTA_TASK_STACK, job, 5, NULL) != pdPASS) {
+    ESP_LOGI(TAG, "ota task create free=%u internal_largest=%u",
+             (unsigned)esp_get_free_heap_size(),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+    job->task_ext_stack = true;
+    BaseType_t created = xTaskCreatePinnedToCoreWithCaps(
+        wifi_ota_task, "wifi_ota", WIFI_OTA_TASK_STACK, job, 5, NULL,
+        tskNO_AFFINITY, MALLOC_CAP_SPIRAM);
+    if (created != pdPASS) {
+        job->task_ext_stack = false;
+        ESP_LOGW(TAG, "ota PSRAM stack failed; trying internal %u", (unsigned)WIFI_OTA_TASK_STACK);
+        created = xTaskCreatePinnedToCore(wifi_ota_task, "wifi_ota", WIFI_OTA_TASK_STACK,
+                                          job, 5, NULL, tskNO_AFFINITY);
+    }
+    if (created != pdPASS) {
         s_active = false;
         free(job);
         return ESP_ERR_NO_MEM;
