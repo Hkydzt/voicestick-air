@@ -4,6 +4,9 @@ import fs from "node:fs";
 export const name = "voicestick-agent-notifier";
 export const inject = [];
 
+/* 32x32 RGB565 little-endian DSH badge (blue tile with white D). */
+const DSH_ICON_RGB565_BASE64 = "vyq/Kr8qvyq/Kr8qvyq/Kr8qvyr/////////////////////////////vyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8q/////////////////////////////78qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kv////////////////////////////+/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyr/////////////////////////////vyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8q/////////////////////////////78qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kv////////////////////////////+/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyr/////////////////////////////vyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8q/////////////////////////////78qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kv////////////////////////////+/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyr/////////////////////////////vyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8q/////////////////////////////78qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kv//////////vyq/Kr8q//////////+/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyr//////////78qvyq/Kv//////////vyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8q//////////+/Kr8qvyr//////////78qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kv//////////vyq/Kr8q//////////+/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyr//////////78qvyq/Kv//////////vyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8q//////////+/Kr8qvyr//////////78qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kv//////////vyq/Kr8q//////////+/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyr//////////78qvyq/Kv//////////vyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8q//////////+/Kr8qvyr//////////78qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kv//////////vyq/Kr8q//////////+/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyr/////////////////////////////vyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8q/////////////////////////////78qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kv////////////////////////////+/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyr/////////////////////////////vyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8q/////////////////////////////78qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kv////////////////////////////+/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyr/////////////////////////////vyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8q/////////////////////////////78qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kv////////////////////////////+/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyr/////////////////////////////vyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyq/Kr8q/////////////////////////////78qvyq/Kr8qvyq/Kr8qvyq/Kr8qvyo=";
+
 function post(body) {
   return new Promise((resolve) => {
     const payload = JSON.stringify(body);
@@ -32,6 +35,7 @@ function notify(id, title, message) {
     agent: "DeepSeek Harness",
     title,
     message,
+    icon_rgb565_base64: DSH_ICON_RGB565_BASE64,
     open: { kind: "url", url: "D:\\DSH\\DeepSeek Harness.exe" }
   });
 }
