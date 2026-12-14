@@ -2289,6 +2289,11 @@ static void agent_alarm_task(void *arg)
 static void agent_udp_task(void *arg)
 {
     (void)arg;
+    /* lwIP/esp_netif is initialized lazily with WiFi. Creating a socket before
+     * that asserts in tcpip_send_msg_wait_sem (Invalid mbox) at boot. */
+    while (!wifi_manager_ready()) {
+        vTaskDelay(pdMS_TO_TICKS(1000));
+    }
     s_agent_udp_sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     if (s_agent_udp_sock < 0) {
         ESP_LOGE(TAG, "agent udp socket failed");
