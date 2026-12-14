@@ -1252,8 +1252,9 @@ void VoiceStickCoordinator::HandleImuFrame(const ImuStreamFrame& frame, const st
     if (now < shake_ignore_until_) return;
 
     const bool paused = pending_paste_state_.kind == PendingPasteKind::kPaused;
-    const bool live = (session_state_ == SessionState::kRecording || session_state_ == SessionState::kFinalizing) &&
-                      active_device_id_ == device_id;
+    /* Only live recording may trim; transcribing/finalizing (ASR + polish)
+     * must ignore shake completely. Paused confirmation still trims. */
+    const bool live = session_state_ == SessionState::kRecording && active_device_id_ == device_id;
     if (!paused && !live) return;
     if (live) {
         bool has_text = false;
