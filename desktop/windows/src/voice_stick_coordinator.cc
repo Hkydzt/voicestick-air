@@ -782,6 +782,16 @@ void VoiceStickCoordinator::ConfigureSubtitleAsrCallbacks(SubtitleCycle* cycle) 
 void VoiceStickCoordinator::HandleDeviceInfo(const DeviceInfoResult& info, const std::string& device_id) {
     if (info.imu) {
         device_imu_caps_[device_id] = *info.imu;
+    } else if (info.hardware == "stick_s3" || info.hardware == "m5stack_stick_s3" ||
+               info.hardware == "magiclick_2p5") {
+        /* Some firmware/OTA paths omit the imu block from device.info; these
+         * boards have BMI270-class accel and still support shake-to-delete. */
+        DeviceImuCapabilities fallback;
+        fallback.accel_lsb_per_g = 8192;
+        fallback.gyro_lsb_per_dps = 16.384;
+        fallback.max_rate_hz = 100;
+        fallback.has_gyro = true;
+        device_imu_caps_[device_id] = fallback;
     } else {
         device_imu_caps_.erase(device_id);
     }
@@ -1385,7 +1395,13 @@ void VoiceStickCoordinator::StartShakeConfirmation(const std::string& device_id,
                                                      const char* axes, int rate_hz) {
     const auto it = device_imu_caps_.find(device_id);
     if (it == device_imu_caps_.end() || it->second.accel_lsb_per_g == 0) return;
-    if (shake_device_id_ == device_id) return;
+    if (shake_device_id_ == device_id) {
+        /* Same device: refresh the lease without stopping the active stream
+         * (stopping here would break the recording -> confirmation handoff). */
+        shake_detector_.Reset();
+        ble_->RenewImu(device_id, 3000);
+        return;
+    }
     StopShakeConfirmation();
     shake_device_id_ = device_id;
     shake_detector_.Reset();
