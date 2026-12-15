@@ -2212,6 +2212,13 @@ static void tilt_emit_direction(int d)
     ESP_LOGI(TAG, "tilt gesture %s", tilt_dir_name(d));
 }
 
+static float tilt_angle_deg(float h, float v)
+{
+    float mag = sqrtf(h * h + v * v) * 0.5f; /* h,v = 2 * delta-accel */
+    if (mag > 1.0f) mag = 1.0f;
+    return asinf(mag) * 57.29578f;
+}
+
 /* Knob-style tilt: every 30 degrees of tilt from the side-press baseline is
  * one detent, three detents to +/-90 degrees. Crossing outward fires the
  * current direction; crossing back fires the opposite direction (so the
@@ -2230,9 +2237,7 @@ static void handle_tilt_sample(float h, float v, int64_t now_us)
     }
     const float mh = h < 0.0f ? -h : h;
     const float mv = v < 0.0f ? -v : v;
-    float mag = sqrtf(h * h + v * v) * 0.5f; /* h,v = 2 * delta-accel */
-    if (mag > 1.0f) mag = 1.0f;
-    const float angle = asinf(mag) * 57.29578f;
+    const float angle = tilt_angle_deg(h, v);
     const int new_dir = (mh >= mv) ? (h >= 0.0f ? 1 : 0) : (v >= 0.0f ? 2 : 3);
     static const float kBounds[3] = {30.0f, 60.0f, 90.0f};
     while (stage < 3 && angle >= kBounds[stage]) {
@@ -2695,10 +2700,9 @@ static void process_conditional_tilt(float gx, float gy, int64_t now)
         const float kTiltGain = 2.0f;
         const float dh = (-s_att_filt_ay - (-s_att_base_ay)) * kTiltGain;
         const float dv = (-s_att_filt_ax - (-s_att_base_ax)) * kTiltGain;
-        float hnorm = dh * 0.5f;
-        if (hnorm < -1.0f) hnorm = -1.0f;
-        if (hnorm > 1.0f) hnorm = 1.0f;
-        const float tilt_deg = asinf(hnorm) * 57.29578f;
+        const float tilt_mag_deg = tilt_angle_deg(dh, dv);
+        const bool tilt_horiz = fabsf(dh) >= fabsf(dv);
+        const float tilt_deg = tilt_horiz ? (dh >= 0.0f ? tilt_mag_deg : -tilt_mag_deg) : 0.0f;
         ui_status_set_tilt_scale(tilt_deg);
         handle_tilt_sample(dh, dv, now);
     } else {

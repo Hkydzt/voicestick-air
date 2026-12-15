@@ -1530,7 +1530,7 @@ static void create_tilt_scale(void)
     lv_obj_set_pos(s_tilt_scale_layer, 0, 0);
     lv_obj_add_flag(s_tilt_scale_layer, LV_OBJ_FLAG_HIDDEN);
 
-    s_tilt_scale_cy = s_compact ? 76 : 125;
+    s_tilt_scale_cy = s_height >= 200 ? 125 : s_height / 2;
     const int usable = s_width - 24;
     const int track_x = (s_width - usable) / 2;
     s_tilt_scale_half = (usable - 1) / 2;
