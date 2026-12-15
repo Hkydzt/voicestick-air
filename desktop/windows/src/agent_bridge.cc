@@ -9,8 +9,11 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <chrono>
 #include <cstring>
+#include <cwchar>
+#include <cwctype>
 #include <mutex>
 #include <thread>
 
@@ -50,38 +53,71 @@ std::string JsonString(cJSON* root, const char* key) {
     return cJSON_IsString(item) && item->valuestring ? item->valuestring : "";
 }
 
+bool EndsWithIgnoreCase(const std::wstring& text, const wchar_t* suffix) {
+    const std::size_t n = std::wcslen(suffix);
+    if (text.size() < n) return false;
+    for (std::size_t i = 0; i < n; ++i) {
+        if (std::towlower(text[text.size() - n + i]) != std::towlower(suffix[i])) return false;
+    }
+    return true;
+}
+
+std::wstring Utf8ToWide(std::string_view text) {
+    if (text.empty()) return {};
+    const int length = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
+    if (length <= 0) return {};
+    std::wstring wide(static_cast<std::size_t>(length), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), wide.data(), length);
+    return wide;
+}
+
+bool ActivateWindowForExecutable(const wchar_t* exe_suffix) {
+    struct State { const wchar_t* suffix; bool found; } state{exe_suffix, false};
+    EnumWindows([](HWND hwnd, LPARAM lp) -> BOOL {
+        auto* state = reinterpret_cast<State*>(lp);
+        if (!IsWindowVisible(hwnd) || GetWindowTextLengthW(hwnd) == 0) return TRUE;
+        DWORD pid = 0;
+        GetWindowThreadProcessId(hwnd, &pid);
+        if (!pid) return TRUE;
+        HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+        if (!process) return TRUE;
+        wchar_t path[4096] = {};
+        DWORD len = 4096;
+        const BOOL ok = QueryFullProcessImageNameW(process, 0, path, &len);
+        CloseHandle(process);
+        if (!ok) return TRUE;
+        const std::wstring name(path);
+        if (!EndsWithIgnoreCase(name, state->suffix)) return TRUE;
+        if (IsIconic(hwnd)) ShowWindow(hwnd, SW_RESTORE);
+        else ShowWindow(hwnd, SW_SHOW);
+        BringWindowToTop(hwnd);
+        SetForegroundWindow(hwnd);
+        state->found = true;
+        return FALSE;
+    }, reinterpret_cast<LPARAM>(&state));
+    return state.found;
+}
+
 void OpenTarget(const std::string& kind, const std::string& url) {
     if (kind == "claude_desktop") {
-        struct State { bool found; } state{false};
-        EnumWindows([](HWND hwnd, LPARAM lp) -> BOOL {
-            auto* state = reinterpret_cast<State*>(lp);
-            DWORD pid = 0;
-            GetWindowThreadProcessId(hwnd, &pid);
-            if (!pid) return TRUE;
-            HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
-            if (!process) return TRUE;
-            wchar_t path[4096] = {};
-            DWORD len = 4096;
-            const BOOL ok = QueryFullProcessImageNameW(process, 0, path, &len);
-            CloseHandle(process);
-            if (!ok) return TRUE;
-            std::wstring name(path);
-            std::transform(name.begin(), name.end(), name.begin(), ::towlower);
-            if (name.size() >= 9 && name.substr(name.size() - 9) == L"claude.exe" &&
-                IsWindowVisible(hwnd)) {
-                ShowWindow(hwnd, SW_RESTORE);
-                SetForegroundWindow(hwnd);
-                state->found = true;
-                return FALSE;
-            }
-            return TRUE;
-        }, reinterpret_cast<LPARAM>(&state));
-        if (state.found) return;
+        if (ActivateWindowForExecutable(L"claude.exe")) return;
         ShellExecuteW(nullptr, L"open", L"claude://", nullptr, nullptr, SW_SHOWNORMAL);
         return;
     }
+    std::string lower_url = url;
+    std::transform(lower_url.begin(), lower_url.end(), lower_url.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    const bool is_dsh = kind == "dsh" || lower_url.find("deepseek harness.exe") != std::string::npos;
+    if (is_dsh) {
+        if (ActivateWindowForExecutable(L"DeepSeek Harness.exe")) return;
+        if (!url.empty()) {
+            const std::wstring wide = Utf8ToWide(url);
+            ShellExecuteW(nullptr, L"open", wide.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        }
+        return;
+    }
     if (!url.empty()) {
-        std::wstring wide(url.begin(), url.end());
+        const std::wstring wide = Utf8ToWide(url);
         ShellExecuteW(nullptr, L"open", wide.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     }
 }

@@ -36,7 +36,7 @@ function notify(id, title, message) {
     title,
     message,
     icon_rgb565_base64: DSH_ICON_RGB565_BASE64,
-    open: { kind: "url", url: "D:\\DSH\\DeepSeek Harness.exe" }
+    open: { kind: "dsh", url: "D:\\DSH\\DeepSeek Harness.exe" }
   });
 }
 
