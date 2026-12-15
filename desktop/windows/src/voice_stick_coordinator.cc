@@ -1706,6 +1706,8 @@ static void AppendHistoryLine(const std::string& device_id, const std::string& t
     }
 }
 
+static std::string RefineLocally(const std::string& in);
+
 void VoiceStickCoordinator::FinishWithFinalText(const AsrFinalResult& final_result) {
     if (pasted_final_text_) return;
     pasted_final_text_ = true;
@@ -1735,6 +1737,15 @@ void VoiceStickCoordinator::FinishWithFinalText(const AsrFinalResult& final_resu
         SendUiStateForActiveDevice("thinking", text);
     }
     if (profile.transform != TextTransform::kOriginal) {
+        if (profile.transform == TextTransform::kRefine && config_.polish_level == PolishLevel::kLight) {
+            std::string polished = RefineLocally(text);
+            if (polished.empty()) polished = text;
+            RememberInput(polished);
+            if (active_device_id_.has_value()) ble_->PlayAudioCue(*active_device_id_, 7);
+            LogCoordinatorLine("polish level=light");
+            EnterPendingConfirmation(polished, "text_transform_final");
+            return;
+        }
         if (profile.transform == TextTransform::kRefine) ui_->ShowPartial(text, active_device_id_);
         ui_->SetStatus(profile.transform == TextTransform::kRefine ? "润色中" : "翻译中");
         const auto generation = ++text_transform_generation_;

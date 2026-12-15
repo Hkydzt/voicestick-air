@@ -601,6 +601,13 @@ void SettingsDialog::BuildControls() {
     }
     y += row_h + Dp(6);
 
+    remember_label(CreateLabel(hwnd_, L"润色档位：", Dp(10), y + Dp(3), label_w, Dp(20), instance_));
+    polish_level_combo_ = remember(CreateCombo(hwnd_, ctrl_x, y, ctrl_w, Dp(200),
+                                               kIdPolishLevelCombo, instance_));
+    SendMessageW(polish_level_combo_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"轻度清理（本地）"));
+    SendMessageW(polish_level_combo_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"标准润色（LLM）"));
+    y += row_h + Dp(6);
+
     remember_label(CreateLabel(hwnd_, L"悬浮窗字体：", Dp(10), y + Dp(3), label_w, Dp(20), instance_));
     ui_font_combo_ = remember(CreateCombo(hwnd_, ctrl_x, y, half - Dp(4), Dp(200),
                                           kIdUiFontCombo, instance_));
@@ -715,6 +722,8 @@ void SettingsDialog::LoadConfigIntoControls() {
             if (config_.refine_language == kRefineLangCodes[i]) { lsel = i; break; }
         }
         SendMessageW(refine_lang_combo_, CB_SETCURSEL, static_cast<WPARAM>(lsel), 0);
+        SendMessageW(polish_level_combo_, CB_SETCURSEL,
+                     static_cast<WPARAM>(config_.polish_level == PolishLevel::kLight ? 0 : 1), 0);
         SendMessageW(ui_font_combo_, CB_SETCURSEL, static_cast<WPARAM>(fsel), 0);
         int ssel = 2;
         for (int i = 0; i < static_cast<int>(std::size(kUiFontScaleChoices)); ++i) {
@@ -774,6 +783,8 @@ void SettingsDialog::SaveSettings() {
         if (lsel >= 0 && lsel < static_cast<LPARAM>(std::size(kRefineLangCodes))) {
             updated.refine_language = kRefineLangCodes[lsel];
         }
+        const auto plsel = SendMessageW(polish_level_combo_, CB_GETCURSEL, 0, 0);
+        updated.polish_level = plsel == 0 ? PolishLevel::kLight : PolishLevel::kStandard;
         const auto ssel = SendMessageW(ui_font_size_combo_, CB_GETCURSEL, 0, 0);
         if (ssel >= 0 && ssel < static_cast<LPARAM>(std::size(kUiFontScaleChoices))) {
             updated.ui_font_scale_percent = kUiFontScaleChoices[ssel];

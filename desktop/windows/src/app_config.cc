@@ -239,6 +239,7 @@ void ApplyConfigValue(AppConfig& config, const std::string& key, const std::stri
     if (key == "auto_enter") config.auto_enter = BoolValue(value, config.auto_enter);
     if (key == "mouse_use_wifi") config.mouse_use_wifi = BoolValue(value, config.mouse_use_wifi);
     if (key == "refine_language" && !value.empty()) config.refine_language = value;
+    if (key == "polish_level") config.polish_level = PolishLevelFromName(value);
     if (key == "ui_font_family" && !value.empty()) config.ui_font_family = value;
     if (key == "audio_cue_volume_percent") {
         try { config.audio_cue_volume_percent = std::stoi(value); } catch (...) {}
@@ -410,6 +411,9 @@ AppConfig AppConfig::Load() {
         if (auto value = TomlString(table, "refine_language"); value && !value->empty()) {
             config.refine_language = *value;
         }
+        if (auto value = TomlString(table, "polish_level"); value && !value->empty()) {
+            config.polish_level = PolishLevelFromName(*value);
+        }
         if (auto value = TomlString(table, "ui_font_family"); value && !value->empty()) {
             config.ui_font_family = *value;
         }
@@ -478,6 +482,7 @@ void AppConfig::Save() const {
     output << "send_confirmation_ms = " << send_confirmation_ms << "\n";
     output << "mouse_use_wifi = " << (mouse_use_wifi ? "true" : "false") << "\n";
     output << "refine_language = \"" << TomlEscape(refine_language) << "\"\n";
+    output << "polish_level = \"" << PolishLevelName(polish_level) << "\"\n";
     output << "ui_font_family = \"" << TomlEscape(ui_font_family) << "\"\n";
     output << "ui_font_scale_percent = " << ui_font_scale_percent << "\n";
     output << "audio_cue_volume_percent = " << audio_cue_volume_percent << "\n";
@@ -779,6 +784,18 @@ TextTransform TextTransformFromName(std::string_view name) {
 std::string TextTransformDisplayName(TextTransform transform) {
     if (transform == TextTransform::kRefine) return "润色";
     return transform == TextTransform::kTranslate ? "翻译" : "原文";
+}
+
+std::string PolishLevelName(PolishLevel level) {
+    return level == PolishLevel::kLight ? "light" : "standard";
+}
+
+PolishLevel PolishLevelFromName(std::string_view name) {
+    return name == "light" ? PolishLevel::kLight : PolishLevel::kStandard;
+}
+
+std::string PolishLevelDisplayName(PolishLevel level) {
+    return level == PolishLevel::kLight ? "轻度清理（本地）" : "标准润色（LLM）";
 }
 
 std::vector<std::string> ParseDeviceIdList(std::string_view text) {
