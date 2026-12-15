@@ -74,6 +74,7 @@ private:
     bool ShowOnboarding();
     void ShowPairDeviceDialog();
     void ShowSettings();
+    void ApplyConfigChange(AppConfig new_config);
     void UpdateAgentBridge();
     void SaveInputOptions();
     void SaveDeviceThemeColor(const std::string& device_id, OverlayThemeColor color);
@@ -109,6 +110,7 @@ private:
     std::unique_ptr<VoiceStickCoordinator> coordinator_;
     std::shared_ptr<PairDeviceDialog> pair_device_dialog_;
     std::unique_ptr<SettingsDialog> settings_dialog_;
+    bool winui_settings_running_ = false;
     std::unique_ptr<FirmwareUpdateDialog> firmware_update_dialog_;
     std::shared_ptr<WifiDialog> wifi_dialog_;
     std::unique_ptr<LocalHttpServer> http_server_;

@@ -22,8 +22,10 @@
 #include <cctype>
 #include <cstdint>
 #include <exception>
+#include <filesystem>
 #include <iterator>
 #include <optional>
+#include <thread>
 
 namespace voicestick {
 
@@ -1573,21 +1575,55 @@ void Win32App::UpdateAgentBridge() {
     }
 }
 
+void Win32App::ApplyConfigChange(AppConfig new_config) {
+    config_ = std::move(new_config);
+    SetUiFont(Utf16(config_.ui_font_family), config_.ui_font_scale_percent);
+    if (coordinator_) coordinator_->UpdateConfig(config_);
+    if (ble_central_) {
+        for (const auto& device : connected_devices_) {
+            ble_central_->SetAudioVolume(device.id, config_.audio_cue_volume_percent);
+        }
+    }
+    if (overlay_) { overlay_->SetSize(config_.overlay_size); overlay_->ReloadThemeFont(); }
+    UpdateAgentBridge();
+    LogLine("Settings saved");
+}
+
 void Win32App::ShowSettings() {
+    if (winui_settings_running_) return;
+    wchar_t exe_path[MAX_PATH] = {};
+    if (GetModuleFileNameW(nullptr, exe_path, MAX_PATH) > 0) {
+        std::error_code ec;
+        const std::filesystem::path settings_exe =
+            std::filesystem::path(exe_path).parent_path() / L"winui-settings" / L"VoiceStick.Settings.exe";
+        if (std::filesystem::exists(settings_exe, ec)) {
+            std::wstring command = L"\"" + settings_exe.wstring() + L"\"";
+            STARTUPINFOW startup{};
+            startup.cb = sizeof(startup);
+            PROCESS_INFORMATION process{};
+            if (CreateProcessW(settings_exe.c_str(), command.data(), nullptr, nullptr, FALSE, 0,
+                               nullptr, settings_exe.parent_path().c_str(), &startup, &process)) {
+                CloseHandle(process.hThread);
+                winui_settings_running_ = true;
+                HANDLE process_handle = process.hProcess;
+                std::thread([this, process_handle]() {
+                    WaitForSingleObject(process_handle, INFINITE);
+                    CloseHandle(process_handle);
+                    PostToUi([this]() {
+                        winui_settings_running_ = false;
+                        ApplyConfigChange(AppConfig::Load());
+                    });
+                }).detach();
+                return;
+            }
+            LogLine("WinUI settings launch failed, falling back to legacy dialog: " +
+                    std::to_string(GetLastError()));
+        }
+    }
     if (!settings_dialog_) {
         settings_dialog_ = std::make_unique<SettingsDialog>(instance_, hwnd_, config_);
         settings_dialog_->on_config_changed = [this](AppConfig new_config) {
-            config_ = std::move(new_config);
-            SetUiFont(Utf16(config_.ui_font_family), config_.ui_font_scale_percent);
-            if (coordinator_) coordinator_->UpdateConfig(config_);
-            if (ble_central_) {
-                for (const auto& device : connected_devices_) {
-                    ble_central_->SetAudioVolume(device.id, config_.audio_cue_volume_percent);
-                }
-            }
-            if (overlay_) { overlay_->SetSize(config_.overlay_size); overlay_->ReloadThemeFont(); }
-        UpdateAgentBridge();
-            LogLine("Settings saved");
+            ApplyConfigChange(std::move(new_config));
         };
     }
     settings_dialog_->Show();
