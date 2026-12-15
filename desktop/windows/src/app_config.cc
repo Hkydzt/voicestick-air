@@ -293,6 +293,15 @@ AppConfig LoadLegacyConfig(std::istream& input) {
     return config;
 }
 
+/* Pre-schema-v2 configs used primary_* = none as a placeholder for the
+ * firmware-hardcoded defaults. Their real meaning is this fixed table. */
+void MigrateLegacyButtonGestures(ButtonGestureConfig& config) {
+    if (config.primary_single == ButtonAction::kNone) config.primary_single = ButtonAction::kRecordToggle;
+    if (config.primary_double == ButtonAction::kNone) config.primary_double = ButtonAction::kCancelRestore;
+    if (config.primary_triple == ButtonAction::kNone) config.primary_triple = ButtonAction::kToggleMouseMode;
+    if (config.primary_long == ButtonAction::kNone) config.primary_long = ButtonAction::kWheelMode;
+}
+
 void LoadButtonGestures(const toml::table& table, ButtonGestureConfig& config) {
     const auto* gestures = table["button_gestures"].as_table();
     if (!gestures) return;
@@ -366,7 +375,11 @@ AppConfig AppConfig::Load() {
         }
         if (auto value = TomlString(table, "overlay_size")) config.overlay_size = OverlaySizeFromName(*value);
         LoadButtonGestures(table, config.button_gestures);
-    LoadTiltGestures(table, config.tilt_gestures);
+        const auto button_schema_version = table["button_schema_version"].value<std::int64_t>();
+        if (!button_schema_version || *button_schema_version < 2) {
+            MigrateLegacyButtonGestures(config.button_gestures);
+        }
+        LoadTiltGestures(table, config.tilt_gestures);
         if (auto value = TomlString(table, "output_target")) {
             config.default_output_profile.target = OutputTargetFromName(*value);
         }
@@ -471,6 +484,7 @@ void AppConfig::Save() const {
     output << "llm_api_key = \"" << TomlEscape(llm_api_key) << "\"\n";
     output << "llm_model = \"" << TomlEscape(llm_model) << "\"\n";
     output << "interaction_mode = \"" << InteractionModeName(interaction_mode) << "\"\n";
+    output << "button_schema_version = 2\n";
     output << "resource_id = \"" << TomlEscape(resource_id) << "\"\n";
     std::ostringstream hotwords;
     for (std::size_t i = 0; i < asr_hotwords.size(); ++i) {

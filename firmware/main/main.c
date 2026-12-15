@@ -1682,6 +1682,20 @@ static void handle_control_rpc(const char *json)
         ESP_LOGI(TAG, "wheel mode RPC %s", on ? "ON" : "OFF");
         send_rpc_result(has_id, id_num, cJSON_CreateObject());
         return;
+    } else if (strcmp(method, "audio.capture_toggle") == 0 && has_id) {
+        if (!s_audio_stream.active) {
+            send_rpc_error(has_id, id_num, "not_ready", "audio_in stream not active");
+        } else if (s_ota_updating) {
+            send_rpc_error(has_id, id_num, "busy", "ota is updating");
+        } else if (s_audio_stream.capturing) {
+            stop_audio_capture(false);
+            send_rpc_result(has_id, id_num, cJSON_CreateObject());
+        } else if (start_audio_capture()) {
+            send_rpc_result(has_id, id_num, cJSON_CreateObject());
+        } else {
+            send_rpc_error(has_id, id_num, "internal", "failed to start audio capture");
+        }
+        return;
     } else if (strcmp(method, "audio.volume") == 0 && has_id) {
         const cJSON *volj = cJSON_GetObjectItemCaseSensitive(params, "volume");
         const int vol = cJSON_IsNumber(volj) ? volj->valueint : -1;
@@ -2500,34 +2514,27 @@ static void handle_button_gesture(const app_event_t *event)
         return;
     }
 
-    /* Double-click the PRIMARY button to toggle the mouse-like focus mode.
-     * This is reserved (not user-configurable). */
-    if (event->gesture == BUTTON_GESTURE_TRIPLE && is_primary) {
-        s_mouse_mode = !s_mouse_mode;
-        if (s_mouse_mode) {
-            (void)voice_ble_request_game_interval();   /* 15 ms, latency 0 for mouse */
-        } else {
-            (void)voice_ble_request_slow_interval();    /* back to power-saving */
-        }
-        (void)voice_ble_send_event(s_mouse_mode ? "mouse.mode.on" : "mouse.mode.off",
-                                    now_timestamp_ms(), "{}");
-        ESP_LOGI(TAG, "mouse mode %s", s_mouse_mode ? "ON" : "OFF");
-        s_mouse_ui_cal_done = false;
-        s_mouse_last_active_us = esp_timer_get_time();
-        s_mouse_scroll_mode = false;
-        s_wheel_mode = false;
-        s_am_fast_cal = false;
-        s_am_wheel_accum = 0.0f;
-        ui_status_set_mouse_mode(s_mouse_mode);
-        ui_status_set_mouse_calibrating(s_mouse_mode);
-        (void)board_speaker_play_cue(s_mouse_mode ? 1 : 2);
-        note_activity();
-        return;
-    }
-
-    /* In mouse (focus-navigation) mode, remap buttons and suppress the normal
-     * recording/gesture behaviour. */
+    /* In mouse (focus-navigation) mode the buttons are a fixed system table.
+     * The only way out is primary triple; it stays firmware-owned because the
+     * mouse screen owns that context (the client sees no button.gesture in it). */
     if (s_mouse_mode) {
+        if (event->gesture == BUTTON_GESTURE_TRIPLE && is_primary) {
+            s_mouse_mode = false;
+            (void)voice_ble_request_slow_interval();
+            (void)voice_ble_send_event("mouse.mode.off", now_timestamp_ms(), "{}");
+            ESP_LOGI(TAG, "mouse mode OFF (triple)");
+            s_mouse_ui_cal_done = false;
+            s_mouse_last_active_us = esp_timer_get_time();
+            s_mouse_scroll_mode = false;
+            s_wheel_mode = false;
+            s_am_fast_cal = false;
+            s_am_wheel_accum = 0.0f;
+            ui_status_set_mouse_mode(false);
+            ui_status_set_mouse_calibrating(false);
+            (void)board_speaker_play_cue(2);
+            note_activity();
+            return;
+        }
         if (event->gesture == BUTTON_GESTURE_SINGLE && is_primary) {
             (void)voice_ble_send_event("mouse.confirm", now_timestamp_ms(), "{}");
         } else if (event->gesture == BUTTON_GESTURE_DOUBLE && is_primary) {
@@ -2555,49 +2562,17 @@ static void handle_button_gesture(const app_event_t *event)
         return;
     }
 
-    /* Normal mode: HOLD primary to enter wheel mode; release exits. Primary
-     * double-click is passed through to the host (cancel / restore last input). */
-    if (!s_mouse_mode && is_primary && event->gesture == BUTTON_GESTURE_LONG_START) {
-        if (!s_wheel_mode) {
-            s_wheel_mode = true;
-            s_wheel_next_us = 0;
-            s_am_wheel_accum = 0.0f;
-            s_am_pend_x = 0.0f;
-            s_am_pend_y = 0.0f;
-            am_reset();
-            s_am_fast_cal = true;
-            s_wheel_calibrated_logged = false;
-            s_wheel_tilt_zero_valid = false;
-            (void)s_imu->set_enabled(true, true, 100);
-            (void)board_speaker_play_cue(1);
-            ui_status_set_wheel_mode(true);
-            ui_status_set_wheel_tilt(0.0f);
-            ui_status_set_wheel_calibrating(true);
-            ESP_LOGI(TAG, "wheel mode ON (hold)");
-        }
-        note_activity();
-        return;
-    }
-    if (!s_mouse_mode && is_primary && event->gesture == BUTTON_GESTURE_LONG_UP) {
-        if (s_wheel_mode) {
-            s_wheel_mode = false;
-            s_am_fast_cal = false;
-            if (!s_imu_stream.active) (void)s_imu->set_enabled(false, false, 0);
-            (void)board_speaker_play_cue(2);
-            ui_status_set_wheel_calibrating(false);
-            ui_status_set_wheel_tilt(0.0f);
-            ui_status_set_wheel_mode(false);
-            ESP_LOGI(TAG, "wheel mode OFF (release)");
-        }
-        note_activity();
-        return;
-    }
-    if (s_wheel_mode) {
-        /* While wheel mode is held, ignore unrelated gestures. */
+    /* Wheel mode is entered/exited by the client ButtonRouter via wheel.mode
+     * RPC. While it is on, ignore unrelated gestures but let the long_up that
+     * ends the hold reach the host. */
+    if (s_wheel_mode && !(is_primary && event->gesture == BUTTON_GESTURE_LONG_UP)) {
         note_activity();
         return;
     }
 
+    /* Normal context: the firmware only reports the raw button.gesture.
+     * The client ButtonRouter is the single owner for normal actions
+     * (record_toggle, mouse mode, wheel mode, task switch, etc.). */
     cJSON *obj = cJSON_CreateObject();
     if (obj) {
         cJSON_AddStringToObject(obj, "button", s_buttons[idx].name);
@@ -2611,28 +2586,7 @@ static void handle_button_gesture(const app_event_t *event)
     }
     ESP_LOGI(TAG, "button gesture %s %s", s_buttons[idx].name, gname);
     note_activity();
-
-    const bool is_trigger = s_audio_stream.active && !s_ota_updating &&
-                            s_audio_stream.trigger_button_idx == (int)idx;
-    if (!is_trigger) {
-        return;
-    }
-    switch (event->gesture) {
-    case BUTTON_GESTURE_SINGLE:
-        /* Primary button only toggles recording on a single click: tap to start,
-         * tap again to stop. */
-        if (s_audio_stream.capturing) {
-            stop_audio_capture(false);
-        } else {
-            (void)start_audio_capture();
-        }
-        break;
-    default:
-        /* Long-press no longer drives the microphone (push-to-talk removed). */
-        break;
-    }
 }
-
 static void ble_connection_cb(bool connected)
 {
     if (!connected) {

@@ -7,6 +7,7 @@
 
 #include "log.h"
 #include "version.h"
+#include "../../shared/button_routing.h"
 
 #include <bcrypt.h>
 
@@ -875,17 +876,13 @@ void VoiceStickCoordinator::HandleButtonEvent(const std::string& device_id,
     if (!CanUseDeviceInput(device_id)) return;
     if (button == "primary") {
         // Press-type is detected in firmware; no client-side gesture timing.
+        // Capture start/stop is the record_toggle action and now goes through
+        // the single ButtonRouter (audio.capture_toggle RPC) on button.gesture.
         if (is_down) {
             if (HandleFrontButtonDuringPendingPaste(device_id)) return;
             if (session_state_ != SessionState::kReady && !active_capture_utterance_.contains(device_id)) {
                 RefreshDeviceUiState(device_id);
             }
-        }
-        const bool stops_capture = config_.interaction_mode == InteractionMode::kHoldToTalk
-                                       ? !is_down : is_down;
-        if (const auto capture = active_capture_utterance_.find(device_id);
-            stops_capture && capture != active_capture_utterance_.end()) {
-            HandleCaptureStop(capture->second, device_id, is_down ? "button_toggle" : "button_up", timestamp_ms);
         }
     } else if (button == "secondary") {
         // Secondary button gestures now arrive from firmware via on_button_gesture.
@@ -904,6 +901,10 @@ void VoiceStickCoordinator::HandleButtonGesture(const std::string& device_id,
         if (task_switch_active_) {
             if (input_injector_) input_injector_->TaskSwitchEnd();
             task_switch_active_ = false;
+        }
+        if (wheel_mode_active_) {
+            ble_->SetWheelMode(device_id, false);
+            wheel_mode_active_ = false;
         }
         return;
     }
@@ -926,41 +927,6 @@ void VoiceStickCoordinator::HandleButtonGesture(const std::string& device_id,
         g = ButtonGesture::kLongPress;
     } else {
         return;  // long_up and unknown gestures are ignored
-    }
-
-    if (*id == ButtonId::kPrimary) {
-        const bool pending = !pending_paste_state_.IsIdle();
-        if (*g == ButtonGesture::kSingleClick) {
-            if (pending) {
-                /* Short press on the confirmation = paste / send. */
-                suppress_reopen_until_ms_ = SteadyNowMs() + 700;
-                ConfirmPendingPaste();
-            }
-            return;  // otherwise the recording toggle is driven by firmware
-        }
-        if (*g == ButtonGesture::kDoubleClick &&
-            config_.button_gestures.primary_double == ButtonAction::kNone) {
-            if (pending) {
-                /* Double click on the confirmation = cancel (never send). */
-                suppress_reopen_until_ms_ = SteadyNowMs() + 700;
-                DismissPendingConfirmation();
-            } else {
-                // Idle: cancel current input / restore last input.
-                HandleSecondaryButtonClick(device_id);
-            }
-            return;
-        }
-        if (*g == ButtonGesture::kLongPress) {
-            if (pending) {
-                /* Long press on the confirmation = cancel (never send). */
-                suppress_reopen_until_ms_ = SteadyNowMs() + 700;
-                DismissPendingConfirmation();
-            } else {
-                // Idle: cancel current input / restore last input.
-                HandleSecondaryButtonClick(device_id);
-            }
-            return;
-        }
     }
 
     ButtonGestureEvent event;
@@ -1002,10 +968,13 @@ void VoiceStickCoordinator::PollButtonGestures(std::uint64_t now_ms) {
 
 void VoiceStickCoordinator::DispatchButtonGesture(const std::string& device_id,
                                                    const ButtonGestureEvent& event) {
-    const auto action = ButtonActionForGesture(config_.button_gestures, event.button, event.gesture);
+    const ButtonContext context = pending_paste_state_.IsIdle()
+                                      ? ButtonContext::kNormal
+                                      : ButtonContext::kConfirmation;
+    const auto action = ResolveButtonGesture(context, config_.button_gestures, event.button, event.gesture);
     if (action == ButtonAction::kNone) return;
-    LogCoordinatorLine("button gesture " + std::string(ButtonGestureName(event.gesture)) + " -> " +
-                       ButtonActionName(action));
+    LogCoordinatorLine("button route " + std::string(ButtonContextName(context)) + " " +
+                       std::string(ButtonGestureName(event.gesture)) + " -> " + ButtonActionName(action));
     ExecuteButtonAction(device_id, action, event.gesture);
 }
 
@@ -1043,6 +1012,26 @@ void VoiceStickCoordinator::ExecuteButtonAction(const std::string& device_id, Bu
     case ButtonAction::kTaskPrev:
         /* Always a bare Shift+Tab. */
         if (input_injector_) input_injector_->TaskSwitchStep(false);
+        break;
+    case ButtonAction::kRecordToggle:
+        ble_->ToggleAudioCapture(device_id);
+        break;
+    case ButtonAction::kConfirmPaste:
+        suppress_reopen_until_ms_ = SteadyNowMs() + 700;
+        ConfirmPendingPaste();
+        break;
+    case ButtonAction::kDismissConfirmation:
+        suppress_reopen_until_ms_ = SteadyNowMs() + 700;
+        DismissPendingConfirmation();
+        break;
+    case ButtonAction::kToggleMouseMode:
+        ble_->SetMouseMode(device_id, !mouse_mode_);
+        break;
+    case ButtonAction::kWheelMode:
+        if (gesture == ButtonGesture::kLongPress) {
+            wheel_mode_active_ = true;
+            ble_->SetWheelMode(device_id, true);
+        }
         break;
     case ButtonAction::kNone:
         break;

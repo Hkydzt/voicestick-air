@@ -87,14 +87,13 @@ short UI sound cues.
 | Gesture | Default action |
 | --- | --- |
 | primary single | Start / stop recording (click-to-talk) |
-| primary double | Cancel current recognition / restore last input (when `primary_double` is `none`) |
+| primary double | Cancel current recognition / restore last input |
 | primary long hold | Wheel mode (tilt to scroll, release to exit) |
 | primary triple | Toggle mouse mode |
 | secondary single | Focus / cycle to the next editable input field |
 | secondary long hold | Task switch (configurable) + side-held tilt gestures |
 
-Gesture actions can be remapped in **Settings → Button Gestures…** and are stored in
-`[button_gestures]` / `[tilt_gestures]` in `config.toml`.
+All eight normal-mode cells (primary/secondary × single/double/triple/long) can be remapped in **Settings → Button Gestures…** and are stored in `[button_gestures]`; `none` really means no action. Tilt mappings live in `[tilt_gestures]`.
 
 ## Settings (Windows client)
 

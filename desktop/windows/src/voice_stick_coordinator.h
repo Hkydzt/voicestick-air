@@ -100,6 +100,10 @@ public:
     virtual void SetMouseNet(const std::string& device_id, const std::string& ip, int port) {}
     virtual void PlayAudioCue(const std::string& device_id, int kind) {}
     virtual void SetAudioVolume(const std::string& device_id, int volume) {}
+    // ButtonRouter actions. Default no-ops keep simple test doubles working.
+    virtual void SetMouseMode(const std::string& device_id, bool on) {}
+    virtual void SetWheelMode(const std::string& device_id, bool on) {}
+    virtual void ToggleAudioCapture(const std::string& device_id) {}
     virtual std::vector<std::string> ConnectedReadyDeviceIds() const = 0;
     virtual void UpdateFirmware(ByteVector image,
                                 const std::string& device_id,
@@ -541,6 +545,7 @@ private:
     // while the audio stream is still closed and does not start a new recording.
     std::uint64_t suppress_reopen_until_ms_ = 0;
     bool task_switch_active_ = false;
+    bool wheel_mode_active_ = false;
     std::uint64_t tilt_suppress_until_ms_ = 0;
     std::uint64_t tilt_last_log_ms_ = 0;
     std::map<std::string, DeviceFirmwareInfo> firmware_info_by_device_id_;

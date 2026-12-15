@@ -384,6 +384,9 @@ constexpr ButtonAction kButtonActions[] = {
     ButtonAction::kSwitchTask,
     ButtonAction::kTaskNext,
     ButtonAction::kTaskPrev,
+    ButtonAction::kRecordToggle,
+    ButtonAction::kToggleMouseMode,
+    ButtonAction::kWheelMode,
 };
 
 int ComboIndexForAction(ButtonAction action) {
@@ -411,6 +414,9 @@ std::wstring ButtonActionLabel(ButtonAction action) {
     case ButtonAction::kSwitchTask: return L"切换后台任务 (Alt+Tab)";
     case ButtonAction::kTaskNext: return L"下一个 (Tab)";
     case ButtonAction::kTaskPrev: return L"上一个 (Shift+Tab)";
+    case ButtonAction::kRecordToggle: return L"开始 / 停止录音";
+    case ButtonAction::kToggleMouseMode: return L"鼠标模式切换";
+    case ButtonAction::kWheelMode: return L"滚轮模式（长按）";
     case ButtonAction::kNone:
     default: return L"无";
     }
@@ -1295,42 +1301,23 @@ void ButtonGestureDialog::BuildControls() {
     for (int index = 0; index < 4; ++index) {
         remember_label(CreateLeftLabel(hwnd_, row_labels[index], Dp(20), y + Dp(3), label_w,
                                        Dp(20), instance_));
-        auto make_fixed = [&](int x, const wchar_t* text) {
-            remember_label(CreateLeftLabel(hwnd_, text, x, y + Dp(6), combo_w, Dp(20), instance_));
-        };
         auto make_combo = [&](int x, UINT id) -> HWND {
             HWND c = remember(CreateCombo(hwnd_, x, y, combo_w, Dp(200), id, instance_));
             FillActionCombo(c);
             return c;
         };
-        if (index == 0) {
-            make_fixed(primary_x, L"开始 / 停止录音（固定）");
-            secondary_combos_[index] = make_combo(secondary_x, secondary_ids[index]);
-        } else if (index == 1) {
-            /* Primary double-click = left double-click while in mouse mode. */
-            make_fixed(primary_x, L"鼠标模式：左键双击（固定）");
-            secondary_combos_[index] = make_combo(secondary_x, secondary_ids[index]);
-        } else if (index == 2) {
-            /* Primary triple-click toggles the mouse-like focus mode. */
-            make_fixed(primary_x, L"鼠标模式切换（固定）");
-            make_fixed(secondary_x, L"暂不支持");
-        } else if (index == 3) {
-            make_fixed(primary_x, L"取消 / 恢复上次输入（固定）");
-            secondary_combos_[index] = make_combo(secondary_x, secondary_ids[index]);
-        } else {
-            primary_combos_[index] = make_combo(primary_x, primary_ids[index]);
-            secondary_combos_[index] = make_combo(secondary_x, secondary_ids[index]);
-        }
+        primary_combos_[index] = make_combo(primary_x, primary_ids[index]);
+        secondary_combos_[index] = make_combo(secondary_x, secondary_ids[index]);
         y += row_h;
     }
 
     y += Dp(6);
     remember_label(CreateLeftLabel(hwnd_,
-        L"注：主键单击/三击/长按固定（录音、鼠标模式切换、取消/恢复）；双击=鼠标左键双击（仅鼠标模式）；",
+        L"说明：普通模式按键映射每一格都是实际动作；无=无动作。",
         Dp(20), y, Dp(kClientWidth - 40), Dp(18), instance_));
     y += Dp(20);
     remember_label(CreateLeftLabel(hwnd_,
-        L"其余按钮手势（侧键单击/双击/长按）可在此设置；侧键三击暂不支持。",
+        L"鼠标/滚轮/确认窗口/Agent 提醒的按键表是系统固定，不在此矩阵内。",
         Dp(20), y, Dp(kClientWidth - 40), Dp(18), instance_));
     y += Dp(24);
 
@@ -1369,14 +1356,15 @@ void ButtonGestureDialog::BuildControls() {
 }
 
 void ButtonGestureDialog::LoadConfigIntoControls() {
-    /* Primary single/long are fixed (no combo). Only load the editable combos. */
-    if (primary_combos_[1]) {
-        SendMessageW(primary_combos_[1], CB_SETCURSEL,
-                     static_cast<WPARAM>(ComboIndexForAction(gestures_.primary_double)), 0);
-    }
-    if (primary_combos_[2]) {
-        SendMessageW(primary_combos_[2], CB_SETCURSEL,
-                     static_cast<WPARAM>(ComboIndexForAction(gestures_.primary_triple)), 0);
+    const ButtonAction primary_actions[] = {
+        gestures_.primary_single, gestures_.primary_double,
+        gestures_.primary_triple, gestures_.primary_long,
+    };
+    for (int index = 0; index < 4; ++index) {
+        if (primary_combos_[index]) {
+            SendMessageW(primary_combos_[index], CB_SETCURSEL,
+                         static_cast<WPARAM>(ComboIndexForAction(primary_actions[index])), 0);
+        }
     }
     const ButtonAction secondary_actions[] = {
         gestures_.secondary_single, gestures_.secondary_double,
@@ -1401,9 +1389,10 @@ void ButtonGestureDialog::LoadConfigIntoControls() {
 }
 
 void ButtonGestureDialog::SaveSettings() {
-    /* Primary single/long are firmware-fixed; leave them unchanged. */
+    if (primary_combos_[0]) gestures_.primary_single = ActionFromCombo(primary_combos_[0]);
     if (primary_combos_[1]) gestures_.primary_double = ActionFromCombo(primary_combos_[1]);
     if (primary_combos_[2]) gestures_.primary_triple = ActionFromCombo(primary_combos_[2]);
+    if (primary_combos_[3]) gestures_.primary_long = ActionFromCombo(primary_combos_[3]);
     if (secondary_combos_[0]) gestures_.secondary_single = ActionFromCombo(secondary_combos_[0]);
     if (secondary_combos_[1]) gestures_.secondary_double = ActionFromCombo(secondary_combos_[1]);
     if (secondary_combos_[2]) gestures_.secondary_triple = ActionFromCombo(secondary_combos_[2]);

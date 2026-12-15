@@ -50,7 +50,7 @@ python "$env:IDF_PATH\tools\idf.py" -B build-ui build        # StickS3
 - **音频采集任务栈**：加 WiFi 后内部最大连续块 <32KB，Opus 编码任务 32KB 栈必须放 PSRAM（`xTaskCreatePinnedToCoreWithCaps(..., MALLOC_CAP_SPIRAM)`，退出用 `vTaskDeleteWithCaps`）；否则 `ESP_ERR_NO_MEM` / 栈溢出重启。
 - **WiFi 省电限速**：默认 `WIFI_PS_MIN_MODEM` 把 OTA 下行压到 ~40KB/s；`wifi_manager_init` 里 `esp_wifi_set_ps(WIFI_PS_NONE)`。
 - **WiFi OTA 校验**：设备端不再做手动 PSA 流式 SHA（旧实现会误报 `sha_mismatch`），改由 `esp_ota_end` 校验整包镜像；`wifi_ota` 只保留大小/分区检查。
-- **按键按下类型判定在固件**：用 `espressif__button` 手势事件，经 BLE `button.gesture` 事件上报；主键单击=切换录音、长按=按住说话（本地麦克风由固件驱动），客户端只按事件执行动作。
+- **按键按下类型判定在固件**：用 `espressif__button` 手势事件，经 BLE `button.gesture` 原样上报（不直接做普通模式动作）；客户端 `ButtonRouter`（`desktop/shared/button_routing.h`）按 context 解析 `[button_gestures]` 表，`record_toggle` 经 `audio.capture_toggle` RPC 执行。
 - **电池**：M5PM1 只有电压+充电状态，无电流计；电量用静息 OCV + 充满锚定 + 非对称平滑，忙（录音/WiFi/OTA）时保持，硬件上限约 ±2~5%。
 - **开机音**：I2S DMA 缓冲要开大（如 8×1024 帧），否则启动时被 BLE/LVGL 抢占会断续（一卡一卡）。
 - **烧录通道**：WiFi OTA 要求设备已是修复后固件；旧固件请用「从本地固件文件更新…」（BLE）或 USB。

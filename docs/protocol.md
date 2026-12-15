@@ -817,6 +817,7 @@ forward/back tilt into wheel notches ("滚轮模式：倾斜滚动"). Releasing 
 | --- | --- | --- |
 | `audio.cue` | `{"kind":1..7}` (1 mouse-on, 2 mouse-off, 3 calibrated, 4 shake-ok, 5 shake-empty, 6 error, 7 polish-done) | `{}`; ignored while capture/audio pipeline is active |
 | `audio.volume` | `{"volume":0..100}` | `{}` |
+| `audio.capture_toggle` | `{}` | `{}` — toggle capture of the active `audio_in` stream (used by the `record_toggle` button route) |
 | `mouse.mode` | `{"on":true|false}` | `{}` (manual mode switch, mainly for tests) |
 | `wheel.mode` | `{"on":true|false}` | `{}` (normal-mode wheel mode, mainly for tests) |
 | `power.get_stats` | `{}` | `{"est_ma":int,"session_mah":number,"battery_percent":int,"state":string}` |
@@ -834,4 +835,3 @@ forward/back tilt into wheel notches ("滚轮模式：倾斜滚动"). Releasing 
 Each device has an independent output profile: **原文 / 润色 / 翻译**. The polish (refine)
 step is performed locally with a strict prompt and falls back to the raw transcript if the
 model output looks like a chat reply, so only the transcript is ever pasted.
-

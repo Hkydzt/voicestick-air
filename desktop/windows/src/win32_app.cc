@@ -443,6 +443,15 @@ int Win32App::Run() {
                 case ButtonAction::kNone:
                 case ButtonAction::kCancelRestore:
                 case ButtonAction::kRestoreLastInput:
+                case ButtonAction::kFocusNextInput:
+                case ButtonAction::kSwitchTask:
+                case ButtonAction::kTaskNext:
+                case ButtonAction::kTaskPrev:
+                case ButtonAction::kRecordToggle:
+                case ButtonAction::kConfirmPaste:
+                case ButtonAction::kDismissConfirmation:
+                case ButtonAction::kToggleMouseMode:
+                case ButtonAction::kWheelMode:
                     break;
                 }
             });

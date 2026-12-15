@@ -218,6 +218,9 @@ public:
     static std::string RpcMouseNet(std::uint32_t id, std::string_view ip, int port);
     static std::string RpcAudioCue(std::uint32_t id, int kind);
     static std::string RpcAudioVolume(std::uint32_t id, int volume);
+    static std::string RpcMouseMode(std::uint32_t id, bool on);
+    static std::string RpcWheelMode(std::uint32_t id, bool on);
+    static std::string RpcAudioCaptureToggle(std::uint32_t id);
     static std::string RpcNopWindow(std::uint32_t id, unsigned interval_ms, unsigned lease_ms);
     static std::string RpcDisplaySet(std::uint32_t id, std::string_view scene, std::string_view text, std::string_view output = {}, bool supports_breathe = false);
     static std::string RpcWifiStatus(std::uint32_t id);

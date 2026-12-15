@@ -521,6 +521,21 @@ std::string BleProtocol::RpcAudioCue(std::uint32_t id, int kind) {
            ",\"method\":\"audio.cue\",\"params\":{\"kind\":" + std::to_string(kind) + "}}";
 }
 
+std::string BleProtocol::RpcMouseMode(std::uint32_t id, bool on) {
+    return "{\"id\":" + std::to_string(id) +
+           ",\"method\":\"mouse.mode\",\"params\":{\"on\":" + (on ? "true" : "false") + "}}";
+}
+
+std::string BleProtocol::RpcWheelMode(std::uint32_t id, bool on) {
+    return "{\"id\":" + std::to_string(id) +
+           ",\"method\":\"wheel.mode\",\"params\":{\"on\":" + (on ? "true" : "false") + "}}";
+}
+
+std::string BleProtocol::RpcAudioCaptureToggle(std::uint32_t id) {
+    return "{\"id\":" + std::to_string(id) +
+           ",\"method\":\"audio.capture_toggle\",\"params\":{}}";
+}
+
 std::string BleProtocol::RpcMouseNet(std::uint32_t id, std::string_view ip, int port) {
     return "{\"id\":" + std::to_string(id) +
            ",\"method\":\"mouse.net\",\"params\":{\"ip\":\"" + std::string(ip) +

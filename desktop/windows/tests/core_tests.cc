@@ -89,6 +89,15 @@ public:
     void StopAudioIn(const std::string& device_id) override {
         stopped_audio_in.push_back(device_id);
     }
+    void SetMouseMode(const std::string& device_id, bool on) override {
+        mouse_modes.emplace_back(device_id, on);
+    }
+    void SetWheelMode(const std::string& device_id, bool on) override {
+        wheel_modes.emplace_back(device_id, on);
+    }
+    void ToggleAudioCapture(const std::string& device_id) override {
+        capture_toggles.push_back(device_id);
+    }
     void StartImu(const std::string& device_id,
                   const std::string& axes,
                   int rate_hz,
@@ -119,6 +128,9 @@ public:
     std::vector<SentDisplay> sent_displays;
     std::vector<std::pair<std::string, InteractionMode>> started_audio_in;
     std::vector<std::string> stopped_audio_in;
+    std::vector<std::pair<std::string, bool>> mouse_modes;
+    std::vector<std::pair<std::string, bool>> wheel_modes;
+    std::vector<std::string> capture_toggles;
     std::vector<std::string> started_imu;
     std::vector<std::string> stopped_imu;
 };
@@ -707,10 +719,10 @@ void TestAppConfig() {
     assert(OverlaySizeScalePercent(OverlaySize::kSmall) == 85);
     assert(OverlaySizeScalePercent(OverlaySize::kLarge) == 125);
     assert(OverlaySizeScalePercent(OverlaySize::kExtraLarge) == 150);
-    assert(cloud.button_gestures.secondary_single == ButtonAction::kCancelRestore);
-    assert(cloud.button_gestures.primary_single == ButtonAction::kNone);
+    assert(cloud.button_gestures.secondary_single == ButtonAction::kFocusNextInput);
+    assert(cloud.button_gestures.primary_single == ButtonAction::kRecordToggle);
     assert(ButtonActionForGesture(cloud.button_gestures, ButtonId::kSecondary,
-                                  ButtonGesture::kSingleClick) == ButtonAction::kCancelRestore);
+                                  ButtonGesture::kSingleClick) == ButtonAction::kFocusNextInput);
     cache.default_output_profile.target = OutputTarget::kSubtitle;
     cache.default_output_profile.transform = TextTransform::kOriginal;
     cache.device_output_profiles["5A74"] = OutputProfile{
@@ -929,7 +941,7 @@ void TestCoordinatorRecoversWhenAudioEndIsMissing() {
         ble_ptr->on_audio_frame("5A74", AudioDataFrame(1, 1, 1600));
         assert(asr_ptr->started);
         assert(!asr_ptr->last_chunk_was_final);
-        ble_ptr->on_button_event("5A74", "primary", mode == InteractionMode::kClickToTalk, 1700);
+        ble_ptr->on_audio_frame("5A74", EmptyEndFrame(1, 2, 1700));
         assert(ui.statuses.back() == "处理中");
 
         for (int attempt = 0; attempt < 40 && !asr_ptr->last_chunk_was_final; ++attempt) {
@@ -962,20 +974,22 @@ void TestCoordinatorRecoversWhenAudioEndIsMissing() {
 }
 
 void TestCoordinatorSecondaryCancelsFinalizing() {
+    auto config = AppConfig::Defaults();
+    config.button_gestures.primary_long = ButtonAction::kCancelRestore;
     auto ble = std::make_unique<FakeBleCentral>();
     auto* ble_ptr = ble.get();
     auto asr = std::make_unique<FakeAsrClient>();
     auto* asr_ptr = asr.get();
     FakeUi ui;
     FakeInputInjector input;
-    VoiceStickCoordinator coordinator(AppConfig::Defaults(), std::move(ble), std::move(asr), &ui, &input);
+    VoiceStickCoordinator coordinator(config, std::move(ble), std::move(asr), &ui, &input);
     coordinator.Start();
 
     ble_ptr->on_audio_frame("5A74", AudioStartFrame(1, 0));
     ble_ptr->on_audio_frame("5A74", AudioDataFrame(1, 1));
     ble_ptr->on_audio_frame("5A74", EmptyEndFrame(1, 2, 600));
 
-    // Side button is repurposed; the primary long-press now cancels.
+    // Schema v2: primary long follows the configured action (here cancel).
     ble_ptr->on_button_gesture("5A74", "primary", "long_start");
 
     assert(asr_ptr->cancelled);
@@ -1017,12 +1031,37 @@ void TestCoordinatorPrimaryLongPressOnlyInClickMode() {
         };
         coordinator.Start();
 
-        // Primary long is reserved for push-to-talk in firmware, so it must not
-        // trigger a configurable action regardless of interaction mode.
+        // Schema v2: the configured primary-long action is the single source
+        // of truth in every interaction mode.
         ble_ptr->on_button_gesture("5A74", "primary", "long_start");
-        assert(actions.empty());
+        assert(actions == std::vector<ButtonAction>{ButtonAction::kOpenSettings});
         ble_ptr->on_button_gesture("5A74", "primary", "long_up");
     }
+}
+
+void TestCoordinatorButtonRouterActions() {
+    auto config = AppConfig::Defaults();
+    auto ble = std::make_unique<FakeBleCentral>();
+    auto* ble_ptr = ble.get();
+    FakeUi ui;
+    FakeInputInjector input;
+    VoiceStickCoordinator coordinator(config, std::move(ble), std::make_unique<FakeAsrClient>(), &ui, &input);
+    coordinator.Start();
+
+    ble_ptr->on_button_gesture("5A74", "primary", "single");
+    assert(ble_ptr->capture_toggles.size() == 1);
+    ble_ptr->on_button_gesture("5A74", "primary", "triple");
+    assert(ble_ptr->mouse_modes.size() == 1 && ble_ptr->mouse_modes.back().second);
+    ble_ptr->on_button_gesture("5A74", "primary", "long_start");
+    assert(ble_ptr->wheel_modes.size() == 1 && ble_ptr->wheel_modes.back().second);
+    ble_ptr->on_button_gesture("5A74", "primary", "long_up");
+    assert(ble_ptr->wheel_modes.size() == 2 && !ble_ptr->wheel_modes.back().second);
+
+    config.button_gestures.primary_double = ButtonAction::kNone;
+    std::vector<ButtonAction> actions;
+    coordinator.on_button_gesture_action = [&actions](ButtonAction a, const std::string&) { actions.push_back(a); };
+    ble_ptr->on_button_gesture("5A74", "primary", "double");
+    assert(actions.empty());  // none really means none (no hidden cancel/restore branch)
 }
 
 void TestCoordinatorAcceptsAudioFramesUntilEnd() {
@@ -1068,8 +1107,7 @@ void TestCoordinatorPreservesRecordingAcrossDeviceDisconnect() {
         ble_ptr->on_audio_frame("5A74", AudioStartFrame(1, 0, 1000));
         ble_ptr->on_audio_frame("5A74", AudioDataFrame(1, 1, 1060));
         if (phase == Phase::kWaitingForEnd) {
-            ble_ptr->on_button_event("5A74", "primary", false, 1600);
-            assert(!asr_ptr->started);
+            ble_ptr->on_audio_frame("5A74", EmptyEndFrame(1, 2, 1600));
         } else {
             ble_ptr->on_audio_frame("5A74", AudioDataFrame(1, 2, 1540));
             assert(asr_ptr->started);
@@ -1547,6 +1585,7 @@ int main() {
     TestCoordinatorSecondaryCancelsFinalizing();
     TestCoordinatorSecondaryDoubleClickAction();
     TestCoordinatorPrimaryLongPressOnlyInClickMode();
+    TestCoordinatorButtonRouterActions();
     TestCoordinatorAcceptsAudioFramesUntilEnd();
     TestCoordinatorPreservesRecordingAcrossDeviceDisconnect();
     TestRapidTapControlQueue();

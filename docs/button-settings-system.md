@@ -1,5 +1,7 @@
 # 按键设置系统化方案
 
+> 实施状态（2026-12-15）：已实施客户端主干 —— `ButtonContext`（normal / confirmation）、`ResolveButtonGesture()` 单一解析、schema v2 迁移、完整 2×4 按键矩阵 UI、固件原始手势上报 + `mouse.mode` / `wheel.mode` / `audio.capture_toggle` RPC action。鼠标/滚轮/Agent 提醒属于系统固定语境，仍由固件侧只读表实现。
+
 ## 1. 现状：三层规则各说各的
 
 | 层 | 现在的行为 | 问题 |
@@ -120,3 +122,12 @@ back = none
 - 全量单测覆盖 2 buttons × 4 gestures × 6 contexts。
 
 （调研依据：firmware/main/main.c 的 handle_button_gesture()/init_buttons()，desktop/windows/src/voice_stick_coordinator.cc 的 HandleButtonGesture()/HandleButtonEvent()，desktop/shared/button_gesture_detector.h，desktop/windows-winui/VoiceStick.Settings/GestureSettings.cs）
+
+## 6. 实施落点（2026-12-15）
+
+- `desktop/shared/button_routing.h`：`ButtonContext::kNormal / kConfirmation` + `ResolveButtonGesture()`。
+- `desktop/shared/button_gesture_detector.h`：新 action（record_toggle / confirm_paste / dismiss_confirmation / toggle_mouse_mode / wheel_mode）与 v2 默认表；`none` 不再有隐藏语义。
+- `voice_stick_coordinator.cc::DispatchButtonGesture()`：唯一路由入口，confirmation 上下文固定，normal 读 `button_gestures`。
+- `app_config.cc`：`button_schema_version = 2`，旧 `primary_*=none` 一次迁移。
+- `GestureEditorContent.cs` + 旧 Win32 ButtonGestureDialog：完整 2×4 矩阵，8 格都可改。
+- 固件 `handle_button_gesture`：普通模式只发原始 `button.gesture`，三击/长按/单击的语义均回到客户端；新增 `audio.capture_toggle` RPC。
