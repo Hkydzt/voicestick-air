@@ -126,19 +126,35 @@ std::string EncodeUtf8(std::uint32_t cp) {
     return o;
 }
 
-/* Suggest hotwords from the recorded transcription history: count frequent
- * Latin/acronym tokens and frequent CJK 2-4 char n-grams, then append the top
- * ones not already present. Heuristic, meant to be reviewed by the user. */
+/* Suggest hotwords from the recorded transcription history.
+ * CJK candidates are 2-4 character n-grams; longer overlapping candidates win
+ * (count*length score), so "人工智能" does not also add "人工/工智/智能".
+ * Existing and candidate duplicates are compared case-insensitively. */
 void SuggestHotwordsFromHistory(HWND edit) {
     const auto existing = ParseHotwordList(Utf8(GetWindowText(edit)));
     auto lower = [](std::string s) {
         for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
         return s;
     };
-    std::set<std::string> ex_lower;
-    for (const auto& e : existing) ex_lower.insert(lower(e));
+    std::set<std::string> existing_lower;
+    for (const auto& e : existing) existing_lower.insert(lower(e));
 
-    std::unordered_map<std::string, int> cnt;
+    struct HotwordCandidate {
+        std::string text;
+        std::string key;
+        int count = 0;
+        int length = 0;
+    };
+    std::unordered_map<std::string, HotwordCandidate> counts;
+    auto add_candidate = [&](const std::string& text, int n) {
+        const auto key = lower(text);
+        auto& candidate = counts[key];
+        if (candidate.text.empty()) candidate.text = text;
+        candidate.key = key;
+        candidate.count += n;
+        candidate.length = static_cast<int>(text.size());
+    };
+
     std::ifstream in(AppConfig::ConfigDirectory() / L"history.tsv", std::ios::binary);
     std::string line;
     while (std::getline(in, line)) {
@@ -154,7 +170,7 @@ void SuggestHotwordsFromHistory(HWND edit) {
                 for (std::size_t i = 0; i + n <= run.size(); ++i) {
                     std::string g;
                     for (std::size_t k = 0; k < n; ++k) g += EncodeUtf8(run[i + k]);
-                    cnt[g]++;
+                    add_candidate(g, 1);
                 }
             }
             run.clear();
@@ -172,7 +188,7 @@ void SuggestHotwordsFromHistory(HWND edit) {
                     tok += static_cast<char>(cps[j]);
                     ++j;
                 }
-                if (tok.size() >= 3) cnt[tok]++;
+                if (tok.size() >= 3) add_candidate(tok, 1);
                 i = j;
                 continue;
             }
@@ -185,25 +201,55 @@ void SuggestHotwordsFromHistory(HWND edit) {
         "the", "and", "for", "you", "that", "with", "this", "are", "was", "have", "not",
         "but", "they", "his", "her", "its", "our", "your", "all", "can", "get", "use",
         "etc", "has", "had", "will", "would", "there", "from", "what", "when", "which",
-        "how", "about", "com", "www", "http", "https"};
-    std::vector<std::pair<int, std::string>> ranked;
-    for (const auto& [k, v] : cnt) {
-        const std::string lk = lower(k);
-        if (stop.count(lk) || ex_lower.count(lk) || v < 3) continue;
-        ranked.emplace_back(v, k);
+        "how", "about", "com", "www", "http", "https",
+        "这个", "那个", "然后", "就是", "因为", "所以", "可以", "没有", "一个", "什么",
+        "怎么", "这样", "那样", "时候", "不是", "还是", "或者", "如果", "但是", "现在",
+        "今天", "明天", "关于", "进行", "需要", "可能", "真的", "其实", "当然", "已经",
+        "比较", "我们", "你们", "他们", "她们", "它们", "自己", "大家", "这里", "那里",
+        "这些", "哪些"
+    };
+    std::vector<HotwordCandidate> ranked;
+    for (const auto& [key, candidate] : counts) {
+        if (candidate.count < 3 || stop.count(key)) continue;
+        bool overlaps_existing = false;
+        for (const auto& ex : existing_lower) {
+            if (ex.find(key) != std::string::npos || key.find(ex) != std::string::npos) {
+                overlaps_existing = true;
+                break;
+            }
+        }
+        if (!overlaps_existing) ranked.push_back(candidate);
     }
-    std::sort(ranked.begin(), ranked.end(),
-              [](const auto& a, const auto& b) { return a.first > b.first; });
-    if (ranked.empty()) {
+    std::sort(ranked.begin(), ranked.end(), [](const auto& a, const auto& b) {
+        const long long sa = static_cast<long long>(a.count) * a.length;
+        const long long sb = static_cast<long long>(b.count) * b.length;
+        if (sa != sb) return sa > sb;
+        if (a.count != b.count) return a.count > b.count;
+        if (a.length != b.length) return a.length > b.length;
+        return a.text < b.text;
+    });
+    std::vector<HotwordCandidate> chosen;
+    for (const auto& candidate : ranked) {
+        bool overlaps_chosen = false;
+        for (const auto& selected : chosen) {
+            if (selected.key.find(candidate.key) != std::string::npos ||
+                candidate.key.find(selected.key) != std::string::npos) {
+                overlaps_chosen = true;
+                break;
+            }
+        }
+        if (!overlaps_chosen) chosen.push_back(candidate);
+    }
+    if (chosen.empty()) {
         MessageBoxW(edit, L"历史记录里还没有足够的高频词。多录几句再试。", L"从历史生成热词",
                     MB_OK | MB_ICONINFORMATION);
         return;
     }
     std::string add;
     int n = 0;
-    for (std::size_t i = 0; i < ranked.size() && n < 20; ++i) {
+    for (std::size_t i = 0; i < chosen.size() && n < 20; ++i) {
         if (!add.empty()) add += ", ";
-        add += ranked[i].second;
+        add += chosen[i].text;
         ++n;
     }
     const std::string cur = Utf8(GetWindowText(edit));

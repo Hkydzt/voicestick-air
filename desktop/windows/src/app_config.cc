@@ -13,6 +13,7 @@
 #include <fstream>
 #include <functional>
 #include <optional>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 
@@ -833,12 +834,17 @@ std::vector<std::string> ParseDeviceIdList(std::string_view text) {
 
 std::vector<std::string> ParseHotwordList(std::string_view text) {
     std::vector<std::string> hotwords;
+    std::set<std::string> seen_lower;
+    auto lower = [](std::string s) {
+        for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return s;
+    };
     std::size_t start = 0;
     while (start <= text.size()) {
         auto end = text.find_first_of(",\r\n\t ", start);
         const auto part = text.substr(start, end == std::string_view::npos ? text.size() - start : end - start);
         auto hotword = Trim(std::string(part));
-        if (!hotword.empty() && std::find(hotwords.begin(), hotwords.end(), hotword) == hotwords.end()) {
+        if (!hotword.empty() && seen_lower.insert(lower(hotword)).second) {
             hotwords.push_back(std::move(hotword));
         }
         if (end == std::string_view::npos) break;
