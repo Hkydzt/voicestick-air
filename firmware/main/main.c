@@ -2239,14 +2239,14 @@ static void handle_tilt_sample(float h, float v, int64_t now_us)
     const float mv = v < 0.0f ? -v : v;
     const float angle = tilt_angle_deg(h, v);
     const int new_dir = (mh >= mv) ? (h >= 0.0f ? 1 : 0) : (v >= 0.0f ? 2 : 3);
-    static const float kBounds[3] = {30.0f, 60.0f, 90.0f};
+    static const float kBounds[3] = {27.0f, 54.0f, 81.0f}; /* 10% more sensitive than 30/60/90 */
     while (stage < 3 && angle >= kBounds[stage]) {
         if (stage == 0) dir = new_dir;
         ++stage;
         tilt_emit_direction(dir);
     }
-    /* On the way back: 90->60 returns to stage 2, 60->30 to stage 1,
-     * 30->0 to neutral. 2 degrees of hysteresis on the first two boundaries. */
+    /* On the way back: 81->54 returns to stage 2, 54->27 to stage 1,
+     * 27->0 to neutral. 2 degrees of hysteresis on the first two boundaries. */
     while (stage > 0) {
         const float lower = (stage >= 2) ? kBounds[stage - 2] : 5.0f;
         const float hysteresis = (stage >= 2) ? 2.0f : 0.0f;
