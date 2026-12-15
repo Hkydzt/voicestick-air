@@ -25,12 +25,12 @@ namespace voicestick {
 
 namespace {
 
-/* Firmware Signal-Instrument tokens, mirrored for the Windows client. */
-constexpr COLORREF kUiBgColor = RGB(10, 13, 12);       /* #0a0d0c */
-constexpr COLORREF kUiPanelColor = RGB(16, 21, 16);    /* #101510 */
-constexpr COLORREF kUiTextColor = RGB(239, 245, 230);  /* #eff5e6 */
-constexpr COLORREF kUiMutedColor = RGB(127, 138, 117); /* #7f8a75 */
-constexpr COLORREF kUiGreenColor = RGB(211, 255, 112); /* #d3ff70 */
+/* Fluent 2 Light tokens for the Windows client. */
+constexpr COLORREF kUiBgColor = RGB(246, 248, 250);     /* #F6F8FA page */
+constexpr COLORREF kUiPanelColor = RGB(255, 255, 255);  /* #FFFFFF fields */
+constexpr COLORREF kUiTextColor = RGB(27, 31, 36);      /* #1B1F24 body */
+constexpr COLORREF kUiMutedColor = RGB(87, 96, 106);    /* #57606A secondary */
+constexpr COLORREF kUiAccentColor = RGB(15, 108, 189);  /* #0F6CBD Windows blue */
 
 HBRUSH UiBrush(COLORREF color) {
     static HBRUSH bg = CreateSolidBrush(kUiBgColor);
@@ -48,7 +48,7 @@ INT_PTR HandleClientThemeCtlColor(UINT message, WPARAM w_param, LPARAM l_param) 
     auto control = reinterpret_cast<HWND>(l_param);
     SetBkMode(dc, TRANSPARENT);
     if (message == WM_CTLCOLORSTATIC) {
-        SetTextColor(dc, IsGroupBoxWindow(control) ? kUiGreenColor : kUiTextColor);
+        SetTextColor(dc, IsGroupBoxWindow(control) ? kUiAccentColor : kUiTextColor);
         SetBkColor(dc, kUiBgColor);
         return reinterpret_cast<INT_PTR>(UiBrush(kUiBgColor));
     }
@@ -79,8 +79,8 @@ void ApplyDarkTitleBar(HWND hwnd) {
     using SetDarkFn = HRESULT(WINAPI*)(HWND, DWORD, LPCVOID, DWORD);
     auto set_dark = reinterpret_cast<SetDarkFn>(GetProcAddress(module, "DwmSetWindowAttribute"));
     if (!set_dark) return;
-    BOOL dark = TRUE;
-    set_dark(hwnd, 20, &dark, sizeof(dark)); /* DWMWA_USE_IMMERSIVE_DARK_MODE */
+    BOOL dark = FALSE;
+    set_dark(hwnd, 20, &dark, sizeof(dark)); /* Fluent light title bar */
     set_dark(hwnd, 19, &dark, sizeof(dark)); /* older Windows 10 */
 }
 
