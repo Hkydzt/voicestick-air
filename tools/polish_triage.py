@@ -89,8 +89,9 @@ def read_rows(path: Path):
         with path.open("r", encoding="utf-8-sig") as f:
             data = json.load(f)
         return data.get("data", data) if isinstance(data, dict) else data
+    delimiter = "\t" if suffix == ".tsv" else ","
     with path.open("r", encoding="utf-8-sig", newline="") as f:
-        return list(csv.DictReader(f))
+        return list(csv.DictReader(f, delimiter=delimiter))
 
 
 def write_rows(path: Path, rows):
@@ -99,8 +100,9 @@ def write_rows(path: Path, rows):
             for row in rows:
                 f.write(json.dumps(row, ensure_ascii=False) + "\n")
     else:
+        delimiter = "\t" if path.suffix.lower() == ".tsv" else ","
         with path.open("w", encoding="utf-8-sig", newline="") as f:
-            w = csv.DictWriter(f, fieldnames=list(rows[0].keys()) if rows else [])
+            w = csv.DictWriter(f, fieldnames=list(rows[0].keys()) if rows else [], delimiter=delimiter)
             w.writeheader()
             w.writerows(rows)
 

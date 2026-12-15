@@ -1708,6 +1708,19 @@ static void AppendHistoryLine(const std::string& device_id, const std::string& t
 
 static std::string RefineLocally(const std::string& in);
 
+enum class PolishDecisionLevel { kNone, kLight, kStandard };
+struct PolishDecision {
+    PolishDecisionLevel level = PolishDecisionLevel::kNone;
+    int score = 0;
+    double confidence = 0.0;
+    std::string tags;
+};
+static PolishDecision ClassifyPolishText(const std::string& text);
+static const char* PolishDecisionLevelName(PolishDecisionLevel level);
+static void AppendPolishDecisionLog(const std::string& device_id, const std::string& text,
+                                    const PolishDecision& decision, const char* mode,
+                                    const char* applied);
+
 void VoiceStickCoordinator::FinishWithFinalText(const AsrFinalResult& final_result) {
     if (pasted_final_text_) return;
     pasted_final_text_ = true;
@@ -1737,14 +1750,44 @@ void VoiceStickCoordinator::FinishWithFinalText(const AsrFinalResult& final_resu
         SendUiStateForActiveDevice("thinking", text);
     }
     if (profile.transform != TextTransform::kOriginal) {
-        if (profile.transform == TextTransform::kRefine && config_.polish_level == PolishLevel::kLight) {
-            std::string polished = RefineLocally(text);
-            if (polished.empty()) polished = text;
-            RememberInput(polished);
-            if (active_device_id_.has_value()) ble_->PlayAudioCue(*active_device_id_, 7);
-            LogCoordinatorLine("polish level=light");
-            EnterPendingConfirmation(polished, "text_transform_final");
-            return;
+        if (profile.transform == TextTransform::kRefine) {
+            PolishDecision decision;
+            const char* policy = "manual";
+            if (config_.polish_mode == PolishMode::kAuto) {
+                decision = ClassifyPolishText(text);
+                policy = "auto";
+                LogCoordinatorLine("polish route=" + std::string(PolishDecisionLevelName(decision.level)) +
+                                   " score=" + std::to_string(decision.score) +
+                                   " tags=" + decision.tags);
+                if (decision.level == PolishDecisionLevel::kNone) {
+                    AppendPolishDecisionLog(active_device_id_.value_or(""), text, decision, policy, "none");
+                    RememberInput(text);
+                    EnterPendingConfirmation(text, "asr_final");
+                    return;
+                }
+                if (decision.level == PolishDecisionLevel::kLight) {
+                    AppendPolishDecisionLog(active_device_id_.value_or(""), text, decision, policy, "light");
+                    std::string polished = RefineLocally(text);
+                    if (polished.empty()) polished = text;
+                    RememberInput(polished);
+                    if (active_device_id_.has_value()) ble_->PlayAudioCue(*active_device_id_, 7);
+                    EnterPendingConfirmation(polished, "text_transform_final");
+                    return;
+                }
+                AppendPolishDecisionLog(active_device_id_.value_or(""), text, decision, policy, "standard");
+            } else if (config_.polish_level == PolishLevel::kLight) {
+                decision.level = PolishDecisionLevel::kLight;
+                decision.confidence = 1.0;
+                decision.tags = "manual:light";
+                AppendPolishDecisionLog(active_device_id_.value_or(""), text, decision, policy, "light");
+                std::string polished = RefineLocally(text);
+                if (polished.empty()) polished = text;
+                RememberInput(polished);
+                if (active_device_id_.has_value()) ble_->PlayAudioCue(*active_device_id_, 7);
+                LogCoordinatorLine("polish level=light");
+                EnterPendingConfirmation(polished, "text_transform_final");
+                return;
+            }
         }
         if (profile.transform == TextTransform::kRefine) ui_->ShowPartial(text, active_device_id_);
         ui_->SetStatus(profile.transform == TextTransform::kRefine ? "润色中" : "翻译中");
@@ -2024,6 +2067,118 @@ static std::string RefineLocally(const std::string& in) {
     return first == std::string::npos ? std::string() : r.substr(first, last - first + 1);
 }
 
+
+static const char* PolishDecisionLevelName(PolishDecisionLevel level) {
+    switch (level) {
+    case PolishDecisionLevel::kNone: return "none";
+    case PolishDecisionLevel::kLight: return "light";
+    case PolishDecisionLevel::kStandard: return "standard";
+    }
+    return "standard";
+}
+
+static PolishDecision ClassifyPolishText(const std::string& text) {
+    PolishDecision d;
+    const auto cp = DecodeCp(text);
+    int filler = 0;
+    int sentence_breaks = 0;
+    int clause_breaks = 0;
+    for (std::size_t i = 0; i < cp.size(); ++i) {
+        const std::uint32_t c = cp[i];
+        if (c == 0x55EF || c == 0x5443) ++filler; /* 嗯 呃 */
+        if (c == 0x5C31 && i + 2 < cp.size() && cp[i + 1] == 0x662F && cp[i + 2] == 0x8BF4) {
+            ++filler; /* 就是说 */
+            i += 2;
+            continue;
+        }
+        if (c == 0x3002 || c == 0xFF01 || c == 0xFF1F || c == '!' || c == '?') ++sentence_breaks;
+        if (c == 0xFF0C || c == 0x3001 || c == 0xFF1B || c == 0xFF1A || c == ',' || c == ';' || c == ':') ++clause_breaks;
+    }
+    bool repeat = false;
+    for (std::size_t i = 0; i < cp.size() && !repeat; ++i) {
+        for (std::size_t p = 1; p <= 8 && i + 2 * p <= cp.size(); ++p) {
+            if (std::equal(cp.begin() + i, cp.begin() + i + p, cp.begin() + i + p)) {
+                repeat = true;
+                break;
+            }
+        }
+    }
+    const bool self_correct = text.find("我是说") != std::string::npos ||
+                              text.find("不对") != std::string::npos ||
+                              text.find("说错了") != std::string::npos ||
+                              text.find("重新说") != std::string::npos ||
+                              text.find("更正") != std::string::npos;
+    const bool terminal_ok = !cp.empty() && (cp.back() == 0x3002 || cp.back() == 0xFF01 ||
+                                               cp.back() == 0xFF1F || cp.back() == '!' ||
+                                               cp.back() == '?');
+    const bool punct_missing = !cp.empty() && !terminal_ok;
+
+    std::string tags;
+    auto add_tag = [&tags](const char* tag) {
+        if (!tags.empty()) tags += ';';
+        tags += tag;
+    };
+    if (filler > 0) add_tag("FILLER");
+    if (repeat) add_tag("REPEAT");
+    if (self_correct) add_tag("SELF_CORRECT");
+    if (punct_missing) add_tag("PUNCT");
+    if (sentence_breaks >= 2 || clause_breaks >= 3) add_tag("STRUCTURE");
+
+    int score = 0;
+    if (filler > 0) score += std::min(30, 10 + filler * 10);
+    if (repeat) score += 40;
+    if (self_correct) score += 45;
+    if (punct_missing) score += 15;
+    if (sentence_breaks >= 2 || clause_breaks >= 3) score += 20;
+
+    d.score = score;
+    d.tags = tags;
+    if (score == 0) {
+        d.level = PolishDecisionLevel::kNone;
+        d.confidence = 0.85;
+    } else if (score < 60) {
+        d.level = PolishDecisionLevel::kLight;
+        d.confidence = 0.70;
+    } else {
+        d.level = PolishDecisionLevel::kStandard;
+        d.confidence = 0.80;
+    }
+    return d;
+}
+
+static std::string SanitizeTsv(std::string s) {
+    for (char& c : s) {
+        if (c == '\t' || c == '\r' || c == '\n') c = ' ';
+    }
+    return s;
+}
+
+static void AppendPolishDecisionLog(const std::string& device_id, const std::string& text,
+                                    const PolishDecision& decision, const char* mode,
+                                    const char* applied) {
+    try {
+        std::error_code ec;
+        const auto dir = AppConfig::ConfigDirectory();
+        std::filesystem::create_directories(dir, ec);
+        const auto path = dir / L"polish_decisions.tsv";
+        const bool exists = std::filesystem::exists(path, ec);
+        std::ofstream out(path, std::ios::app | std::ios::binary);
+        if (!out) return;
+        if (!exists) {
+            out << "time\tdevice\tmode\tcandidate_level\tscore\tconfidence\ttags\tapplied\ttext\thuman_label\tnotes\n";
+        }
+        std::time_t t = std::time(nullptr);
+        std::tm tmv{};
+        localtime_s(&tmv, &t);
+        char ts[32] = {0};
+        std::strftime(ts, sizeof(ts), "%Y-%m-%d %H:%M:%S", &tmv);
+        out << ts << '\t' << SanitizeTsv(device_id) << '\t' << mode << '\t'
+            << PolishDecisionLevelName(decision.level) << '\t' << decision.score << '\t'
+            << decision.confidence << '\t' << SanitizeTsv(decision.tags) << '\t'
+            << applied << '\t' << SanitizeTsv(text) << '\t' << '\t' << '\n';
+    } catch (...) {
+    }
+}
 
 static bool RefineResultSuspicious(const std::string& out, const std::string& src) {
     if (out.empty()) return true;

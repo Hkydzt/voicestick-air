@@ -240,6 +240,7 @@ void ApplyConfigValue(AppConfig& config, const std::string& key, const std::stri
     if (key == "mouse_use_wifi") config.mouse_use_wifi = BoolValue(value, config.mouse_use_wifi);
     if (key == "refine_language" && !value.empty()) config.refine_language = value;
     if (key == "polish_level") config.polish_level = PolishLevelFromName(value);
+    if (key == "polish_mode") config.polish_mode = PolishModeFromName(value);
     if (key == "ui_font_family" && !value.empty()) config.ui_font_family = value;
     if (key == "audio_cue_volume_percent") {
         try { config.audio_cue_volume_percent = std::stoi(value); } catch (...) {}
@@ -414,6 +415,9 @@ AppConfig AppConfig::Load() {
         if (auto value = TomlString(table, "polish_level"); value && !value->empty()) {
             config.polish_level = PolishLevelFromName(*value);
         }
+        if (auto value = TomlString(table, "polish_mode"); value && !value->empty()) {
+            config.polish_mode = PolishModeFromName(*value);
+        }
         if (auto value = TomlString(table, "ui_font_family"); value && !value->empty()) {
             config.ui_font_family = *value;
         }
@@ -483,6 +487,7 @@ void AppConfig::Save() const {
     output << "mouse_use_wifi = " << (mouse_use_wifi ? "true" : "false") << "\n";
     output << "refine_language = \"" << TomlEscape(refine_language) << "\"\n";
     output << "polish_level = \"" << PolishLevelName(polish_level) << "\"\n";
+    output << "polish_mode = \"" << PolishModeName(polish_mode) << "\"\n";
     output << "ui_font_family = \"" << TomlEscape(ui_font_family) << "\"\n";
     output << "ui_font_scale_percent = " << ui_font_scale_percent << "\n";
     output << "audio_cue_volume_percent = " << audio_cue_volume_percent << "\n";
@@ -796,6 +801,18 @@ PolishLevel PolishLevelFromName(std::string_view name) {
 
 std::string PolishLevelDisplayName(PolishLevel level) {
     return level == PolishLevel::kLight ? "轻度清理（本地）" : "标准润色（LLM）";
+}
+
+std::string PolishModeName(PolishMode mode) {
+    return mode == PolishMode::kAuto ? "auto" : "manual";
+}
+
+PolishMode PolishModeFromName(std::string_view name) {
+    return name == "manual" ? PolishMode::kManual : PolishMode::kAuto;
+}
+
+std::string PolishModeDisplayName(PolishMode mode) {
+    return mode == PolishMode::kAuto ? "自动（按内容）" : "手动（按档位）";
 }
 
 std::vector<std::string> ParseDeviceIdList(std::string_view text) {

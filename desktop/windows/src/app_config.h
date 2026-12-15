@@ -63,6 +63,11 @@ enum class PolishLevel {
     kStandard,
 };
 
+enum class PolishMode {
+    kManual,
+    kAuto,
+};
+
 enum class BluetoothAddressKind : std::uint8_t {
     kUnspecified = 0,
     kPublic = 1,
@@ -115,7 +120,8 @@ struct AppConfig {
     int mouse_sensitivity_x_percent = 150;  /* horizontal air-mouse gain % */
     int mouse_sensitivity_y_percent = 150;  /* vertical air-mouse gain % */
     bool mouse_use_wifi = false;            /* false=BLE (default), true=WiFi UDP */
-    PolishLevel polish_level = PolishLevel::kStandard; /* light: local cleanup only; standard: LLM polish */
+    PolishLevel polish_level = PolishLevel::kStandard; /* manual level: light local cleanup or standard LLM */
+    PolishMode polish_mode = PolishMode::kAuto;         /* auto: content-based router; manual: use polish_level */
     std::string refine_language = "auto";   /* polish output language: auto/zh/zh-Hant/en/ja/ko */
     std::string ui_font_family = "Microsoft YaHei UI";
     int ui_font_scale_percent = 100;
@@ -168,6 +174,9 @@ std::string TextTransformDisplayName(TextTransform transform);
 std::string PolishLevelName(PolishLevel level);
 PolishLevel PolishLevelFromName(std::string_view name);
 std::string PolishLevelDisplayName(PolishLevel level);
+std::string PolishModeName(PolishMode mode);
+PolishMode PolishModeFromName(std::string_view name);
+std::string PolishModeDisplayName(PolishMode mode);
 std::vector<std::string> ParseDeviceIdList(std::string_view text);
 std::vector<std::string> ParseHotwordList(std::string_view text);
 

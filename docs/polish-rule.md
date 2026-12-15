@@ -35,7 +35,23 @@
 4. 无法确定 ASR 错字时保留原文并在审核表标“待确认”，不要猜。
 5. 产生结果同时保留原文；确认页可对比原文/候选。
 
-## 4. 数据辅助
+## 4. 方案 A：本地自动路由（已实现）
+
+设置 → 润色方式 可选：
+
+- 自动（按内容判断）：本地特征打分，不需要 LLM 判断；
+- 手动（使用上面的档位）：直接走“轻度清理/标准润色”。
+
+自动路由不使用字数分档，依据 FILLER / REPEAT / SELF_CORRECT / PUNCT / STRUCTURE 的加权问题分：
+
+- 无信号 → none（原文）
+- 低分 → light（只走本地 RefineLocally）
+- 高分 → standard（两轮 LLM 润色）
+
+每次路由写入 %APPDATA%\VoiceStick\polish_decisions.tsv：time、device、mode、candidate_level、score、confidence、tags、applied、text、human_label、notes。
+其中 human_label 留空，这不是自动标注的地面真值，只是待审核候选日志；人工确认/改写后才能作为训练数据。
+
+## 5. 数据辅助
 
 `tools/polish_triage.py` 可批量读取 CSV/JSONL，输出：
 

@@ -115,6 +115,7 @@ private:
     HWND llm_key_edit_ = nullptr;
     HWND refine_lang_combo_ = nullptr;
     HWND polish_level_combo_ = nullptr;
+    HWND polish_mode_combo_ = nullptr;
     HWND ui_font_combo_ = nullptr;
     HWND ui_font_size_combo_ = nullptr;
     HWND debug_audio_check_ = nullptr;
@@ -125,7 +126,7 @@ private:
     std::vector<HWND> label_controls_;
 
     static constexpr int kClientWidth = 640;
-    static constexpr int kClientHeight = 740;
+    static constexpr int kClientHeight = 780;
     static constexpr UINT kIdProviderCombo = 2001;
     static constexpr UINT kIdApiKeyEdit = 2002;
     static constexpr UINT kIdHotwordsEdit = 2004;
@@ -153,6 +154,7 @@ private:
     static constexpr UINT kIdAgentAlertsPort = 2030;
     static constexpr UINT kIdAgentScan = 2031;
     static constexpr UINT kIdPolishLevelCombo = 2032;
+    static constexpr UINT kIdPolishModeCombo = 2033;
 };
 
 } // namespace voicestick
