@@ -137,3 +137,11 @@ curl -X POST http://127.0.0.1:17860/agent/complete \
   -H 'Content-Type: application/json' \
   -d '{"id":"claude:session","agent":"Claude Code","title":"任务完成","message":"已完成","icon_png_path":"C:/icons/claude.png","open":{"kind":"claude_desktop"}}'
 ```
+
+## 7. 与输入模式的 UI 状态冲突（2026-12-15 修复）
+
+设备收到 Agent 通知时，若正处于滚轮（`s_wheel_mode`）、侧键长按（`s_side_active` / `s_tilt_local_active`）、鼠标模式（`s_mouse_mode` / `s_mouse_scroll_mode`）或 IMU 流（`s_imu_stream.active`）中，`agent_notification_blocked()` 会延后展示，等模式结束。客户端桥接每 2.5 秒会重试，通知不会丢。
+
+- 通知占屏期间只允许「主键单击」确认；其他 button.gesture 全部丢弃，不得触发滚轮/鼠标模式导致场景被覆盖。
+- `apply_mode_locked()` 必须按 scene 显隐 `s_tilt_scale_layer`：只有 IDLE/PAIRING/RECORDING 且 `s_tilt_scale_active` 时才显示。否则侧键长按的刻度尺会盖在 Agent 通知页上造成 LVGL 花屏。
+- 涉及文件：`firmware/main/main.c`（agent_notification_blocked、handle_button_gesture）、`firmware/boards/shared/ui_status/ui_status.c`（apply_mode_locked）。

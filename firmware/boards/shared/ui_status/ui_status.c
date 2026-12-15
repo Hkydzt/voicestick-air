@@ -855,6 +855,16 @@ static void apply_mode_locked(void)
     } else {
         lv_obj_add_flag(s_orbit, LV_OBJ_FLAG_HIDDEN);
     }
+    if (s_tilt_scale_layer) {
+        /* The ruler overlay is only valid on the normal input screens. A scene
+         * change (agent notification, confirm, mouse/wheel...) must hide it,
+         * otherwise it stays on top of the new screen and garbles LVGL. */
+        const bool tilt_scale_visible = s_tilt_scale_active &&
+            (s_scene == UI_SCENE_IDLE || s_scene == UI_SCENE_PAIRING ||
+             s_scene == UI_SCENE_RECORDING);
+        if (tilt_scale_visible) lv_obj_clear_flag(s_tilt_scale_layer, LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_add_flag(s_tilt_scale_layer, LV_OBJ_FLAG_HIDDEN);
+    }
     if (s_mouse_layer) {
         if (s_scene == UI_SCENE_MOUSE) {
             lv_obj_clear_flag(s_mouse_layer, LV_OBJ_FLAG_HIDDEN);

@@ -2364,6 +2364,14 @@ static bool agent_notification_blocked(void)
         audio_pipeline_is_running()) {
         return true;
     }
+    /* Do not switch scenes out from under an active input mode: wheel holds the
+     * IMU loop, side-hold drives the tilt ruler/task switcher, and mouse mode
+     * has its own screen. The host re-broadcasts every 2.5 s, so deferring here
+     * delivers the notification after the mode ends. */
+    if (s_wheel_mode || s_side_active || s_tilt_local_active || s_mouse_mode ||
+        s_mouse_scroll_mode || s_imu_stream.active) {
+        return true;
+    }
     if (s_display_scene == DISPLAY_SCENE_RECORDING || s_display_scene == DISPLAY_SCENE_BUSY) {
         return true;
     }
@@ -2485,8 +2493,10 @@ static void handle_button_gesture(const app_event_t *event)
     const char *gname = button_gesture_name(event->gesture);
     const bool is_primary = strcmp(s_buttons[idx].name, "primary") == 0;
     const bool is_secondary = strcmp(s_buttons[idx].name, "secondary") == 0;
-    if (s_agent_alert_active && is_primary && event->gesture == BUTTON_GESTURE_SINGLE) {
-        agent_dismiss();
+    if (s_agent_alert_active) {
+        /* While the alert owns the screen only the primary single click may
+         * dismiss it; all other button gestures must not reach wheel/mouse/etc. */
+        if (is_primary && event->gesture == BUTTON_GESTURE_SINGLE) agent_dismiss();
         return;
     }
 
