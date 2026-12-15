@@ -16,6 +16,8 @@ public sealed partial class MainWindow : Window
     private int _currentProviderIndex;
     private string _voiceKey = "";
     private string _openAiKey = "";
+    private GestureSettings _gestures = new();
+    private List<string> _agentNotifyAgents = new();
 
     public MainWindow()
     {
@@ -27,6 +29,8 @@ public sealed partial class MainWindow : Window
         Closed += (_, _) => Application.Current.Exit();
         Nav.SelectedItem = Nav.MenuItems[0];
         LoadData();
+        ApiKeyBox.PasswordChanged += (_, _) => UpdateTrialVisibility();
+        UpdateTrialVisibility();
         File.AppendAllText(Path.Combine(Path.GetTempPath(), "voicestick-settings-winui.log"), DateTime.Now.ToString("s") + " MainWindow ctor end\n");
     }
 
@@ -75,13 +79,28 @@ public sealed partial class MainWindow : Window
 
         AgentAlertsToggle.IsOn = _store.GetBool("agent_alerts_enabled", false);
         AgentPortBox.Value = _store.GetInt("agent_alerts_port", 17860);
-        AgentListText.Text = "已配置的 Agent：" + _store.GetString("agent_notify_agents", "(无)");
+        _agentNotifyAgents = _store.GetStringArray("agent_notify_agents");
+        UpdateAgentListText();
+        _gestures = GestureSettings.Load(_store);
 
         DebugAudioToggle.IsOn = _store.GetBool("debug_audio_cache", false);
         DebugDirBox.Text = _store.GetString("debug_audio_dir", Path.Combine(ConfigStore.ConfigDirectory, "DebugAudio"));
 
         StatusText.Text = "配置文件：" + _store.FilePath;
         _loading = false;
+        UpdateTrialVisibility();
+    }
+
+    private void UpdateTrialVisibility()
+    {
+        ApplyTrialButton.Visibility = TagOf(ProviderCombo) == "voicestick_cloud" && ApiKeyBox.Password.Length == 0
+            ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void UpdateAgentListText()
+    {
+        AgentListText.Text = "已配置的 Agent：" +
+            (_agentNotifyAgents.Count == 0 ? "(无)" : string.Join(", ", _agentNotifyAgents));
     }
 
     private void Nav_SelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
@@ -105,6 +124,7 @@ public sealed partial class MainWindow : Window
         else _voiceKey = ApiKeyBox.Password;
         _currentProviderIndex = next;
         ApiKeyBox.Password = next == 1 ? _openAiKey : _voiceKey;
+        UpdateTrialVisibility();
     }
 
     private async void Save_Click(object sender, RoutedEventArgs e)
@@ -150,6 +170,8 @@ public sealed partial class MainWindow : Window
             var debugDir = DebugDirBox.Text.Trim();
             if (debugDir.Length > 0) _store.SetString("debug_audio_dir", debugDir);
 
+            _gestures.Store(_store);
+            _store.SetStringArray("agent_notify_agents", _agentNotifyAgents);
             _store.Save();
             StatusText.Text = "已保存";
             await Task.Delay(120);
@@ -205,6 +227,95 @@ public sealed partial class MainWindow : Window
     {
         Directory.CreateDirectory(ConfigStore.ConfigDirectory);
         Process.Start(new ProcessStartInfo("explorer.exe", ConfigStore.ConfigDirectory) { UseShellExecute = true });
+    }
+
+    private async void ButtonGestures_Click(object sender, RoutedEventArgs e)
+    {
+        var editor = new GestureEditorContent(_gestures);
+        var dialog = new ContentDialog
+        {
+            Title = "按键手势",
+            Content = editor.Root,
+            PrimaryButtonText = "保存",
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Primary,
+            XamlRoot = RootGrid.XamlRoot
+        };
+        if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+        {
+            _gestures = editor.Read();
+            StatusText.Text = "按键手势已更新，点击「保存」生效。";
+        }
+    }
+
+    private async void AgentScan_Click(object sender, RoutedEventArgs e)
+    {
+        var agents = LocalAgentDetector.Detect();
+        if (agents.Count == 0)
+        {
+            await ShowMessage("扫描 Agent", "未在本机发现 Claude Desktop、Claude Code 或 DeepSeek Harness。");
+            return;
+        }
+        var added = 0;
+        foreach (var agent in agents)
+        {
+            if (_agentNotifyAgents.Contains(agent.Id, StringComparer.Ordinal)) continue;
+            var dialog = new ContentDialog
+            {
+                Title = "扫描 Agent",
+                Content = "发现 " + agent.Name + "\n\n" + agent.Path + "\n\n是否为它添加完成通知？",
+                PrimaryButtonText = "添加",
+                CloseButtonText = "不添加",
+                DefaultButton = ContentDialogButton.Primary,
+                XamlRoot = RootGrid.XamlRoot
+            };
+            if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+            {
+                _agentNotifyAgents.Add(agent.Id);
+                ++added;
+            }
+        }
+        UpdateAgentListText();
+        await ShowMessage("扫描 Agent", "扫描完成，已添加 " + added + " 个 Agent。");
+    }
+
+    private async void ApplyTrial_Click(object sender, RoutedEventArgs e)
+    {
+        if (TagOf(ProviderCombo) != "voicestick_cloud") return;
+        var previous = ApplyTrialButton.Content;
+        ApplyTrialButton.IsEnabled = false;
+        ApplyTrialButton.Content = "正在领取…";
+        try
+        {
+            var url = _store.GetString("voicestick_cloud_url", "wss://api.xiaozhi.me/voicestick/asr/");
+            var ids = _store.GetString("paired_device_ids", "");
+            var deviceId = ids.Split(new[] { ',', ' ' }, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "";
+            var result = await TrialApiClient.ApplyAsync(url, deviceId);
+            if (!string.IsNullOrEmpty(result.ApiKey))
+            {
+                _voiceKey = result.ApiKey;
+                ApiKeyBox.Password = result.ApiKey;
+                UpdateTrialVisibility();
+                return;
+            }
+            if (!string.IsNullOrEmpty(result.Url))
+            {
+                Process.Start(new ProcessStartInfo(result.Url) { UseShellExecute = true });
+                return;
+            }
+            await ShowMessage("无法领取试用激活码",
+                string.IsNullOrEmpty(result.Error) ? "无法领取试用激活码。" : result.Error);
+        }
+        catch (Exception ex)
+        {
+            await ShowMessage("无法领取试用激活码", ex.Message);
+        }
+        finally
+        {
+            ApplyTrialButton.Content = previous;
+            ApplyTrialButton.IsEnabled = true;
+            UpdateTrialVisibility();
+        }
     }
 
     private async Task ShowMessage(string title, string message)

@@ -75,9 +75,12 @@
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="200" />
                                         <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <TextBlock Style="{StaticResource FieldLabel}" Text="API 密钥" />
                                     <PasswordBox Grid.Column="1" x:Name="ApiKeyBox" PlaceholderText="当前识别服务的 API 密钥" />
+                                    <Button Grid.Column="2" x:Name="ApplyTrialButton" Content="领取试用"
+                                            Visibility="Collapsed" Click="ApplyTrial_Click" />
                                 </Grid>
                                 <TextBlock Style="{StaticResource Hint}" Text="切换识别服务时会分别保存 VoiceStick 云端和 OpenAI 的密钥。" />
                             </StackPanel>
@@ -267,9 +270,9 @@
                                     </ComboBox>
                                 </Grid>
                                 <StackPanel Orientation="Horizontal" Spacing="12">
-                                    <Button Content="按键手势…" IsEnabled="False" />
+                                    <Button x:Name="ButtonGesturesButton" Content="按键手势…" Click="ButtonGestures_Click" />
                                     <TextBlock Style="{StaticResource Hint}" VerticalAlignment="Center"
-                                               Text="按键手势编辑器将在下一阶段迁到 WinUI 3。" />
+                                               Text="可编辑副按键动作和姿态控制。" />
                                 </StackPanel>
                             </StackPanel>
                         </Border>
@@ -292,6 +295,7 @@
                                                SpinButtonPlacementMode="Inline" SmallChange="1" />
                                 </Grid>
                                 <TextBlock x:Name="AgentListText" Style="{StaticResource Hint}" />
+                                <Button x:Name="AgentScanButton" Content="扫描本机 Agent…" Click="AgentScan_Click" />
                             </StackPanel>
                         </Border>
                     </StackPanel>
