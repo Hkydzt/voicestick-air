@@ -292,6 +292,11 @@ HWND CreateButton(HWND parent, const wchar_t* text, int x, int y, int w, int h,
                            reinterpret_cast<HMENU>(static_cast<UINT_PTR>(id)), inst, nullptr);
 }
 
+HWND CreateGroupBox(HWND parent, const wchar_t* text, int x, int y, int w, int h, HINSTANCE inst) {
+    return CreateWindowExW(0, L"BUTTON", text, WS_CHILD | WS_VISIBLE | BS_GROUPBOX,
+                           x, y, w, h, parent, nullptr, inst, nullptr);
+}
+
 HWND CreateCombo(HWND parent, int x, int y, int w, int h, UINT id, HINSTANCE inst) {
     return CreateWindowExW(0, L"COMBOBOX", L"",
                            WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | WS_VSCROLL,
@@ -628,6 +633,11 @@ void SettingsDialog::BuildControls() {
                           kIdViewDeviceLog, instance_));
     y += Dp(30);
 
+    const int polish_group_y = y;
+    remember(CreateGroupBox(hwnd_, L"润色设置", Dp(6), polish_group_y,
+                           Dp(kClientWidth - 12), Dp(184), instance_));
+    y += Dp(26);
+
     remember_label(CreateLabel(hwnd_, L"润色模型：", Dp(10), y + Dp(3), label_w, Dp(20), instance_));
     llm_base_edit_ = remember(CreateEdit(hwnd_, ctrl_x, y, half - Dp(4), Dp(24),
                                          kIdLlmBaseUrl, instance_, ES_AUTOHSCROLL));
@@ -661,6 +671,7 @@ void SettingsDialog::BuildControls() {
     SendMessageW(polish_mode_combo_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"手动（使用上面的档位）"));
     y += row_h + Dp(6);
 
+    y = polish_group_y + Dp(190);
     remember_label(CreateLabel(hwnd_, L"悬浮窗字体：", Dp(10), y + Dp(3), label_w, Dp(20), instance_));
     ui_font_combo_ = remember(CreateCombo(hwnd_, ctrl_x, y, half - Dp(4), Dp(200),
                                           kIdUiFontCombo, instance_));
