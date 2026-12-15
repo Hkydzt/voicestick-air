@@ -239,7 +239,9 @@ public sealed partial class MainWindow : Window
             PrimaryButtonText = "保存",
             CloseButtonText = "取消",
             DefaultButton = ContentDialogButton.Primary,
-            XamlRoot = RootGrid.XamlRoot
+            XamlRoot = RootGrid.XamlRoot,
+            MaxWidth = 760,
+            MinWidth = 560
         };
         if (await dialog.ShowAsync() == ContentDialogResult.Primary)
         {

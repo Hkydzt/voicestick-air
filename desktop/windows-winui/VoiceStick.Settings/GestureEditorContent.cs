@@ -28,7 +28,7 @@ internal sealed class GestureEditorContent
 
     public GestureEditorContent(GestureSettings initial)
     {
-        var panel = new StackPanel { Spacing = 12, MinWidth = 620 };
+        var panel = new StackPanel { Spacing = 10, MinWidth = 420 };
 
         panel.Children.Add(new TextBlock
         {
@@ -46,26 +46,8 @@ internal sealed class GestureEditorContent
         _secondaryTriple = MakeCombo(initial.SecondaryTriple);
         _secondaryLong = MakeCombo(initial.SecondaryLong);
 
-        var grid = new Grid { ColumnSpacing = 8, RowSpacing = 6 };
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(88) });
-        for (var i = 0; i < 4; ++i)
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        AddCell(grid, 0, 0, new TextBlock { Text = "按键" });
-        AddCell(grid, 0, 1, new TextBlock { Text = "单击" });
-        AddCell(grid, 0, 2, new TextBlock { Text = "双击" });
-        AddCell(grid, 0, 3, new TextBlock { Text = "三击" });
-        AddCell(grid, 0, 4, new TextBlock { Text = "长按" });
-        AddCell(grid, 1, 0, new TextBlock { Text = "主键（正面）", VerticalAlignment = VerticalAlignment.Center });
-        AddCell(grid, 1, 1, _primarySingle);
-        AddCell(grid, 1, 2, _primaryDouble);
-        AddCell(grid, 1, 3, _primaryTriple);
-        AddCell(grid, 1, 4, _primaryLong);
-        AddCell(grid, 2, 0, new TextBlock { Text = "侧键", VerticalAlignment = VerticalAlignment.Center });
-        AddCell(grid, 2, 1, _secondarySingle);
-        AddCell(grid, 2, 2, _secondaryDouble);
-        AddCell(grid, 2, 3, _secondaryTriple);
-        AddCell(grid, 2, 4, _secondaryLong);
-        panel.Children.Add(grid);
+        AddButtonGroup(panel, "主键（正面）", _primarySingle, _primaryDouble, _primaryTriple, _primaryLong);
+        AddButtonGroup(panel, "侧键", _secondarySingle, _secondaryDouble, _secondaryTriple, _secondaryLong);
 
         panel.Children.Add(new TextBlock
         {
@@ -91,7 +73,40 @@ internal sealed class GestureEditorContent
             TextWrapping = TextWrapping.Wrap, Opacity = 0.72
         });
 
-        Root = panel;
+        Root = new ScrollViewer
+        {
+            Content = panel,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            MaxHeight = 600
+        };
+    }
+
+    private static void AddButtonGroup(Panel panel, string title,
+        ComboBox single, ComboBox dbl, ComboBox triple, ComboBox hold)
+    {
+        panel.Children.Add(new TextBlock
+        {
+            Text = title,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            Margin = new Thickness(0, 6, 0, 0)
+        });
+        AddBuiltRow(panel, "单击", single);
+        AddBuiltRow(panel, "双击", dbl);
+        AddBuiltRow(panel, "三击", triple);
+        AddBuiltRow(panel, "长按", hold);
+    }
+
+    private static void AddBuiltRow(Panel panel, string label, ComboBox combo)
+    {
+        var row = new Grid { ColumnSpacing = 12 };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(64) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var text = new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center };
+        Grid.SetColumn(text, 0);
+        row.Children.Add(text);
+        Grid.SetColumn(combo, 1);
+        row.Children.Add(combo);
+        panel.Children.Add(row);
     }
 
     private static ComboBox MakeCombo(string selected)
@@ -104,13 +119,6 @@ internal sealed class GestureEditorContent
             if (combo.Items[i] is ComboBoxItem item && string.Equals(item.Tag?.ToString(), selected, StringComparison.Ordinal)) { index = i; break; }
         combo.SelectedIndex = index;
         return combo;
-    }
-
-    private static void AddCell(Grid grid, int row, int column, FrameworkElement element)
-    {
-        Grid.SetRow(element, row);
-        Grid.SetColumn(element, column);
-        grid.Children.Add(element);
     }
 
     private static void AddRow(Panel panel, string label, ComboBox combo, string selected)
