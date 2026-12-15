@@ -47,6 +47,10 @@ def shell(title,index,eyebrow,eyecolor=None):
  d.rectangle([bx+bw+S(1),by+S(2),bx+bw+S(2),by+S(4)],fill=C['line2'])
  d.rectangle([bx+S(1),by+S(1),bx+bw-S(4),by+bh-S(1)],fill=C['accent'])
  text(d,(W-S(23),S(7.5)),'86%',7,C['dim'])
+ # WiFi group at the same optical centre as battery/BLE dot
+ for i,h in enumerate([3,5,7]):
+  wx=LW-58+i*3; wy=7+7-h
+  d.rectangle([S(wx),S(wy),S(wx+2),S(wy+h)],fill=C['dim'])
  d.line([S(4),S(21),W-S(4),S(21)],fill=C['line'],width=S(0.6))
  # eyebrow
  text(d,(9,28),eyebrow,7,eyecolor or C['dim'],bold=True)

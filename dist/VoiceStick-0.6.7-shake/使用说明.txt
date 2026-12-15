@@ -1,0 +1,16 @@
+VoiceStick 0.6.7 摇晃删除最后一句（Windows 测试版）
+
+用法：
+1. 先退出正在运行的旧版 VoiceStick（托盘图标右键退出）。
+2. 双击本文件夹里的 VoiceStick.exe。
+3. 设备连接后，正常说一段话；录音中、识别中或待确认窗口还开着时，都可以左右摇晃设备。
+   - 每摇一次删除当前文本的最后一句。
+   - 连续摇晃可继续删除，但最后一句不会被删掉。
+   - 录音中还没产生文字时不会触发；点 Send 仍按原方式粘贴；点 Cancel 仍然丢弃整份草稿。
+4. 输入框大小：右键托盘图标 → Settings... → Input Box Size，可选 Small / Standard / Large / Extra Large（整个输入框含文字、按钮按默认的 85% / 100% / 125% / 150% 缩放），点 Save 后立即生效并保存到 config.toml。
+5. 按键手势：右键托盘图标 → Settings... → Button Gestures...，可为两个实体键的单击、双击、三击、长按分别选择 None（无）、Cancel / Restore（取消/恢复）、Restore Last Input（恢复上次输入）、Open Settings（打开设置）、Toggle Interaction Mode（切换交互模式）。默认侧键单击为 Cancel / Restore，其余为 None；主键在按住说话模式下不参与手势判定。
+
+注意：
+- 这是从源码编译的 0.6.7 测试版，不会覆盖 C:\Program Files\VoiceStick 里的安装版。
+- 如果之后想恢复旧版，退出本程序后重新打开原来的 VoiceStick 即可。
+- 只有带加速度计的 StickS3 / MagiClick 2P5 支持摇晃。

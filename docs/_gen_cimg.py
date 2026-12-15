@@ -1,0 +1,36 @@
+from PIL import Image
+flat=Image.open(r'D:\ESP_Project\voicestick_repo\docs\logo_user_flat.png').convert('RGB')
+w,h=flat.size; px=flat.load()
+data=bytearray()
+for y in range(h):
+    for x in range(w):
+        r,g,b=px[x,y]
+        v=((r & 0xF8)<<8)|((g & 0xFC)<<3)|(b>>3)
+        data.append(v & 0xFF); data.append((v>>8)&0xFF)
+lines=[]
+lines.append('#include "lvgl.h"')
+lines.append('')
+lines.append('/* Auto-generated from docs/logo_user_flat.png (RGB565, opaque). */')
+lines.append(f'#define BOOT_LOGO_W {w}')
+lines.append(f'#define BOOT_LOGO_H {h}')
+lines.append('')
+lines.append(f'static const uint8_t boot_logo_map[{len(data)}] = {{')
+for i in range(0,len(data),24):
+    chunk=','.join('0x%02x'%b for b in data[i:i+24])
+    lines.append('    '+chunk+',')
+lines.append('};')
+lines.append('')
+lines.append('const lv_image_dsc_t boot_logo = {')
+lines.append('    .header = {')
+lines.append('        .magic = LV_IMAGE_HEADER_MAGIC,')
+lines.append('        .cf = LV_COLOR_FORMAT_RGB565,')
+lines.append('        .flags = 0,')
+lines.append(f'        .w = BOOT_LOGO_W,')
+lines.append(f'        .h = BOOT_LOGO_H,')
+lines.append(f'        .stride = BOOT_LOGO_W * 2,')
+lines.append('    },')
+lines.append('    .data_size = sizeof(boot_logo_map),')
+lines.append('    .data = boot_logo_map,')
+lines.append('};')
+open(r'D:\ESP_Project\voicestick_repo\firmware\boards\shared\ui_status\boot_logo.c','w',encoding='utf-8').write('\n'.join(lines)+'\n')
+print('bytes',len(data),'w',w,'h',h)

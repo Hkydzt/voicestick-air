@@ -1,0 +1,4 @@
+version=0.6.44
+build_time=2026-12-10 10:20:11
+sha256=29FBAA54A633CE0D961A93B39DED55F46A1187BC0929E50FCBAB37BA2C04306F
+note=mouse smooth: 7.5ms conn + 4ms client pump
