@@ -1814,6 +1814,7 @@ static void handle_button_event(const app_event_t *event)
             s_att_filt_init = false;
             s_tilt_baselining = false;
             ui_status_set_attitude(0.0f, 0.0f);
+            ui_status_clear_tilt_scale();
         }
     }
 
@@ -2694,7 +2695,11 @@ static void process_conditional_tilt(float gx, float gy, int64_t now)
         const float kTiltGain = 2.0f;
         const float dh = (-s_att_filt_ay - (-s_att_base_ay)) * kTiltGain;
         const float dv = (-s_att_filt_ax - (-s_att_base_ax)) * kTiltGain;
-        ui_status_set_attitude(dh, dv);
+        float hnorm = dh * 0.5f;
+        if (hnorm < -1.0f) hnorm = -1.0f;
+        if (hnorm > 1.0f) hnorm = 1.0f;
+        const float tilt_deg = asinf(hnorm) * 57.29578f;
+        ui_status_set_tilt_scale(tilt_deg);
         handle_tilt_sample(dh, dv, now);
     } else {
         if (s_side_active) {
@@ -2702,6 +2707,7 @@ static void process_conditional_tilt(float gx, float gy, int64_t now)
             s_tilt_reset_req = true;
         }
         ui_status_set_attitude(0.0f, 0.0f);
+        ui_status_clear_tilt_scale();
         s_att_filt_init = false;
     }
 }
@@ -2815,7 +2821,7 @@ static void app_event_task(void *arg)
                             ESP_LOGI(TAG, "tilt baseline set n=%d ax=%.2f ay=%.2f",
                                      s_tilt_base_n, s_att_base_ax, s_att_base_ay);
                         } else {
-                            ui_status_set_attitude(0.0f, 0.0f);
+                            ui_status_set_tilt_scale(0.0f);
                         }
                     } else {
                         process_conditional_tilt(gx, gy, tnow);

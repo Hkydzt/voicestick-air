@@ -200,6 +200,16 @@ static volatile float s_att_ax;
 static volatile float s_att_ay;
 static int s_att_last_dx = 0x7fffffff;
 static int s_att_last_dy = 0x7fffffff;
+/* Side-key tilt ruler (replaces the balance-ball dot while the side key is held). */
+static lv_obj_t *s_tilt_scale_layer;
+static lv_obj_t *s_tilt_scale_track;
+static lv_obj_t *s_tilt_scale_ticks[6];
+static lv_obj_t *s_tilt_scale_labels[7];
+static lv_obj_t *s_tilt_scale_cursor;
+static bool s_tilt_scale_active;
+static float s_tilt_scale_angle;
+static int s_tilt_scale_cy;
+static int s_tilt_scale_half;
 static bool s_asleep;
 #if 0
 static bool s_backlight_ready;
@@ -836,8 +846,8 @@ static void update_texts_locked(void)
 
 static void apply_mode_locked(void)
 {
-    const bool orbit_visible = s_scene == UI_SCENE_IDLE || s_scene == UI_SCENE_PAIRING ||
-                               s_scene == UI_SCENE_RECORDING;
+    const bool orbit_visible = (s_scene == UI_SCENE_IDLE || s_scene == UI_SCENE_PAIRING ||
+                                s_scene == UI_SCENE_RECORDING) && !s_tilt_scale_active;
     if (orbit_visible) {
         lv_obj_clear_flag(s_orbit, LV_OBJ_FLAG_HIDDEN);
     } else {
@@ -1514,6 +1524,95 @@ static void create_mouse_layer(void)
     lv_obj_align(legend, LV_ALIGN_TOP_MID, 0, 162);
 }
 
+static void create_tilt_scale(void)
+{
+    s_tilt_scale_layer = make_obj(s_screen, s_width, s_height, COLOR_BG, LV_OPA_TRANSP);
+    lv_obj_set_pos(s_tilt_scale_layer, 0, 0);
+    lv_obj_add_flag(s_tilt_scale_layer, LV_OBJ_FLAG_HIDDEN);
+
+    s_tilt_scale_cy = s_compact ? 76 : 125;
+    const int usable = s_width - 24;
+    const int track_x = (s_width - usable) / 2;
+    s_tilt_scale_half = (usable - 1) / 2;
+
+    s_tilt_scale_track = make_obj(s_tilt_scale_layer, usable, 2, COLOR_LINE2, LV_OPA_COVER);
+    lv_obj_set_style_radius(s_tilt_scale_track, 1, 0);
+    lv_obj_set_pos(s_tilt_scale_track, track_x, s_tilt_scale_cy - 1);
+
+    /* Three tick marks on each side of zero (30 / 60 / 90 degrees). */
+    for (int i = 1; i <= 3; ++i) {
+        const int off = (s_tilt_scale_half * i + 1) / 3;
+        const int tick_h = 6 + i * 3;
+        for (int side = 0; side < 2; ++side) {
+            const int x = s_width / 2 + (side == 0 ? -off : off);
+            lv_obj_t *tick = make_obj(s_tilt_scale_layer, 2, tick_h, COLOR_MUTED, LV_OPA_60);
+            lv_obj_set_style_radius(tick, 1, 0);
+            lv_obj_set_pos(tick, x - 1, s_tilt_scale_cy - tick_h / 2);
+            s_tilt_scale_ticks[(i - 1) + side * 3] = tick;
+        }
+    }
+
+    static const char *kLabels[7] = {"-3", "-2", "-1", "0", "1", "2", "3"};
+    for (int i = 0; i < 7; ++i) {
+        const int slot = i - 3;
+        const int x = s_width / 2 + slot * s_tilt_scale_half / 3;
+        lv_obj_t *label = make_label(s_tilt_scale_layer, kLabels[i], &ui_font_barlow_12,
+                                     slot == 0 ? COLOR_TEXT : COLOR_DIM);
+        lv_obj_set_width(label, 24);
+        lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_pos(label, x - 12, s_tilt_scale_cy + 13);
+        s_tilt_scale_labels[i] = label;
+    }
+
+    lv_obj_t *zero = make_obj(s_tilt_scale_layer, 2, 16, COLOR_TEXT, LV_OPA_COVER);
+    lv_obj_set_style_radius(zero, 1, 0);
+    lv_obj_set_pos(zero, s_width / 2 - 1, s_tilt_scale_cy - 8);
+
+    s_tilt_scale_cursor = make_obj(s_tilt_scale_layer, 3, 24, COLOR_GREEN, LV_OPA_COVER);
+    lv_obj_set_style_radius(s_tilt_scale_cursor, 1, 0);
+    lv_obj_set_pos(s_tilt_scale_cursor, s_width / 2 - 1, s_tilt_scale_cy - 12);
+}
+
+void ui_status_set_tilt_scale(float angle_degrees)
+{
+    if (angle_degrees < -90.0f) angle_degrees = -90.0f;
+    if (angle_degrees > 90.0f) angle_degrees = 90.0f;
+    _lock_acquire(&s_lvgl_lock);
+    if (s_tilt_scale_layer) {
+        if (!s_tilt_scale_active) {
+            s_tilt_scale_active = true;
+            lv_obj_clear_flag(s_tilt_scale_layer, LV_OBJ_FLAG_HIDDEN);
+            if (s_orbit) lv_obj_add_flag(s_orbit, LV_OBJ_FLAG_HIDDEN);
+        }
+        s_tilt_scale_angle = angle_degrees;
+        const float norm = angle_degrees / 90.0f;
+        const int x = s_width / 2 + (int)lroundf(norm * (float)s_tilt_scale_half);
+        lv_obj_set_pos(s_tilt_scale_cursor, x - 1, s_tilt_scale_cy - 12);
+        const int lit = (int)(angle_degrees < 0.0f ? -angle_degrees : angle_degrees) / 30;
+        for (int i = 1; i <= 3; ++i) {
+            const lv_color_t c = i <= lit ? COLOR_GREEN : COLOR_MUTED;
+            lv_obj_set_style_bg_color(s_tilt_scale_ticks[i - 1], c, 0);
+            lv_obj_set_style_bg_color(s_tilt_scale_ticks[i + 2], c, 0);
+        }
+    }
+    _lock_release(&s_lvgl_lock);
+}
+
+void ui_status_clear_tilt_scale(void)
+{
+    if (!s_tilt_scale_active) return;
+    _lock_acquire(&s_lvgl_lock);
+    if (s_tilt_scale_active) {
+        s_tilt_scale_active = false;
+        if (s_tilt_scale_layer) lv_obj_add_flag(s_tilt_scale_layer, LV_OBJ_FLAG_HIDDEN);
+        if (s_orbit && (s_scene == UI_SCENE_IDLE || s_scene == UI_SCENE_PAIRING ||
+                        s_scene == UI_SCENE_RECORDING)) {
+            lv_obj_clear_flag(s_orbit, LV_OBJ_FLAG_HIDDEN);
+        }
+    }
+    _lock_release(&s_lvgl_lock);
+}
+
 void ui_status_set_mouse_mode(bool on)
 {
     if (on) {
@@ -1633,6 +1732,7 @@ static void create_status_ui(int width)
     create_texts();
     create_panel();
     create_mouse_layer();
+    create_tilt_scale();
 
     s_dim_overlay = make_obj(s_screen, s_width, s_height, lv_color_black(), LV_OPA_50);
     lv_obj_set_pos(s_dim_overlay, 0, 0);

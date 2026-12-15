@@ -14,6 +14,10 @@ void ui_status_flash_connected(void);
 void ui_status_set_idle_hint(const char *hint);
 /* Live tilt for the center "gyroscope" dot (units of g; gravity rests on +Y). */
 void ui_status_set_attitude(float ax_g, float ay_g);
+/* Side-key tilt scale: signed degrees from the press-time baseline, -90..+90.
+ * Shows the horizontal ruler (three marks each side) and hides the orbit dot. */
+void ui_status_set_tilt_scale(float angle_degrees);
+void ui_status_clear_tilt_scale(void);
 /* Pause all continuous LVGL animation and freeze the tick so the chip can
  * light-sleep while the screen is off; false resumes normal rendering. */
 void ui_status_set_screen_asleep(bool asleep);
