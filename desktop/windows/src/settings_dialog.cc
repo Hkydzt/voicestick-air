@@ -25,6 +25,65 @@ namespace voicestick {
 
 namespace {
 
+/* Firmware Signal-Instrument tokens, mirrored for the Windows client. */
+constexpr COLORREF kUiBgColor = RGB(10, 13, 12);       /* #0a0d0c */
+constexpr COLORREF kUiPanelColor = RGB(16, 21, 16);    /* #101510 */
+constexpr COLORREF kUiTextColor = RGB(239, 245, 230);  /* #eff5e6 */
+constexpr COLORREF kUiMutedColor = RGB(127, 138, 117); /* #7f8a75 */
+constexpr COLORREF kUiGreenColor = RGB(211, 255, 112); /* #d3ff70 */
+
+HBRUSH UiBrush(COLORREF color) {
+    static HBRUSH bg = CreateSolidBrush(kUiBgColor);
+    static HBRUSH panel = CreateSolidBrush(kUiPanelColor);
+    if (color == kUiPanelColor) return panel;
+    return bg;
+}
+
+bool IsGroupBoxWindow(HWND control) {
+    return control && (GetWindowLongPtrW(control, GWL_STYLE) & 0xF) == BS_GROUPBOX;
+}
+
+INT_PTR HandleClientThemeCtlColor(UINT message, WPARAM w_param, LPARAM l_param) {
+    auto dc = reinterpret_cast<HDC>(w_param);
+    auto control = reinterpret_cast<HWND>(l_param);
+    SetBkMode(dc, TRANSPARENT);
+    if (message == WM_CTLCOLORSTATIC) {
+        SetTextColor(dc, IsGroupBoxWindow(control) ? kUiGreenColor : kUiTextColor);
+        SetBkColor(dc, kUiBgColor);
+        return reinterpret_cast<INT_PTR>(UiBrush(kUiBgColor));
+    }
+    if (message == WM_CTLCOLOREDIT || message == WM_CTLCOLORLISTBOX) {
+        SetTextColor(dc, kUiTextColor);
+        SetBkColor(dc, kUiPanelColor);
+        return reinterpret_cast<INT_PTR>(UiBrush(kUiPanelColor));
+    }
+    if (message == WM_CTLCOLORBTN) {
+        SetTextColor(dc, kUiTextColor);
+        SetBkColor(dc, kUiBgColor);
+        return reinterpret_cast<INT_PTR>(UiBrush(kUiBgColor));
+    }
+    return 0;
+}
+
+INT_PTR HandleClientThemeErase(HWND hwnd, WPARAM w_param) {
+    RECT rc{};
+    GetClientRect(hwnd, &rc);
+    FillRect(reinterpret_cast<HDC>(w_param), &rc, UiBrush(kUiBgColor));
+    return 1;
+}
+
+void ApplyDarkTitleBar(HWND hwnd) {
+    HMODULE module = GetModuleHandleW(L"dwmapi.dll");
+    if (!module) module = LoadLibraryW(L"dwmapi.dll");
+    if (!module) return;
+    using SetDarkFn = HRESULT(WINAPI*)(HWND, DWORD, LPCVOID, DWORD);
+    auto set_dark = reinterpret_cast<SetDarkFn>(GetProcAddress(module, "DwmSetWindowAttribute"));
+    if (!set_dark) return;
+    BOOL dark = TRUE;
+    set_dark(hwnd, 20, &dark, sizeof(dark)); /* DWMWA_USE_IMMERSIVE_DARK_MODE */
+    set_dark(hwnd, 19, &dark, sizeof(dark)); /* older Windows 10 */
+}
+
 std::wstring Utf16(std::string_view text) {
     if (text.empty()) return {};
     const int len = MultiByteToWideChar(CP_UTF8, 0, text.data(),
@@ -398,6 +457,7 @@ INT_PTR CALLBACK SettingsDialog::DialogProc(HWND hwnd, UINT message, WPARAM w_pa
         SetWindowLongPtrW(hwnd, DWLP_USER, reinterpret_cast<LONG_PTR>(dialog));
         dialog->hwnd_ = hwnd;
         dialog->dpi_ = GetDpiForHwnd(hwnd);
+        ApplyDarkTitleBar(hwnd);
 
         dialog->RebuildUi();
 
@@ -485,15 +545,13 @@ INT_PTR SettingsDialog::HandleMessage(UINT message, WPARAM w_param, LPARAM l_par
         }
         return TRUE;
     }
-    case WM_CTLCOLORSTATIC: {
-        const auto control = reinterpret_cast<HWND>(l_param);
-        if (IsLabelControl(control)) {
-            auto dc = reinterpret_cast<HDC>(w_param);
-            SetBkMode(dc, TRANSPARENT);
-            return reinterpret_cast<INT_PTR>(GetSysColorBrush(COLOR_BTNFACE));
-        }
-        break;
-    }
+    case WM_CTLCOLORSTATIC:
+    case WM_CTLCOLOREDIT:
+    case WM_CTLCOLORLISTBOX:
+    case WM_CTLCOLORBTN:
+        return HandleClientThemeCtlColor(message, w_param, l_param);
+    case WM_ERASEBKGND:
+        return HandleClientThemeErase(hwnd_, w_param);
     case WM_DESTROY:
         hwnd_ = nullptr;
         provider_combo_ = nullptr;
@@ -1090,6 +1148,7 @@ INT_PTR CALLBACK ButtonGestureDialog::DialogProc(HWND hwnd, UINT message, WPARAM
         SetWindowLongPtrW(hwnd, DWLP_USER, reinterpret_cast<LONG_PTR>(dialog));
         dialog->hwnd_ = hwnd;
         dialog->dpi_ = GetDpiForHwnd(hwnd);
+        ApplyDarkTitleBar(hwnd);
         dialog->RebuildUi();
 
         RECT window_rect{};
@@ -1132,15 +1191,13 @@ INT_PTR ButtonGestureDialog::HandleMessage(UINT message, WPARAM w_param, LPARAM 
         }
         return TRUE;
     }
-    case WM_CTLCOLORSTATIC: {
-        const auto control = reinterpret_cast<HWND>(l_param);
-        if (IsLabelControl(control)) {
-            auto dc = reinterpret_cast<HDC>(w_param);
-            SetBkMode(dc, TRANSPARENT);
-            return reinterpret_cast<INT_PTR>(GetSysColorBrush(COLOR_BTNFACE));
-        }
-        break;
-    }
+    case WM_CTLCOLORSTATIC:
+    case WM_CTLCOLOREDIT:
+    case WM_CTLCOLORLISTBOX:
+    case WM_CTLCOLORBTN:
+        return HandleClientThemeCtlColor(message, w_param, l_param);
+    case WM_ERASEBKGND:
+        return HandleClientThemeErase(hwnd_, w_param);
     case WM_DESTROY:
         hwnd_ = nullptr;
         primary_combos_[0] = primary_combos_[1] = primary_combos_[2] = primary_combos_[3] = nullptr;
