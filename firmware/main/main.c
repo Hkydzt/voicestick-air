@@ -2197,52 +2197,58 @@ static void am_sample(am_vec3 raw_gyro, am_vec3 accel, int64_t now) {
     s_am_pend_y += ysign * px_per_deg * s_am_filt_pitch * dt;
 }
 
+static void tilt_emit_direction(int d)
+{
+    cJSON *obj = cJSON_CreateObject();
+    if (!obj) return;
+    cJSON_AddStringToObject(obj, "gesture", tilt_dir_name(d));
+    char *printed = cJSON_PrintUnformatted(obj);
+    cJSON_Delete(obj);
+    if (printed) {
+        (void)voice_ble_send_event("tilt.gesture", now_timestamp_ms(), printed);
+        cJSON_free(printed);
+    }
+    ESP_LOGI(TAG, "tilt gesture %s", tilt_dir_name(d));
+}
+
+/* Knob-style tilt: every 30 degrees of tilt from the side-press baseline is
+ * one detent, three detents to +/-90 degrees. Crossing outward fires the
+ * current direction; crossing back fires the opposite direction (so the
+ * client's left/right pair acts like a knob: next / previous). A 2 degree
+ * hysteresis around 30/60/90 prevents chatter at the boundaries. */
 static void handle_tilt_sample(float h, float v, int64_t now_us)
 {
-    static bool armed = true;
-    static int cand = -1;
-    static int64_t since_us = 0;
+    (void)now_us;
+    static int stage = 0;   /* 0..3 = current detent away from baseline */
+    static int dir = -1;    /* 0 left, 1 right, 2 forward, 3 back */
     if (s_tilt_reset_req) {
-        armed = true;
-        cand = -1;
+        stage = 0;
+        dir = -1;
         s_tilt_reset_req = false;
+        return;
     }
     const float mh = h < 0.0f ? -h : h;
     const float mv = v < 0.0f ? -v : v;
-    if (mh < 0.18f && mv < 0.18f) {
-        armed = true;
-        cand = -1;
-        return;
+    float mag = sqrtf(h * h + v * v) * 0.5f; /* h,v = 2 * delta-accel */
+    if (mag > 1.0f) mag = 1.0f;
+    const float angle = asinf(mag) * 57.29578f;
+    const int new_dir = (mh >= mv) ? (h >= 0.0f ? 1 : 0) : (v >= 0.0f ? 2 : 3);
+    static const float kBounds[3] = {30.0f, 60.0f, 90.0f};
+    while (stage < 3 && angle >= kBounds[stage]) {
+        if (stage == 0) dir = new_dir;
+        ++stage;
+        tilt_emit_direction(dir);
     }
-    if (!armed) {
-        return;
-    }
-    const bool horiz = mh >= mv;
-    const float prim = horiz ? mh : mv;
-    if (prim < 0.40f) {
-        cand = -1;
-        return;
-    }
-    const int d = horiz ? (h >= 0.0f ? 1 : 0) : (v >= 0.0f ? 2 : 3);
-    if (d != cand) {
-        cand = d;
-        since_us = now_us;
-        return;
-    }
-    if (now_us - since_us >= 250 * 1000) {
-        armed = false;
-        cand = -1;
-        cJSON *obj = cJSON_CreateObject();
-        if (obj) {
-            cJSON_AddStringToObject(obj, "gesture", tilt_dir_name(d));
-            char *printed = cJSON_PrintUnformatted(obj);
-            cJSON_Delete(obj);
-            if (printed) {
-                (void)voice_ble_send_event("tilt.gesture", now_timestamp_ms(), printed);
-                cJSON_free(printed);
-            }
-        }
-        ESP_LOGI(TAG, "tilt gesture %s", tilt_dir_name(d));
+    /* On the way back: 90->60 returns to stage 2, 60->30 to stage 1,
+     * 30->0 to neutral. 2 degrees of hysteresis on the first two boundaries. */
+    while (stage > 0) {
+        const float lower = (stage >= 2) ? kBounds[stage - 2] : 5.0f;
+        const float hysteresis = (stage >= 2) ? 2.0f : 0.0f;
+        if (angle >= lower - hysteresis) break;
+        const int opposite = (dir == 0) ? 1 : (dir == 1) ? 0 : (dir == 2) ? 3 : 2;
+        --stage;
+        tilt_emit_direction(opposite);
+        if (stage == 0) dir = -1;
     }
 }
 
