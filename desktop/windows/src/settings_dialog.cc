@@ -599,6 +599,26 @@ void SettingsDialog::BuildControls() {
     const int row_h = Dp(24);
     int y = Dp(14);
 
+    struct Section {
+        HWND hwnd = nullptr;
+        int top = 0;
+    };
+    auto begin_section = [&](const wchar_t* title) {
+        Section s;
+        s.top = y;
+        s.hwnd = remember(CreateGroupBox(hwnd_, title, Dp(6), y,
+                                         Dp(kClientWidth - 12), Dp(1), instance_));
+        y += Dp(24);
+        return s;
+    };
+    auto end_section = [&](const Section& s) {
+        const int height = y - s.top + Dp(8);
+        SetWindowPos(s.hwnd, nullptr, 0, 0, Dp(kClientWidth - 12), height,
+                     SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        y = s.top + height + Dp(8);
+    };
+
+    Section section = begin_section(L"识别与热词");
     remember_label(CreateLabel(hwnd_, L"识别服务：", Dp(10), y + Dp(3), label_w,
                                Dp(20), instance_));
     provider_combo_ = remember(CreateCombo(hwnd_, ctrl_x, y, ctrl_w, Dp(200),
@@ -629,15 +649,10 @@ void SettingsDialog::BuildControls() {
     y += Dp(18);
     remember(CreateButton(hwnd_, L"从历史生成热词…", ctrl_x, y, Dp(150), Dp(24),
                           kIdSuggestHotwords, instance_));
-    remember(CreateButton(hwnd_, L"查看设备日志…", ctrl_x + Dp(160), y, Dp(140), Dp(24),
-                          kIdViewDeviceLog, instance_));
     y += Dp(30);
+    end_section(section);
 
-    const int polish_group_y = y;
-    remember(CreateGroupBox(hwnd_, L"润色设置", Dp(6), polish_group_y,
-                           Dp(kClientWidth - 12), Dp(184), instance_));
-    y += Dp(26);
-
+    section = begin_section(L"润色设置");
     remember_label(CreateLabel(hwnd_, L"润色模型：", Dp(10), y + Dp(3), label_w, Dp(20), instance_));
     llm_base_edit_ = remember(CreateEdit(hwnd_, ctrl_x, y, half - Dp(4), Dp(24),
                                          kIdLlmBaseUrl, instance_, ES_AUTOHSCROLL));
@@ -670,8 +685,9 @@ void SettingsDialog::BuildControls() {
     SendMessageW(polish_mode_combo_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"自动（按内容判断）"));
     SendMessageW(polish_mode_combo_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"手动（使用上面的档位）"));
     y += row_h + Dp(6);
+    end_section(section);
 
-    y = polish_group_y + Dp(190);
+    section = begin_section(L"界面显示");
     remember_label(CreateLabel(hwnd_, L"悬浮窗字体：", Dp(10), y + Dp(3), label_w, Dp(20), instance_));
     ui_font_combo_ = remember(CreateCombo(hwnd_, ctrl_x, y, half - Dp(4), Dp(200),
                                           kIdUiFontCombo, instance_));
@@ -698,7 +714,9 @@ void SettingsDialog::BuildControls() {
                      reinterpret_cast<LPARAM>(label.c_str()));
     }
     y += row_h + Dp(6);
+    end_section(section);
 
+    section = begin_section(L"输入与交互");
     auto make_sens_combo = [&](const wchar_t* label, UINT id) -> HWND {
         remember_label(CreateLabel(hwnd_, label, Dp(10), y + Dp(3), label_w, Dp(20), instance_));
         HWND c = remember(CreateCombo(hwnd_, ctrl_x, y, ctrl_w, Dp(200), id, instance_));
@@ -721,6 +739,12 @@ void SettingsDialog::BuildControls() {
     }
     y += row_h + Dp(6);
 
+    remember(CreateButton(hwnd_, L"按键手势…", ctrl_x, y, Dp(150), Dp(24),
+                          kIdButtonGestures, instance_));
+    y += row_h + Dp(6);
+    end_section(section);
+
+    section = begin_section(L"Agent 提醒");
     remember_label(CreateLabel(hwnd_, L"Agent 提醒：", Dp(10), y + Dp(3), label_w, Dp(20), instance_));
     agent_alerts_check_ = remember(CreateButton(hwnd_, L"启用本地 HTTP 提醒", ctrl_x, y,
                                                 Dp(180), Dp(22), kIdAgentAlertsCheck,
@@ -733,7 +757,9 @@ void SettingsDialog::BuildControls() {
     agent_scan_button_ = remember(CreateButton(hwnd_, L"扫描本机 Agent…", ctrl_x + Dp(280), y,
                                                Dp(150), Dp(24), kIdAgentScan, instance_));
     y += row_h + Dp(6);
+    end_section(section);
 
+    section = begin_section(L"调试与日志");
     remember_label(CreateLabel(hwnd_, L"调试：", Dp(10), y + Dp(3), label_w,
                                Dp(20), instance_));
     debug_audio_check_ = remember(CreateButton(hwnd_, L"保存调试音频文件", ctrl_x, y,
@@ -747,14 +773,17 @@ void SettingsDialog::BuildControls() {
                                           Dp(24), kIdDebugDirEdit, instance_, ES_READONLY));
     remember(CreateButton(hwnd_, L"浏览…", ctrl_x + ctrl_w - Dp(75), y,
                           Dp(75), Dp(24), kIdChooseDir, instance_));
-    y += row_h + Dp(14);
+    y += row_h + Dp(6);
+
+    remember(CreateButton(hwnd_, L"查看设备日志…", ctrl_x, y, Dp(150), Dp(24),
+                          kIdViewDeviceLog, instance_));
+    remember(CreateButton(hwnd_, L"打开配置文件夹", ctrl_x + Dp(160), y, Dp(140), Dp(24),
+                          kIdOpenConfigFolder, instance_));
+    y += row_h + Dp(6);
+    end_section(section);
 
     const int btn_w = Dp(80);
     const int btn_h = Dp(30);
-    remember(CreateButton(hwnd_, L"打开配置文件夹", ctrl_x, y, Dp(140), btn_h,
-                          kIdOpenConfigFolder, instance_));
-    remember(CreateButton(hwnd_, L"按键手势…", ctrl_x + Dp(150), y, Dp(150), btn_h,
-                          kIdButtonGestures, instance_));
     remember(CreateButton(hwnd_, L"保存", Dp(kClientWidth - 200), y, btn_w, btn_h,
                           kIdSave, instance_));
     remember(CreateButton(hwnd_, L"取消", Dp(kClientWidth - 105), y, btn_w, btn_h,
