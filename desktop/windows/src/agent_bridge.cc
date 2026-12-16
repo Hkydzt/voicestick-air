@@ -15,6 +15,7 @@
 #include <cwchar>
 #include <cwctype>
 #include <mutex>
+#include <string_view>
 #include <thread>
 
 namespace voicestick {
@@ -51,6 +52,21 @@ std::string Base64Decode(const std::string& in) {
 std::string JsonString(cJSON* root, const char* key) {
     cJSON* item = cJSON_GetObjectItemCaseSensitive(root, key);
     return cJSON_IsString(item) && item->valuestring ? item->valuestring : "";
+}
+
+std::string CanonicalAgentKey(std::string_view text) {
+    std::string key;
+    for (char ch : text) {
+        const unsigned char c = static_cast<unsigned char>(ch);
+        if (std::isalnum(c)) key.push_back(static_cast<char>(std::tolower(c)));
+    }
+    if (key == "deepseekharness" || key == "deepseek") return "dsh";
+    if (key == "openaicodex" || key == "openaicodexcli") return "codexcli";
+    if (key == "githubcopilotcli" || key == "githubcopilot" || key == "copilotcli" || key == "copilot") return "githubcopilot";
+    if (key == "cursoragent" || key == "cursorcli") return "cursor";
+    if (key == "geminicli") return "geminicli";
+    if (key == "qwen" || key == "qwencodecli") return "qwencode";
+    return key;
 }
 
 bool EndsWithIgnoreCase(const std::wstring& text, const wchar_t* suffix) {
@@ -128,7 +144,10 @@ class AgentBridge::Impl {
 public:
     ~Impl() { Stop(); }
 
-    bool Start(uint16_t http_port, std::string* error) {
+    bool Start(uint16_t http_port, std::string* error,
+               const std::vector<std::string>& allowed_agents = {}) {
+        allowed_agent_keys_.clear();
+        for (const auto& agent : allowed_agents) allowed_agent_keys_.push_back(CanonicalAgentKey(agent));
         WSADATA data{};
         if (WSAStartup(MAKEWORD(2, 2), &data) != 0) {
             if (error) *error = "WSAStartup failed";
@@ -238,6 +257,7 @@ private:
         Item item;
         item.id = JsonString(root, "id");
         item.agent = JsonString(root, "agent");
+        item.agent_id = JsonString(root, "agent_id");
         item.title = JsonString(root, "title");
         item.message = JsonString(root, "message");
         cJSON* open = cJSON_GetObjectItemCaseSensitive(root, "open");
@@ -255,6 +275,12 @@ private:
         }
         cJSON_Delete(root);
         if (item.id.empty()) return;
+        const std::string agent_key = CanonicalAgentKey(item.agent_id.empty() ? item.agent : item.agent_id);
+        if (!allowed_agent_keys_.empty() &&
+            std::find(allowed_agent_keys_.begin(), allowed_agent_keys_.end(), agent_key) ==
+                allowed_agent_keys_.end()) {
+            return;
+        }
         std::lock_guard lock(mutex_);
         for (auto& existing : queue_) {
             if (existing.id == item.id) {
@@ -351,12 +377,14 @@ private:
     std::thread udp_thread_;
     std::mutex mutex_;
     std::vector<Item> queue_;
+    std::vector<std::string> allowed_agent_keys_;
 };
 
 AgentBridge::AgentBridge() : impl_(std::make_unique<Impl>()) {}
 AgentBridge::~AgentBridge() = default;
-bool AgentBridge::Start(uint16_t http_port, std::string* error) {
-    running_ = impl_->Start(http_port, error);
+bool AgentBridge::Start(uint16_t http_port, std::string* error,
+                         const std::vector<std::string>& allowed_agents) {
+    running_ = impl_->Start(http_port, error, allowed_agents);
     return running_;
 }
 void AgentBridge::Stop() {

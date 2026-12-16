@@ -145,3 +145,10 @@ curl -X POST http://127.0.0.1:17860/agent/complete \
 - 通知占屏期间只允许「主键单击」确认；其他 button.gesture 全部丢弃，不得触发滚轮/鼠标模式导致场景被覆盖。
 - `apply_mode_locked()` 必须按 scene 显隐 `s_tilt_scale_layer`：只有 IDLE/PAIRING/RECORDING 且 `s_tilt_scale_active` 时才显示。否则侧键长按的刻度尺会盖在 Agent 通知页上造成 LVGL 花屏。
 - 涉及文件：`firmware/main/main.c`（agent_notification_blocked、handle_button_gesture）、`firmware/boards/shared/ui_status/ui_status.c`（apply_mode_locked）。
+
+## 8. 主流 Agent 检测与复选框选择（2026-12-16）
+
+- `LocalAgentDetector` 扩成通用 probe：进程路径 + PATH 命令 + 配置/安装目录。除 Claude Desktop / Claude Code / DeepSeek Harness 外，还识别 OpenAI Codex CLI、Gemini CLI、GitHub Copilot CLI、Cursor、Windsurf、OpenCode、Aider、Qwen Code、Cline、Roo Code、Kilo Code、Continue、Trae。
+- 「扫描本机 Agent…」弹出一个带 **CheckBox** 的列表（带全选）并把已配置但本次未检测到的 id 也列出来；用户勾选哪些就写入 `agent_notify_agents`。
+- `agent_notify_agents` 在 `AgentBridge` 入队时用于 allowlist：按 `agent_id` 优先，否则把 `agent` 名称做规范化匹配（大小写、空格/下划线/连字符忽略；DSH=DeepSeek Harness 等别名）。**空列表 = 不筛选（全部接收）**，兼容旧配置。
+- HTTP 载荷可带可选 `agent_id`（推荐），如：`"agent_id": "codex_cli"`；没有时用 `agent` 名称匹配。

@@ -294,8 +294,10 @@
                                     <NumberBox Grid.Column="1" x:Name="AgentPortBox" Minimum="1024" Maximum="65535"
                                                SpinButtonPlacementMode="Inline" SmallChange="1" />
                                 </Grid>
-                                <TextBlock x:Name="AgentListText" Style="{StaticResource Hint}" />
+                                <TextBlock x:Name="AgentListText" Style="{StaticResource Hint}" TextWrapping="Wrap" />
                                 <Button x:Name="AgentScanButton" Content="扫描本机 Agent…" Click="AgentScan_Click" />
+                                <TextBlock Style="{StaticResource Hint}" TextWrapping="Wrap"
+                                           Text="点击「扫描本机 Agent…」后用复选框选择允许发送完成提醒的 Agent；不勾选 = 不筛选（全部接收）。" />
                             </StackPanel>
                         </Border>
                     </StackPanel>

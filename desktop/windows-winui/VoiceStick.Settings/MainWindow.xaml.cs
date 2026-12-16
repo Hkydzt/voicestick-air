@@ -99,8 +99,13 @@ public sealed partial class MainWindow : Window
 
     private void UpdateAgentListText()
     {
-        AgentListText.Text = "已配置的 Agent：" +
-            (_agentNotifyAgents.Count == 0 ? "(无)" : string.Join(", ", _agentNotifyAgents));
+        if (_agentNotifyAgents.Count == 0)
+        {
+            AgentListText.Text = "已选择：未设置（不筛选，全部接收）";
+            return;
+        }
+        var names = _agentNotifyAgents.Select(LocalAgentDetector.NameForId).Distinct(StringComparer.Ordinal);
+        AgentListText.Text = "已选择：" + string.Join("、", names);
     }
 
     private void Nav_SelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
@@ -255,30 +260,29 @@ public sealed partial class MainWindow : Window
         var agents = LocalAgentDetector.Detect();
         if (agents.Count == 0)
         {
-            await ShowMessage("扫描 Agent", "未在本机发现 Claude Desktop、Claude Code 或 DeepSeek Harness。");
+            await ShowMessage("扫描 Agent", "未在本机发现可识别的主流 Agent（Claude Code / Claude Desktop / DeepSeek Harness / Codex CLI / Gemini CLI / Copilot / Cursor 等）。");
             return;
         }
-        var added = 0;
-        foreach (var agent in agents)
+        var entries = new List<LocalAgentInfo>(agents);
+        foreach (var id in _agentNotifyAgents)
         {
-            if (_agentNotifyAgents.Contains(agent.Id, StringComparer.Ordinal)) continue;
-            var dialog = new ContentDialog
-            {
-                Title = "扫描 Agent",
-                Content = "发现 " + agent.Name + "\n\n" + agent.Path + "\n\n是否为它添加完成通知？",
-                PrimaryButtonText = "添加",
-                CloseButtonText = "不添加",
-                DefaultButton = ContentDialogButton.Primary,
-                XamlRoot = RootGrid.XamlRoot
-            };
-            if (await dialog.ShowAsync() == ContentDialogResult.Primary)
-            {
-                _agentNotifyAgents.Add(agent.Id);
-                ++added;
-            }
+            if (entries.Any(a => string.Equals(a.Id, id, StringComparison.Ordinal))) continue;
+            entries.Add(new LocalAgentInfo(id, LocalAgentDetector.NameForId(id), "已配置（本次未检测到）"));
         }
+        var picker = new AgentPickerContent(entries, _agentNotifyAgents, _agentNotifyAgents.Count == 0);
+        var dialog = new ContentDialog
+        {
+            Title = "扫描本机 Agent",
+            Content = picker.Root,
+            PrimaryButtonText = "确定",
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Primary,
+            XamlRoot = RootGrid.XamlRoot
+        };
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+        _agentNotifyAgents = picker.SelectedIds;
         UpdateAgentListText();
-        await ShowMessage("扫描 Agent", "扫描完成，已添加 " + added + " 个 Agent。");
+        StatusText.Text = "已选择 " + _agentNotifyAgents.Count + " 个 Agent，点击「保存」生效。";
     }
 
     private async void ApplyTrial_Click(object sender, RoutedEventArgs e)
