@@ -2,7 +2,7 @@
 
 English · [简体中文](README_ZH.md)
 
-Authoritative docs for **this fork** (version 0.6.44). Upstream is only a source for selective sync.
+Authoritative docs for **this fork** (version 0.6.45). Upstream is only a source for selective sync.
 
 | Document | English | 中文 | Scope |
 | --- | --- | --- | --- |

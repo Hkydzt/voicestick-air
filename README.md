@@ -13,7 +13,7 @@ short UI sound cues.
 
 ## Current status
 
-- Firmware / app version: **0.6.44**
+- Firmware / app version: **0.6.45**
 - Primary target: **M5Stack StickS3**, 135×240 ST7789, BMI270 IMU, ES8311 audio
 - Windows client is the main tested desktop client; macOS/Linux sources are kept in the repo
 - BLE is the only air-mouse transport (the earlier WiFi/UDP mouse path was removed)

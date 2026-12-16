@@ -11,7 +11,7 @@ VoiceStick Air 是基于 **M5Stack StickS3（ESP32-S3）** 的 BLE 语音输入 
 
 ## 当前状态
 
-- 固件 / 客户端版本：**0.6.44**
+- 固件 / 客户端版本：**0.6.45**
 - 主要目标硬件：**M5Stack StickS3**，135×240 ST7789，BMI270 IMU，ES8311 音频
 - Windows 客户端是主要测试客户端；macOS / Linux 源码保留
 - 空中鼠标只走 **BLE**（早期 WiFi/UDP 鼠标路径已移除）
