@@ -152,3 +152,8 @@ curl -X POST http://127.0.0.1:17860/agent/complete \
 - 「扫描本机 Agent…」弹出一个带 **CheckBox** 的列表（带全选）并把已配置但本次未检测到的 id 也列出来；用户勾选哪些就写入 `agent_notify_agents`。
 - `agent_notify_agents` 在 `AgentBridge` 入队时用于 allowlist：按 `agent_id` 优先，否则把 `agent` 名称做规范化匹配（大小写、空格/下划线/连字符忽略；DSH=DeepSeek Harness 等别名）。**空列表 = 不筛选（全部接收）**，兼容旧配置。
 - HTTP 载荷可带可选 `agent_id`（推荐），如：`"agent_id": "codex_cli"`；没有时用 `agent` 名称匹配。
+
+## 9. DSH 主键打开窗口修复（2026-12-16）
+
+- 问题：DSH 已在后台时，`SetForegroundWindow` 受 Windows 前台锁限制而失败（窗口不前置=“按了没打开”）；`SW_SHOW` 也不保证恢复最大化状态。
+- 修复：`ShowAndForegroundWindow()` 先 `AttachThreadInput` 到当前前台窗口线程再 `BringWindowToTop/SetForegroundWindow`；DSH 路径用 `SW_SHOWMAXIMIZED` 强制最大化（必要时 topmost 兜底）；`ActivateWindowForExecutable` 不再要求 `IsWindowVisible`，可找到隐藏/最小化的 DSH 主窗口。

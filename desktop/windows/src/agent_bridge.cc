@@ -87,11 +87,38 @@ std::wstring Utf8ToWide(std::string_view text) {
     return wide;
 }
 
-bool ActivateWindowForExecutable(const wchar_t* exe_suffix) {
-    struct State { const wchar_t* suffix; bool found; } state{exe_suffix, false};
+void ShowAndForegroundWindow(HWND hwnd, bool maximize) {
+    /* Windows foreground lock: a background sender's SetForegroundWindow normally
+     * fails. Attach to the current foreground thread's input queue so the call is
+     * permitted, then always bring the window back as a maximized top-level. */
+    const HWND foreground = GetForegroundWindow();
+    const DWORD foreground_thread = foreground ? GetWindowThreadProcessId(foreground, nullptr) : 0;
+    const DWORD current_thread = GetCurrentThreadId();
+    const bool attached = foreground_thread != 0 && foreground_thread != current_thread &&
+        AttachThreadInput(current_thread, foreground_thread, TRUE) != FALSE;
+    if (IsIconic(hwnd)) ShowWindow(hwnd, SW_RESTORE);
+    ShowWindow(hwnd, maximize ? SW_SHOWMAXIMIZED : SW_SHOW);
+    BringWindowToTop(hwnd);
+    SetForegroundWindow(hwnd);
+    if (GetForegroundWindow() != hwnd) {
+        /* Last resort for weird foreground locks: briefly elevate topmost. */
+        SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+        SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+        SetForegroundWindow(hwnd);
+    }
+    if (attached) AttachThreadInput(current_thread, foreground_thread, FALSE);
+}
+
+bool ActivateWindowForExecutable(const wchar_t* exe_suffix, bool maximize = false) {
+    struct State { const wchar_t* suffix; bool maximize; bool found; } state{exe_suffix, maximize, false};
     EnumWindows([](HWND hwnd, LPARAM lp) -> BOOL {
         auto* state = reinterpret_cast<State*>(lp);
-        if (!IsWindowVisible(hwnd) || GetWindowTextLengthW(hwnd) == 0) return TRUE;
+        /* Include hidden/minimized main windows: DSH may be in the background or
+         * tray. Do not reject visible-only; a titleless Electron helper is skipped
+         * by the title check below. */
+        if (GetWindowTextLengthW(hwnd) == 0) return TRUE;
         DWORD pid = 0;
         GetWindowThreadProcessId(hwnd, &pid);
         if (!pid) return TRUE;
@@ -104,10 +131,7 @@ bool ActivateWindowForExecutable(const wchar_t* exe_suffix) {
         if (!ok) return TRUE;
         const std::wstring name(path);
         if (!EndsWithIgnoreCase(name, state->suffix)) return TRUE;
-        if (IsIconic(hwnd)) ShowWindow(hwnd, SW_RESTORE);
-        else ShowWindow(hwnd, SW_SHOW);
-        BringWindowToTop(hwnd);
-        SetForegroundWindow(hwnd);
+        ShowAndForegroundWindow(hwnd, state->maximize);
         state->found = true;
         return FALSE;
     }, reinterpret_cast<LPARAM>(&state));
@@ -125,7 +149,7 @@ void OpenTarget(const std::string& kind, const std::string& url) {
                    [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     const bool is_dsh = kind == "dsh" || lower_url.find("deepseek harness.exe") != std::string::npos;
     if (is_dsh) {
-        if (ActivateWindowForExecutable(L"DeepSeek Harness.exe")) return;
+        if (ActivateWindowForExecutable(L"DeepSeek Harness.exe", true)) return;
         if (!url.empty()) {
             const std::wstring wide = Utf8ToWide(url);
             ShellExecuteW(nullptr, L"open", wide.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
