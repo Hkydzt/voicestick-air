@@ -6,12 +6,16 @@
 #include <shellapi.h>
 
 #include "cJSON.h"
+#include "app_config.h"
 
 #include <algorithm>
 #include <atomic>
 #include <cctype>
 #include <chrono>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <cwchar>
 #include <cwctype>
 #include <mutex>
@@ -45,6 +49,22 @@ std::string Base64Decode(const std::string& in) {
             out.push_back(static_cast<char>((val >> bits) & 0xff));
             bits -= 8;
         }
+    }
+    return out;
+}
+
+std::string Base64Encode(const std::vector<uint8_t>& data) {
+    static const char table[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    out.reserve((data.size() + 2) / 3 * 4);
+    for (std::size_t i = 0; i < data.size(); i += 3) {
+        const unsigned v = (static_cast<unsigned>(data[i]) << 16) |
+                           (i + 1 < data.size() ? static_cast<unsigned>(data[i + 1]) << 8 : 0) |
+                           (i + 2 < data.size() ? data[i + 2] : 0);
+        out.push_back(table[(v >> 18) & 63]);
+        out.push_back(table[(v >> 12) & 63]);
+        out.push_back(i + 1 < data.size() ? table[(v >> 6) & 63] : '=');
+        out.push_back(i + 2 < data.size() ? table[v & 63] : '=');
     }
     return out;
 }
@@ -175,6 +195,7 @@ public:
                const std::vector<std::string>& allowed_agents = {}) {
         allowed_agent_keys_.clear();
         for (const auto& agent : allowed_agents) allowed_agent_keys_.push_back(CanonicalAgentKey(agent));
+        LoadQueue();
         WSADATA data{};
         if (WSAStartup(MAKEWORD(2, 2), &data) != 0) {
             if (error) *error = "WSAStartup failed";
@@ -195,7 +216,7 @@ public:
 
         sockaddr_in http_addr{};
         http_addr.sin_family = AF_INET;
-        http_addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        http_addr.sin_addr.s_addr = htonl(INADDR_ANY);
         http_addr.sin_port = htons(http_port);
         if (bind(http_socket_, (sockaddr*)&http_addr, sizeof(http_addr)) != 0 ||
             listen(http_socket_, 8) != 0) {
@@ -250,6 +271,7 @@ private:
             const auto split = request.find("\r\n\r\n");
             std::string body;
             std::string path;
+            std::string method;
             if (split != std::string::npos) {
                 const std::string headers = request.substr(0, split);
                 const auto line_end = headers.find("\r\n");
@@ -257,6 +279,7 @@ private:
                 const auto first_space = first_line.find(' ');
                 const auto second_space = first_line.find(' ', first_space + 1);
                 if (first_space != std::string::npos && second_space != std::string::npos) {
+                    method = first_line.substr(0, first_space);
                     path = first_line.substr(first_space + 1, second_space - first_space - 1);
                 }
                 const auto marker = headers.find("Content-Length:");
@@ -269,11 +292,19 @@ private:
                     if ((int)body.size() > length) body.resize(length);
                 }
             }
-            const bool ok = path == "/agent/complete" && !body.empty();
-            if (ok) HandleComplete(body);
-            const char* response = ok ? "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}"
-                                      : "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-            send(client, response, (int)strlen(response), 0);
+            bool ok = false;
+            std::string reply = "{}";
+            if (method == "POST" && path == "/agent/complete" && !body.empty()) {
+                HandleComplete(body);
+                ok = true;
+            } else if (method == "GET" && path.rfind("/agent/pending", 0) == 0) {
+                reply = PendingJson();
+                ok = true;
+            }
+            std::string response = "HTTP/1.1 " + std::string(ok ? "200 OK" : "400 Bad Request") +
+                "\r\nContent-Type: application/json\r\nContent-Length: " +
+                std::to_string(reply.size()) + "\r\nConnection: close\r\n\r\n" + reply;
+            send(client, response.c_str(), (int)response.size(), 0);
             closesocket(client);
         }
     }
@@ -312,10 +343,113 @@ private:
         for (auto& existing : queue_) {
             if (existing.id == item.id) {
                 existing = item;
+                PersistQueueLocked();
                 return;
             }
         }
         queue_.push_back(std::move(item));
+        PersistQueueLocked();
+    }
+
+    void LoadQueue() {
+        std::error_code ec;
+        const auto path = AppConfig::ConfigDirectory() / L"agent_queue.json";
+        if (!std::filesystem::exists(path, ec)) return;
+        std::ifstream in(path, std::ios::binary);
+        if (!in) return;
+        std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        cJSON* arr = cJSON_Parse(text.c_str());
+        if (!cJSON_IsArray(arr)) {
+            if (arr) cJSON_Delete(arr);
+            return;
+        }
+        std::lock_guard lock(mutex_);
+        queue_.clear();
+        cJSON* element = nullptr;
+        cJSON_ArrayForEach(element, arr) {
+            Item item;
+            item.id = JsonString(element, "id");
+            item.agent = JsonString(element, "agent");
+            item.agent_id = JsonString(element, "agent_id");
+            item.title = JsonString(element, "title");
+            item.message = JsonString(element, "message");
+            cJSON* open = cJSON_GetObjectItemCaseSensitive(element, "open");
+            if (cJSON_IsObject(open)) {
+                item.open_kind = JsonString(open, "kind");
+                item.open_url = JsonString(open, "url");
+            }
+            const std::string icon_b64 = JsonString(element, "icon_rgb565_base64");
+            if (!icon_b64.empty()) {
+                auto icon = Base64Decode(icon_b64);
+                if (icon.size() >= 2048) {
+                    icon.resize(2048);
+                    item.icon.assign(icon.begin(), icon.end());
+                }
+            }
+            if (!item.id.empty()) queue_.push_back(std::move(item));
+        }
+        cJSON_Delete(arr);
+    }
+
+    void PersistQueueLocked() {
+        cJSON* arr = cJSON_CreateArray();
+        if (!arr) return;
+        for (const auto& item : queue_) {
+            cJSON* o = cJSON_CreateObject();
+            if (!o) continue;
+            cJSON_AddStringToObject(o, "id", item.id.c_str());
+            cJSON_AddStringToObject(o, "agent", item.agent.c_str());
+            cJSON_AddStringToObject(o, "agent_id", item.agent_id.c_str());
+            cJSON_AddStringToObject(o, "title", item.title.c_str());
+            cJSON_AddStringToObject(o, "message", item.message.c_str());
+            cJSON* open = cJSON_CreateObject();
+            cJSON_AddStringToObject(open, "kind", item.open_kind.c_str());
+            cJSON_AddStringToObject(open, "url", item.open_url.c_str());
+            cJSON_AddItemToObject(o, "open", open);
+            if (!item.icon.empty()) {
+                const std::string b64 = Base64Encode(item.icon);
+                cJSON_AddStringToObject(o, "icon_rgb565_base64", b64.c_str());
+            }
+            cJSON_AddItemToArray(arr, o);
+        }
+        char* text = cJSON_PrintUnformatted(arr);
+        cJSON_Delete(arr);
+        if (!text) return;
+        const auto dir = AppConfig::ConfigDirectory();
+        std::error_code ec;
+        std::filesystem::create_directories(dir, ec);
+        const auto path = dir / L"agent_queue.json";
+        const auto temp = dir / L"agent_queue.json.tmp";
+        {
+            std::ofstream out(temp, std::ios::binary | std::ios::trunc);
+            if (out) out.write(text, static_cast<std::streamsize>(std::strlen(text)));
+        }
+        if (!MoveFileExW(temp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+            std::error_code rename_ec;
+            std::filesystem::rename(temp, path, rename_ec);
+        }
+        cJSON_free(text);
+    }
+
+    std::string PendingJson() {
+        std::lock_guard lock(mutex_);
+        if (queue_.empty()) return "{\"pending\":false}";
+        const Item& item = queue_.front();
+        cJSON* root = cJSON_CreateObject();
+        cJSON_AddStringToObject(root, "type", "agent");
+        cJSON_AddStringToObject(root, "id", item.id.c_str());
+        cJSON_AddStringToObject(root, "agent", item.agent.c_str());
+        cJSON_AddStringToObject(root, "title", item.title.c_str());
+        cJSON_AddStringToObject(root, "message", item.message.c_str());
+        cJSON_AddNumberToObject(root, "index", 1);
+        cJSON_AddNumberToObject(root, "count", (double)queue_.size());
+        cJSON_AddNumberToObject(root, "icon_chunks", item.icon.empty() ? 0 : 2);
+        char* text = cJSON_PrintUnformatted(root);
+        cJSON_Delete(root);
+        if (!text) return "{\"pending\":false}";
+        std::string json(text);
+        cJSON_free(text);
+        return json;
     }
 
     void UdpLoop() {
@@ -337,7 +471,10 @@ private:
                         const std::string type = JsonString(root, "type");
                         const std::string id = JsonString(root, "id");
                         cJSON_Delete(root);
-                        if (type == "ack") {
+                        if (type == "agent.pending" || type == "agent.pending_request") {
+                            SendCurrentTo(peer);
+                            last_broadcast = std::chrono::steady_clock::now() - std::chrono::seconds(10);
+                        } else if (type == "ack") {
                             Item done;
                             bool found = false;
                             {
@@ -345,6 +482,7 @@ private:
                                 if (!queue_.empty() && queue_.front().id == id) {
                                     done = queue_.front();
                                     queue_.erase(queue_.begin());
+                                    PersistQueueLocked();
                                     found = true;
                                 }
                             }
@@ -361,7 +499,7 @@ private:
         }
     }
 
-    void BroadcastCurrent() {
+    void SendCurrentTo(const sockaddr_in& addr) {
         Item item;
         int count = 0;
         {
@@ -374,6 +512,7 @@ private:
         cJSON_AddStringToObject(root, "type", "agent");
         cJSON_AddStringToObject(root, "id", item.id.c_str());
         cJSON_AddStringToObject(root, "agent", item.agent.c_str());
+        cJSON_AddStringToObject(root, "agent_id", item.agent_id.c_str());
         cJSON_AddStringToObject(root, "title", item.title.c_str());
         cJSON_AddStringToObject(root, "message", item.message.c_str());
         cJSON_AddNumberToObject(root, "index", 1);
@@ -382,10 +521,6 @@ private:
         char* text = cJSON_PrintUnformatted(root);
         cJSON_Delete(root);
         if (!text) return;
-        sockaddr_in addr{};
-        addr.sin_family = AF_INET;
-        addr.sin_port = htons(kDevicePort);
-        addr.sin_addr.s_addr = htonl(INADDR_BROADCAST);
         sendto(udp_socket_, text, (int)strlen(text), 0, (sockaddr*)&addr, sizeof(addr));
         cJSON_free(text);
         for (int i = 0; i < 2 && !item.icon.empty(); ++i) {
@@ -395,6 +530,14 @@ private:
             sendto(udp_socket_, (const char*)packet, sizeof(packet), 0,
                    (sockaddr*)&addr, sizeof(addr));
         }
+    }
+
+    void BroadcastCurrent() {
+        sockaddr_in addr{};
+        addr.sin_family = AF_INET;
+        addr.sin_port = htons(kDevicePort);
+        addr.sin_addr.s_addr = htonl(INADDR_BROADCAST);
+        SendCurrentTo(addr);
     }
 
     std::atomic<bool> running_{false};

@@ -158,3 +158,11 @@ curl -X POST http://127.0.0.1:17860/agent/complete \
 - 问题：DSH 已在后台时，`SetForegroundWindow` 受 Windows 前台锁限制而失败（窗口不前置=“按了没打开”）；`SW_SHOW` 也不保证恢复最大化状态。
 - 修复：`ShowAndForegroundWindow()` 先 `AttachThreadInput` 到当前前台窗口线程再 `BringWindowToTop/SetForegroundWindow`；DSH 路径用 `SW_SHOWMAXIMIZED` 强制最大化（必要时 topmost 兜底）；`ActivateWindowForExecutable` 不再要求 `IsWindowVisible`，可找到隐藏/最小化的 DSH 主窗口。
 - 2026-12-16：修复 allowlist 后 Claude Code 提醒失效。Claude Code Stop hook 的 `voicestick-agent-stop.sh` 原来发 `"agent":"Claude"`，规范化后无法匹配 `claude_code`；`CanonicalAgentKey` 增加 `claude` → `claudecode` 别名，并把 .sh/.ps1 hook 都补上 `"agent_id":"claude_code"`（.sh 的 agent 改为 `Claude Code`）。
+
+## 10. 深睡补收：队列持久化 + pending 主动拉取（2026-12-16）
+
+- 深睡时 ESP32 的 WiFi/BLE 断电无法收通知，只能“醒来补收”。
+- `AgentBridge` 队列持久化到 `%APPDATA%\VoiceStick\agent_queue.json`（启动 LoadQueue，入队/去重/ACK 出队即 PersistQueueLocked；含 icon base64）。客户端重启不丢未确认项。
+- HTTP 监听改为 `0.0.0.0`（原 127.0.0.1）：新增 `GET /agent/pending` 返回队首同一份 agent JSON（`{"pending":false}` 表示无），可重复查询。
+- UDP 17862 新增 `{"type":"agent.pending"}` 询问：AgentBridge 立即 `SendCurrentTo(peer)` 回队首，不等2.5秒广播。
+- 设备 `agent_udp_task`：WiFi 连接（wifi_manager_get_status.connected）后立刻 `agent_send_pending_query()`，主动领队首；之后照常接收广播/图标。

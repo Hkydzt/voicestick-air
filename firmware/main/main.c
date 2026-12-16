@@ -2397,6 +2397,19 @@ static bool agent_notification_blocked(void)
     return s_agent_alert_active;
 }
 
+static void agent_send_pending_query(void)
+{
+    if (s_agent_udp_sock < 0) return;
+    struct sockaddr_in addr = {0};
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(17862);
+    addr.sin_addr.s_addr = htonl(INADDR_BROADCAST);
+    const char *msg = "{\"type\":\"agent.pending\"}";
+    (void)sendto(s_agent_udp_sock, msg, strlen(msg), 0,
+                 (struct sockaddr *)&addr, sizeof(addr));
+    ESP_LOGI(TAG, "agent pending query sent (wifi connected)");
+}
+
 static void agent_udp_task(void *arg)
 {
     (void)arg;
@@ -2431,6 +2444,16 @@ static void agent_udp_task(void *arg)
         vTaskDelete(NULL);
         return;
     }
+    /* WiFi came up after sleep: ask the bridge for the head of its persisted
+     * queue immediately, instead of waiting for the 2.5 s rebroadcast tick. */
+    while (true) {
+        wifi_manager_status_t st;
+        wifi_manager_get_status(&st);
+        if (st.connected) break;
+        vTaskDelay(pdMS_TO_TICKS(500));
+    }
+    agent_send_pending_query();
+
     uint8_t buf[1400];
     while (true) {
         struct sockaddr_in peer;
