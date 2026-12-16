@@ -89,6 +89,7 @@ public sealed partial class MainWindow : Window
         StatusText.Text = "配置文件：" + _store.FilePath;
         _loading = false;
         UpdateTrialVisibility();
+        RefreshInputHistoryView();
     }
 
     private void UpdateTrialVisibility()
@@ -108,6 +109,24 @@ public sealed partial class MainWindow : Window
         AgentListText.Text = "已选择：" + string.Join("、", names);
     }
 
+    private void RefreshInputHistoryView()
+    {
+        try
+        {
+            var path = Path.Combine(ConfigStore.ConfigDirectory, "history.tsv");
+            var entries = InputHistoryStore.LoadLatest(path);
+            HistoryList.Items.Clear();
+            foreach (var entry in entries) HistoryList.Items.Add(entry.Display);
+            HistorySummaryText.Text = entries.Count == 0
+                ? "暂无输入历史"
+                : "最近 " + entries.Count + " 条（最多保留 10 条）";
+        }
+        catch (Exception ex)
+        {
+            HistorySummaryText.Text = "读取输入历史失败：" + ex.Message;
+        }
+    }
+
     private void Nav_SelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
     {
         var tag = (args.SelectedItemContainer as NavigationViewItem)?.Tag?.ToString() ?? "recognition";
@@ -117,6 +136,8 @@ public sealed partial class MainWindow : Window
         InputPage.Visibility = tag == "input" ? Visibility.Visible : Visibility.Collapsed;
         AgentPage.Visibility = tag == "agent" ? Visibility.Visible : Visibility.Collapsed;
         DebugPage.Visibility = tag == "debug" ? Visibility.Visible : Visibility.Collapsed;
+        HistoryPage.Visibility = tag == "history" ? Visibility.Visible : Visibility.Collapsed;
+        if (tag == "history") RefreshInputHistoryView();
         ContentScroll.ChangeView(null, 0, null, true);
     }
 

@@ -193,7 +193,10 @@ void VoiceStickCoordinator::HeartbeatWatchdogLoop() {
     }
 }
 
+static void TrimHistoryFile(const std::filesystem::path& path, std::size_t max_lines);
+
 void VoiceStickCoordinator::Start() {
+    TrimHistoryFile(AppConfig::ConfigDirectory() / L"history.tsv", 10);
     ble_->on_connection_change = [this](std::vector<ConnectedDevice> devices) {
         if (is_shutdown_) return;
         const auto is_disconnected = [&devices](const std::string& id) {
@@ -1675,13 +1678,32 @@ void VoiceStickCoordinator::CancelShortRecording() {
     EnterReady("short_recording");
 }
 
+static void TrimHistoryFile(const std::filesystem::path& path, std::size_t max_lines) {
+    try {
+        std::ifstream in(path, std::ios::binary);
+        if (!in) return;
+        std::vector<std::string> lines;
+        std::string line;
+        while (std::getline(in, line)) {
+            if (!line.empty()) lines.push_back(line);
+        }
+        in.close();
+        if (lines.size() <= max_lines) return;
+        std::ofstream out(path, std::ios::binary | std::ios::trunc);
+        if (!out) return;
+        for (std::size_t i = lines.size() - max_lines; i < lines.size(); ++i) out << lines[i] << '\n';
+    } catch (...) {
+    }
+}
+
 static void AppendHistoryLine(const std::string& device_id, const std::string& text) {
     if (text.empty()) return;
     try {
         std::error_code ec;
         const auto dir = AppConfig::ConfigDirectory();
         std::filesystem::create_directories(dir, ec);
-        std::ofstream out(dir / L"history.tsv", std::ios::app | std::ios::binary);
+        const auto path = dir / L"history.tsv";
+        std::ofstream out(path, std::ios::app | std::ios::binary);
         if (!out) return;
         std::time_t t = std::time(nullptr);
         std::tm tmv{};
@@ -1691,6 +1713,8 @@ static void AppendHistoryLine(const std::string& device_id, const std::string& t
         std::string clean = text;
         for (char& c : clean) { if (c == '\t' || c == '\n' || c == '\r') c = ' '; }
         out << ts << '\t' << device_id << '\t' << clean << '\n';
+        out.close();
+        TrimHistoryFile(path, 10);
     } catch (...) {
     }
 }

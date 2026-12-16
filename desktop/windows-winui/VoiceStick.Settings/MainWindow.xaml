@@ -43,6 +43,7 @@
                         SelectionChanged="Nav_SelectionChanged">
             <NavigationView.MenuItems>
                 <NavigationViewItem Content="识别与热词" Tag="recognition" />
+                <NavigationViewItem Content="输入历史" Tag="history" />
                 <NavigationViewItem Content="润色设置" Tag="polish" />
                 <NavigationViewItem Content="界面显示" Tag="display" />
                 <NavigationViewItem Content="输入与交互" Tag="input" />
@@ -94,6 +95,17 @@
                                          PlaceholderText="热词之间用空格或逗号分隔" />
                                 <TextBlock Style="{StaticResource Hint}" Text="热词之间用空格或逗号分隔。候选词需要你审核后再保存。" />
                                 <Button x:Name="SuggestHotwordsButton" Content="从历史生成热词…" Click="SuggestHotwords_Click" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <StackPanel x:Name="HistoryPage" Spacing="16" Visibility="Collapsed">
+                        <TextBlock Text="输入历史" FontSize="28" FontWeight="SemiBold" />
+                        <TextBlock Style="{StaticResource Hint}" Text="最近 10 条语音输入，保存在本机 history.tsv；客户端重启或设备重启后仍可查看。" />
+                        <Border Style="{StaticResource SettingsCard}">
+                            <StackPanel Spacing="8">
+                                <TextBlock x:Name="HistorySummaryText" Style="{StaticResource Hint}" />
+                                <ListView x:Name="HistoryList" SelectionMode="None" IsItemClickEnabled="False" />
                             </StackPanel>
                         </Border>
                     </StackPanel>
