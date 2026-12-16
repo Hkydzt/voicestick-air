@@ -150,10 +150,11 @@ curl -X POST http://127.0.0.1:17860/agent/complete \
 
 - `LocalAgentDetector` 扩成通用 probe：进程路径 + PATH 命令 + 配置/安装目录。除 Claude Desktop / Claude Code / DeepSeek Harness 外，还识别 OpenAI Codex CLI、Gemini CLI、GitHub Copilot CLI、Cursor、Windsurf、OpenCode、Aider、Qwen Code、Cline、Roo Code、Kilo Code、Continue、Trae。
 - 「扫描本机 Agent…」弹出一个带 **CheckBox** 的列表（带全选）并把已配置但本次未检测到的 id 也列出来；用户勾选哪些就写入 `agent_notify_agents`。
-- `agent_notify_agents` 在 `AgentBridge` 入队时用于 allowlist：按 `agent_id` 优先，否则把 `agent` 名称做规范化匹配（大小写、空格/下划线/连字符忽略；DSH=DeepSeek Harness 等别名）。**空列表 = 不筛选（全部接收）**，兼容旧配置。
+- `agent_notify_agents` 在 `AgentBridge` 入队时用于 allowlist：按 `agent_id` 优先，否则把 `agent` 名称做规范化匹配（大小写、空格/下划线/连字符忽略；DSH=DeepSeek Harness 等别名；**旧版 Claude Code Stop hook 的 `agent:"Claude"` 归类为 `claude_code`**，不是 `claude_desktop`）。**空列表 = 不筛选（全部接收）**，兼容旧配置。
 - HTTP 载荷可带可选 `agent_id`（推荐），如：`"agent_id": "codex_cli"`；没有时用 `agent` 名称匹配。
 
 ## 9. DSH 主键打开窗口修复（2026-12-16）
 
 - 问题：DSH 已在后台时，`SetForegroundWindow` 受 Windows 前台锁限制而失败（窗口不前置=“按了没打开”）；`SW_SHOW` 也不保证恢复最大化状态。
 - 修复：`ShowAndForegroundWindow()` 先 `AttachThreadInput` 到当前前台窗口线程再 `BringWindowToTop/SetForegroundWindow`；DSH 路径用 `SW_SHOWMAXIMIZED` 强制最大化（必要时 topmost 兜底）；`ActivateWindowForExecutable` 不再要求 `IsWindowVisible`，可找到隐藏/最小化的 DSH 主窗口。
+- 2026-12-16：修复 allowlist 后 Claude Code 提醒失效。Claude Code Stop hook 的 `voicestick-agent-stop.sh` 原来发 `"agent":"Claude"`，规范化后无法匹配 `claude_code`；`CanonicalAgentKey` 增加 `claude` → `claudecode` 别名，并把 .sh/.ps1 hook 都补上 `"agent_id":"claude_code"`（.sh 的 agent 改为 `Claude Code`）。

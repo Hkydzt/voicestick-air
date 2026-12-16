@@ -61,6 +61,9 @@ std::string CanonicalAgentKey(std::string_view text) {
         if (std::isalnum(c)) key.push_back(static_cast<char>(std::tolower(c)));
     }
     if (key == "deepseekharness" || key == "deepseek") return "dsh";
+    /* The Claude Code Stop hook historically posts agent="Claude" (not "Claude Code");
+     * treat that bare name as Claude Code, not Claude Desktop. */
+    if (key == "claude" || key == "claudecli" || key == "claudecodecli") return "claudecode";
     if (key == "openaicodex" || key == "openaicodexcli") return "codexcli";
     if (key == "githubcopilotcli" || key == "githubcopilot" || key == "copilotcli" || key == "copilot") return "githubcopilot";
     if (key == "cursoragent" || key == "cursorcli") return "cursor";
