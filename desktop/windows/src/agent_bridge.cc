@@ -99,8 +99,8 @@ void ShowAndForegroundWindow(HWND hwnd, bool maximize) {
     if (IsIconic(hwnd)) ShowWindow(hwnd, SW_RESTORE);
     ShowWindow(hwnd, maximize ? SW_SHOWMAXIMIZED : SW_SHOW);
     BringWindowToTop(hwnd);
-    SetForegroundWindow(hwnd);
-    if (GetForegroundWindow() != hwnd) {
+    const BOOL foregrounded = SetForegroundWindow(hwnd);
+    if (!foregrounded) {
         /* Last resort for weird foreground locks: briefly elevate topmost. */
         SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
                      SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
