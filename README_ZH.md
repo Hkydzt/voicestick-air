@@ -126,6 +126,8 @@ python "$env:IDF_PATH\tools\idf.py" -B build-ui -p COMx flash
 ```
 其他板：`-B build-voicestick-c3` / `-B build-magiclick-2p5`。
 
+> **新买的 M5Stack StickS3 第一次烧录**（还是原厂固件）请先看 [docs/flashing-new-sticks3_ZH.md](docs/flashing-new-sticks3_ZH.md)：原厂分区表和当前 VoiceStick 不同，必须先 USB 整片擦除，再按 4 个地址写 bootloader、partition table、ota_data_initial、app，不能只烧 app 到 `0x10000`。
+
 ### Windows 客户端
 先退出正在运行的 VoiceStick，再：
 ```powershell

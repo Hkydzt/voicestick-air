@@ -23,7 +23,7 @@ python "$env:IDF_PATH\tools\idf.py" -B build-ui build        # StickS3
 # 其它板：-B build-voicestick-c3 / -B build-magiclick-2p5
 ```
 
-烧录：USB（USB Serial/JTAG，VID_303A，形如 COMxx）用 esptool 或 `idf.py -p COMx flash`；也可用 Windows 客户端「设备名 → 从本地固件文件更新…」（BLE 本地 OTA，免线）。`firmware/version.txt` 与根 `VERSION` 必须同步（OTA 判定依赖版本）。
+烧录：USB（USB Serial/JTAG，VID_303A，形如 COMxx）用 esptool 或 `idf.py -p COMx flash`；也可用 Windows 客户端「设备名 → 从本地固件文件更新…」（BLE 本地 OTA，免线）。**新买的 M5Stack StickS3（原厂固件）首次烧录**先看 `docs/flashing-new-sticks3_ZH.md`：原厂分区表不同，必须先 USB 整片擦除再按 4 个地址烧 4 段，不能只烧 app。`firmware/version.txt` 与根 `VERSION` 必须同步（OTA 判定依赖版本）。
 
 ## 构建与测试（桌面）
 

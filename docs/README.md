@@ -12,6 +12,7 @@ Authoritative docs for **this fork** (version 0.6.45). Upstream is only a source
 | BLE pairing | [ble-pairing.md](ble-pairing.md) | [ble-pairing_ZH.md](ble-pairing_ZH.md) | Pairing flow, Windows re-pairing bug |
 | Volcengine ASR | [volcengine-asr.md](volcengine-asr.md) | [volcengine-asr_ZH.md](volcengine-asr_ZH.md) | Endpoint/headers/payload/errors |
 | Release process | [release.md](release.md) | [release_ZH.md](release_ZH.md) | Version sources and release flows |
+| First flash for a new board | [flashing-new-sticks3.md](flashing-new-sticks3.md) | [flashing-new-sticks3_ZH.md](flashing-new-sticks3_ZH.md) | USB first-flash guide for a factory M5Stack StickS3 |
 | Engineering standards | [engineering-standards.md](engineering-standards.md) | (中文原稿) | Coding/architecture/concurrency/tests |
 | New-feature test plan | [new_feature_test_plan.md](new_feature_test_plan.md) | (中文原稿) | Manual acceptance checklist |
 | UI design system | [../design/OBSIDIAN_UI_SYSTEM.md](../design/OBSIDIAN_UI_SYSTEM.md) | (中文原稿) | Obsidian dark UI language + mockups |

@@ -12,6 +12,7 @@
 | BLE 配对 | [ble-pairing.md](ble-pairing.md) | [ble-pairing_ZH.md](ble-pairing_ZH.md) | 配对流程、Windows 重配对问题 |
 | 火山 ASR | [volcengine-asr.md](volcengine-asr.md) | [volcengine-asr_ZH.md](volcengine-asr_ZH.md) | 地址/头/请求/错误码 |
 | 发布流程 | [release.md](release.md) | [release_ZH.md](release_ZH.md) | 版本来源与发布步骤 |
+| 新板首次烧录 | [flashing-new-sticks3.md](flashing-new-sticks3.md) | [flashing-new-sticks3_ZH.md](flashing-new-sticks3_ZH.md) | M5Stack StickS3 新板（原厂固件）USB 串口烧录 |
 | 工程规范 | [engineering-standards.md](engineering-standards.md) | （中文原稿） | 编码/架构/并发/测试 |
 | 新功能测试清单 | [new_feature_test_plan.md](new_feature_test_plan.md) | （中文原稿） | 人工验收清单 |
 | UI 设计语言 | [../design/OBSIDIAN_UI_SYSTEM.md](../design/OBSIDIAN_UI_SYSTEM.md) | （中文原稿） | Obsidian 暗色设计语言与视觉稿 |
