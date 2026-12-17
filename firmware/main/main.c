@@ -687,13 +687,6 @@ static bool start_audio_capture(void)
         ESP_LOGE(TAG, "acquire recording pm lock failed: %s", esp_err_to_name(err));
         return false;
     }
-    {
-        const esp_err_t cue_err = board_speaker_play_record_start();
-        if (cue_err != ESP_OK) {
-            ESP_LOGW(TAG, "record start cue failed: %s", esp_err_to_name(cue_err));
-            (void)board_speaker_play_cue(3);
-        }
-    }
     err = audio_pipeline_start(s_audio_stream.stream_id, s_audio_stream.seq);
     if (err != ESP_OK) {
         release_recording_pm_locks();
@@ -705,6 +698,16 @@ static bool start_audio_capture(void)
     note_activity();
     if (s_audio_stream.local_display_feedback) {
         ui_status_set_recording(s_audio_stream.stream_id);
+    }
+    /* The C6->E6 cue blocks ~660ms (play_pcm_ex waits for playback + drain).
+     * Play it only after the pipeline is already capturing so the recording
+     * start is not held up by the cue. */
+    {
+        const esp_err_t cue_err = board_speaker_play_record_start();
+        if (cue_err != ESP_OK) {
+            ESP_LOGW(TAG, "record start cue failed: %s", esp_err_to_name(cue_err));
+            (void)board_speaker_play_cue(3);
+        }
     }
     return true;
 }
