@@ -699,10 +699,17 @@ static bool start_audio_capture(void)
     if (s_audio_stream.local_display_feedback) {
         ui_status_set_recording(s_audio_stream.stream_id);
     }
-    /* Do NOT play the record-start cue here: after audio_pipeline_start() has
-     * opened the shared ES8311 ADC/I2S, the cue's init_output opens its DAC on
-     * the same codec/port and kills capture (empty_final_done). The cue also
-     * blocks ~660ms. Skip it so recording starts fast and the mic still works. */
+    /* Recording is already running here, so the cue no longer delays the
+     * state transition. Its DAC setup resets the shared ES8311 ADC path, so
+     * re-open the input side afterwards before returning. */
+    const esp_err_t cue_err = board_speaker_play_record_start();
+    if (cue_err != ESP_OK) {
+        ESP_LOGW(TAG, "record start cue failed: %s", esp_err_to_name(cue_err));
+    }
+    const esp_err_t reopen_err = audio_pipeline_reopen_input();
+    if (reopen_err != ESP_OK) {
+        ESP_LOGW(TAG, "reopen audio input after cue failed: %s", esp_err_to_name(reopen_err));
+    }
     return true;
 }
 

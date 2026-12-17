@@ -379,3 +379,11 @@ uint32_t audio_pipeline_next_seq(void)
 {
     return atomic_load(&s_seq);
 }
+
+esp_err_t audio_pipeline_reopen_input(void)
+{
+    /* After a record-start cue reconfigured the shared ES8311 for DAC output,
+     * re-open the ADC side so the running capture task gets microphone data again. */
+    audio_input_close();
+    return audio_input_open();
+}
