@@ -206,6 +206,7 @@ static float s_att_filt_ay;
 static bool s_att_filt_init;
 static bool s_tilt_reset_req;
 static bool s_side_active;          /* side button currently held (tilt on) */
+static int64_t s_button_fast_until_us;
 static bool s_mouse_mode;           /* mouse-like focus mode (toggled by primary triple-click) */
 static bool s_mouse_ui_cal_done;
 static bool s_mouse_scroll_mode;   /* side held -> tilt = wheel scroll */
@@ -576,6 +577,10 @@ static void update_ble_link_speed(void)
         (void)voice_ble_request_fast_interval();
     } else if (s_imu_stream.active && s_imu_stream.rate_hz >= 100) {
         (void)voice_ble_request_game_interval();
+    } else if (s_audio_stream.capturing || esp_timer_get_time() < s_button_fast_until_us) {
+        /* A record_toggle action now goes host round-trip; keep the link fast
+         * so audio.capture_toggle is not stuck behind slow conn latency. */
+        (void)voice_ble_request_fast_interval();
     } else if (!s_handshake_window_open) {
         (void)voice_ble_request_slow_interval();
     }
@@ -2530,6 +2535,11 @@ static void handle_button_gesture(const app_event_t *event)
     const char *gname = button_gesture_name(event->gesture);
     const bool is_primary = strcmp(s_buttons[idx].name, "primary") == 0;
     const bool is_secondary = strcmp(s_buttons[idx].name, "secondary") == 0;
+    /* The button.gesture went to the host; pre-emptively switch to a fast BLE
+     * connection event schedule so the host's record_toggle RPC is quick
+     * rather than waiting out slave latency (was ~2.4s at slow interval). */
+    s_button_fast_until_us = esp_timer_get_time() + 1500000;
+    update_ble_link_speed();
     if (s_agent_alert_active) {
         /* While the alert owns the screen only the primary single click may
          * dismiss it; all other button gestures must not reach wheel/mouse/etc. */
