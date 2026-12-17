@@ -1792,6 +1792,10 @@ static void handle_button_event(const app_event_t *event)
     const uint32_t bit = 1u << idx;
     if (down) {
         s_buttons_mask |= bit;
+        /* Start the fast-link boost at press-down (not only after gesture
+         * detection) so the L2CAP interval update can finish before the host
+         * answers the record_toggle RPC. */
+        s_button_fast_until_us = esp_timer_get_time() + 2000000;
     } else {
         s_buttons_mask &= ~bit;
     }
