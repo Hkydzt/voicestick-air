@@ -10,6 +10,7 @@
 #include "settings_dialog.h"
 #include "http_server.h"
 #include "subtitle_window.h"
+#include "release_update.h"
 #include "voice_stick_coordinator.h"
 #include "wifi_dialog.h"
 
@@ -93,6 +94,7 @@ private:
     void ShowFirmwareUpdatePrompt(std::string device_id, DeviceFirmwareInfo info);
     void ShowAppUpdateRequiredForFirmware(const std::string& minimum_version);
     void CheckForUpdates();
+    void StartClientUpdate(const LatestReleaseInfo& release);
     void PairDevice(const std::string& device_id, std::uint64_t bluetooth_address,
                     BluetoothAddressKind address_kind, const std::string& name);
     void HandlePairingCompleted(const std::string& device_id, std::optional<DeviceInfo> info);
@@ -140,6 +142,7 @@ private:
     bool is_tray_menu_open_ = false;
     bool is_showing_firmware_prompt_ = false;
     bool update_check_in_progress_ = false;
+    bool client_update_in_progress_ = false;
 };
 
 } // namespace voicestick

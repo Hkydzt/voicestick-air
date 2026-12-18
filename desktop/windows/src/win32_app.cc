@@ -22,8 +22,10 @@
 #include <atomic>
 #include <cctype>
 #include <cstdint>
+#include <cstdlib>
 #include <exception>
 #include <filesystem>
+#include <fstream>
 #include <iterator>
 #include <optional>
 #include <thread>
@@ -803,6 +805,7 @@ void Win32App::CheckForUpdates() {
             message += L"最新客户端：" + Utf16(release->version) +
                        (app_newer ? L"（可更新）" : L"（已是最新）") + L"\n\n";
             bool firmware_newer = false;
+            std::string first_firmware_update_device;
             if (manifest) {
                 message += L"最新固件：" + Utf16(manifest->version) + L"\n";
                 if (connected_devices_.empty()) message += L"当前没有连接设备，无法比较设备固件。\n";
@@ -819,6 +822,7 @@ void Win32App::CheckForUpdates() {
                         message += L"固件版本未知\n";
                     } else if (FirmwareVersion::IsOlderThan(current, manifest->version)) {
                         firmware_newer = true;
+                        if (first_firmware_update_device.empty()) first_firmware_update_device = device.id;
                         message += L"固件 " + Utf16(current) + L" → " + Utf16(manifest->version) + L"（可更新）\n";
                     } else {
                         message += L"固件 " + Utf16(current) + L"（已是最新）\n";
@@ -828,14 +832,94 @@ void Win32App::CheckForUpdates() {
                 message += L"最新固件：检查失败（" + Utf16(manifest_error) + L"）\n";
             }
             const bool has_update = app_newer || firmware_newer;
-            if (has_update) message += L"\n是否打开最新版本下载页？";
+            if (app_newer) message += L"\n点击“是”：自动下载并安装新版客户端。";
+            else if (firmware_newer) message += L"\n点击“是”：下载并更新设备固件。";
             const int result = MessageBoxW(hwnd_, message.c_str(), L"检查更新",
                 MB_ICONINFORMATION | MB_SETFOREGROUND | (has_update ? (MB_YESNO | MB_DEFBUTTON1) : MB_OK));
             if (has_update && result == IDYES) {
-                const auto url = Utf16(release->html_url);
-                ShellExecuteW(hwnd_, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+                if (app_newer) { StartClientUpdate(*release); return; }
+                if (!first_firmware_update_device.empty()) { CheckDeviceFirmwareUpdates(first_firmware_update_device); return; }
             }
             if (coordinator_) coordinator_->CheckFirmwareUpdates();
+        });
+    }).detach();
+}
+
+void Win32App::StartClientUpdate(const LatestReleaseInfo& release) {
+    if (is_shutting_down_ || client_update_in_progress_) return;
+    if (release.client_zip_url.empty()) {
+        MessageBoxW(hwnd_, L"最新版本信息里没有 Windows 客户端安装包。", L"客户端更新",
+                    MB_OK | MB_ICONWARNING | MB_SETFOREGROUND);
+        return;
+    }
+    client_update_in_progress_ = true;
+    SetStatus("正在下载客户端更新…");
+    std::thread([this, release] {
+        std::string error;
+        wchar_t local[MAX_PATH] = {};
+        GetEnvironmentVariableW(L"LOCALAPPDATA", local, MAX_PATH);
+        const auto root = std::filesystem::path(local) / L"VoiceStick" / L"updates" / Utf16(release.version);
+        std::error_code ec;
+        std::filesystem::create_directories(root, ec);
+        const auto zip = root / (L"VoiceStick-" + Utf16(release.version) + L"-windows-x64.zip");
+        bool ok = DownloadUrlToFile(release.client_zip_url, zip.wstring(), error);
+        if (ok && !release.client_zip_sha256.empty()) ok = VerifyFileSha256(zip.wstring(), release.client_zip_sha256, error);
+        if (ok && release.client_zip_size != 0) {
+            std::error_code size_ec;
+            const auto actual = std::filesystem::file_size(zip, size_ec);
+            if (size_ec || actual != release.client_zip_size) { error = "更新文件大小不符。"; ok = false; }
+        }
+        const auto extract = root / L"extracted";
+        if (ok) {
+            std::filesystem::create_directories(extract, ec);
+            const std::wstring ps = L"powershell.exe -NoProfile -ExecutionPolicy Bypass -Command \"Expand-Archive -LiteralPath '" + zip.wstring() + L"' -DestinationPath '" + extract.wstring() + L"' -Force\"";
+            if (_wsystem(ps.c_str()) != 0) { error = "解压客户端更新包失败。"; ok = false; }
+        }
+        const auto source = extract / (L"VoiceStick-" + Utf16(release.version));
+        if (ok && !std::filesystem::exists(source, ec)) { error = "更新包目录结构不正确。"; ok = false; }
+        if (!ok) {
+            DispatchToUi([this, error] {
+                client_update_in_progress_ = false;
+                SetStatus("客户端更新失败");
+                MessageBoxW(hwnd_, (L"客户端更新失败：" + Utf16(error)).c_str(), L"客户端更新",
+                            MB_OK | MB_ICONWARNING | MB_SETFOREGROUND);
+            });
+            return;
+        }
+        const auto script = root / L"apply_update.ps1";
+        {
+            std::ofstream out(script, std::ios::binary | std::ios::trunc);
+            out << "param([int]$TargetPid, [string]$SourceDir, [string]$TargetDir)\n"
+                   "while ((Get-Process -Id $TargetPid -ErrorAction SilentlyContinue) -and ((Get-Date) -lt (Get-Date).AddSeconds(30))) { Start-Sleep -Milliseconds 500 }\n"
+                   "Start-Sleep -Milliseconds 500\n"
+                   "& robocopy.exe $SourceDir $TargetDir /E /IS /IT /R:3 /W:1 | Out-Null\n"
+                   "if ($LASTEXITCODE -ge 8) { exit 1 }\n"
+                   "Start-Process -FilePath (Join-Path $TargetDir 'VoiceStick.exe')\n";
+        }
+        wchar_t exe_path[MAX_PATH] = {};
+        GetModuleFileNameW(nullptr, exe_path, MAX_PATH);
+        const auto target = std::filesystem::path(exe_path).parent_path();
+        std::wstring cmd = L"powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"" + script.wstring() +
+                           L"\" -TargetPid " + std::to_wstring(GetCurrentProcessId()) +
+                           L" -SourceDir \"" + source.wstring() + L"\" -TargetDir \"" + target.wstring() + L"\"";
+        STARTUPINFOW si{};
+        si.cb = sizeof(si);
+        PROCESS_INFORMATION pi{};
+        if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
+                            nullptr, nullptr, &si, &pi)) {
+            DispatchToUi([this] {
+                client_update_in_progress_ = false;
+                SetStatus("客户端更新失败");
+                MessageBoxW(hwnd_, L"无法启动客户端更新程序。", L"客户端更新", MB_OK | MB_ICONWARNING | MB_SETFOREGROUND);
+            });
+            return;
+        }
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+        DispatchToUi([this] {
+            MessageBoxW(hwnd_, L"最新客户端已下载。点击“确定”后程序将退出，自动完成更新并重新启动。",
+                        L"客户端更新", MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND);
+            ShutdownAndQuit();
         });
     }).detach();
 }

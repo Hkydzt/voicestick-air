@@ -4,8 +4,15 @@
 
 #include <Windows.h>
 #include <winhttp.h>
+#include <bcrypt.h>
 
+#include <cctype>
+#include <cstdint>
+#include <cstdio>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <string>
 #include <utility>
 
@@ -24,6 +31,25 @@ std::wstring WideFromUtf8(std::string_view text) {
 std::string JsonString(const cJSON* root, const char* key) {
     const cJSON* item = cJSON_GetObjectItemCaseSensitive(root, key);
     return cJSON_IsString(item) && item->valuestring ? item->valuestring : "";
+}
+
+double JsonNumber(const cJSON* root, const char* key) {
+    const cJSON* item = cJSON_GetObjectItemCaseSensitive(root, key);
+    return cJSON_IsNumber(item) ? item->valuedouble : 0.0;
+}
+
+std::string Sha256HexBytes(const std::string& data) {
+    BCRYPT_ALG_HANDLE algorithm = nullptr;
+    if (BCryptOpenAlgorithmProvider(&algorithm, BCRYPT_SHA256_ALGORITHM, nullptr, 0) != 0) return {};
+    std::uint8_t digest[32] = {};
+    const auto status = BCryptHash(algorithm, nullptr, 0,
+                                   reinterpret_cast<PUCHAR>(const_cast<char*>(data.data())),
+                                   static_cast<ULONG>(data.size()), digest, sizeof(digest));
+    BCryptCloseAlgorithmProvider(algorithm, 0);
+    if (status != 0) return {};
+    char hex[65] = {};
+    for (std::size_t i = 0; i < sizeof(digest); ++i) snprintf(hex + i * 2, 3, "%02x", digest[i]);
+    return hex;
 }
 
 std::string FetchUrl(const std::wstring& url, std::string& error) {
@@ -92,11 +118,28 @@ std::optional<LatestReleaseInfo> ParseLatestReleaseInfo(std::string_view json) {
     }
     std::string tag = JsonString(root, "tag_name");
     std::string html = JsonString(root, "html_url");
+    std::string client_zip_url;
+    std::string client_zip_sha256;
+    std::uint64_t client_zip_size = 0;
+    const cJSON* assets = cJSON_GetObjectItemCaseSensitive(root, "assets");
+    if (cJSON_IsArray(assets)) {
+        const cJSON* asset = nullptr;
+        cJSON_ArrayForEach(asset, assets) {
+            const std::string name = JsonString(asset, "name");
+            if (name.find("windows-x64.zip") == std::string::npos) continue;
+            client_zip_url = JsonString(asset, "browser_download_url");
+            client_zip_size = static_cast<std::uint64_t>(JsonNumber(asset, "size"));
+            std::string digest = JsonString(asset, "digest");
+            if (digest.rfind("sha256:", 0) == 0) digest.erase(0, 7);
+            client_zip_sha256 = std::move(digest);
+            break;
+        }
+    }
     cJSON_Delete(root);
     if (tag.size() > 1 && (tag[0] == 'v' || tag[0] == 'V')) tag.erase(0, 1);
     if (tag.empty()) return std::nullopt;
     if (html.empty()) html = "https://github.com/Hkydzt/voicestick-air/releases/tag/v" + tag;
-    return LatestReleaseInfo{std::move(tag), std::move(html)};
+    return LatestReleaseInfo{std::move(tag), std::move(html), std::move(client_zip_url), std::move(client_zip_sha256), client_zip_size};
 }
 
 std::optional<LatestReleaseInfo> FetchLatestReleaseInfo(std::string& error) {
@@ -106,6 +149,26 @@ std::optional<LatestReleaseInfo> FetchLatestReleaseInfo(std::string& error) {
     auto info = ParseLatestReleaseInfo(body);
     if (!info) error = "最新版本信息格式无效。";
     return info;
+}
+
+bool DownloadUrlToFile(std::string_view url, const std::wstring& path, std::string& error) {
+    auto body = FetchUrl(WideFromUtf8(url), error);
+    if (!error.empty() || body.empty()) return false;
+    std::ofstream out(std::wstring(path), std::ios::binary | std::ios::trunc);
+    if (!out) { error = "无法写入更新文件。"; return false; }
+    out.write(body.data(), static_cast<std::streamsize>(body.size()));
+    if (!out) { error = "写入更新文件失败。"; return false; }
+    return true;
+}
+
+bool VerifyFileSha256(const std::wstring& path, std::string_view expected_hex, std::string& error) {
+    std::ifstream in(std::wstring(path), std::ios::binary);
+    if (!in) { error = "无法读取更新文件。"; return false; }
+    std::string data((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    auto hex = Sha256HexBytes(data);
+    if (hex.empty() || hex.size() != expected_hex.size()) { error = "无法校验更新文件。"; return false; }
+    for (size_t i=0;i<hex.size();++i) if (std::tolower((unsigned char)hex[i]) != std::tolower((unsigned char)expected_hex[i])) { error = "更新文件校验失败。"; return false; }
+    return true;
 }
 
 }  // namespace voicestick

@@ -775,10 +775,13 @@ void TestFirmwareManifestParsingAndVersionCompare() {
 }
 
 void TestLatestReleaseInfoParse() {
-    auto info = ParseLatestReleaseInfo(R"({"tag_name":"v0.6.47","html_url":"https://github.com/Hkydzt/voicestick-air/releases/tag/v0.6.47","draft":false,"prerelease":false})");
+    auto info = ParseLatestReleaseInfo(R"({"tag_name":"v0.6.47","html_url":"https://github.com/Hkydzt/voicestick-air/releases/tag/v0.6.47","draft":false,"prerelease":false,"assets":[{"name":"VoiceStick-0.6.47-windows-x64.zip","browser_download_url":"https://example.test/VoiceStick-0.6.47-windows-x64.zip","size":87705314,"digest":"sha256:abcd"}]})");
     assert(info.has_value());
     assert(info->version == "0.6.47");
     assert(info->html_url.ends_with("/v0.6.47"));
+    assert(info->client_zip_url == "https://example.test/VoiceStick-0.6.47-windows-x64.zip");
+    assert(info->client_zip_size == 87705314);
+    assert(info->client_zip_sha256 == "abcd");
     assert(!ParseLatestReleaseInfo("{}").has_value());
 }
 
