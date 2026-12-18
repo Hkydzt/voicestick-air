@@ -4,6 +4,23 @@
 
 > 只适用于 M5Stack StickS3（`-B build-ui`，`m5stack_stick_s3`）。Magiclick 2P5、VoiceStick C3、SF32 的镜像和分区不同，不要照抄地址。
 
+## 最短路线：烧仓库里的合并固件（推荐）
+
+仓库已提供 **`dist/VoiceStick-0.6.45-merged.bin`**（`0x2BF130` 字节，SHA-256 `54DC8F669E78C99048C139EAC4C0B80990703C884DD2B4E8716C571DCD95AF61`）：它已经把下面 4 段按偏移拼成一个文件，直接写到 **`0x0`** 即可，不用再记 4 个地址。
+
+先按“第 1 步”进入下载模式，然后在仓库根目录执行（COM5 换成实际端口；需先打开 ESP-IDF 环境）：
+
+```powershell
+cd D:\ESP_Project\voicestick_repo
+python -m esptool --chip esp32s3 -p COM5 -b 460800 --before default-reset --after hard-reset write-flash --erase-all --flash-mode dio --flash-freq 80m --flash-size 8MB 0x0 dist\VoiceStick-0.6.45-merged.bin
+```
+
+`--erase-all` 会先整片擦除原厂固件，再从 `0x0` 写入合并镜像——新板第一次只需这一条命令（外加进入下载模式）。看到 `Wrote 0x2BF130 bytes ... at 0x00000000`/`Hash of data verified.` 即成功。注意：**合并镜像只能 USB 串口烧，不是 OTA 包**（客户端 OTA 仍选 `voice_stick.bin`）。
+
+如果你的 esptool 不支持 `--erase-all`：先 `python -m esptool --chip esp32s3 -p COM5 erase_flash`，再去掉 `--erase-all` 执行上面命令。下面“手工四段”章节是备用/理解用。
+
+重新生成合并固件（维护者，在 `firmware\build-ui` 目录；PowerShell 里 `@flash_args` 必须加引号）：`python -m esptool --chip esp32s3 merge-bin -o ..\..\dist\VoiceStick-0.6.45-merged.bin "@flash_args"`。
+
 ## 为什么新板比较麻烦
 
 - 新板出厂里是 **M5Stack 自己的固件**（UiFlow2 / ESP-Claw 等演示工程），不是 VoiceStick。它的版本号、分区表、NVS 都和我们不同；**不能拿 M5Stack 界面上显示的版本号跟 `VERSION`（当前仓库是 0.6.45）比较**。
@@ -52,7 +69,7 @@ python -m esptool --chip esp32s3 -p COM5 chip_id
 
    应显示 `Chip is ESP32-S3 ...`。找不到端口/连不上：换数据线和 USB 口，拔插后重新长按到绿灯闪；关掉占用串口的软件（串口监视器、mpremote 等）。仍不行，可试试按住按键再插 USB。
 
-## 第 2 步：整片擦除（新板第一次必做）
+## 第 2 步：整片擦除（手工四段法；用合并固件时 `--erase-all` 已包含）
 
 先按 README 打开 ESP-IDF 环境，然后在仓库的 `firmware` 目录执行：
 
@@ -72,7 +89,7 @@ python -m esptool --chip esp32s3 -p COM5 erase_flash
 
 看到 `Erase flash ...` 完成即可。擦完后如果 COM 口消失或报错，重新执行第 1 步长按进入下载模式。
 
-## 第 3 步：写入 4 段（一条命令）
+## 第 3 步：手工写入 4 段（备用；推荐用上面的合并固件）
 
 最推荐，在 `firmware` 目录：
 

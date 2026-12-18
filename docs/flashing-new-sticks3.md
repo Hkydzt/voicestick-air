@@ -4,6 +4,23 @@ This guide is for a **new or factory-firmware** M5Stack StickS3 (ESP32-S3-PICO-1
 
 > StickS3 only (`-B build-ui`, `m5stack_stick_s3`). Magiclick 2P5, VoiceStick C3 and SF32 images and partitions differ — do not reuse these addresses.
 
+## Fastest path: flash the merged image from the repo (recommended)
+
+The repo provides **`dist/VoiceStick-0.6.45-merged.bin`** (0x2BF130 bytes, SHA-256 `54DC8F669E78C99048C139EAC4C0B80990703C884DD2B4E8716C571DCD95AF61`). It already contains the four pieces packed at their offsets — just write the single file at **`0x0`**, no need to remember four addresses.
+
+Enter Download Mode first (Step 1 below), then from the repo root (COM5 is an example; open the ESP-IDF environment first):
+
+```powershell
+cd D:\ESP_Project\voicestick_repo
+python -m esptool --chip esp32s3 -p COM5 -b 460800 --before default-reset --after hard-reset write-flash --erase-all --flash-mode dio --flash-freq 80m --flash-size 8MB 0x0 dist\VoiceStick-0.6.45-merged.bin
+```
+
+`--erase-all` erases the factory firmware first, then writes the merged image from `0x0` — one command for a new board (plus entering Download Mode). Success looks like `Wrote 0x2BF130 bytes ... at 0x00000000` / `Hash of data verified.`. Note: **this merged image is for USB serial only, not an OTA package** (client OTA still takes `voice_stick.bin`).
+
+If your esptool lacks `--erase-all`: run `python -m esptool --chip esp32s3 -p COM5 erase_flash`, then drop `--erase-all` and run the command above. The manual four-piece section below is a fallback for understanding.
+
+To regenerate the merged image (maintainers, from `firmware\build-ui`; in PowerShell `@flash_args` must be quoted): `python -m esptool --chip esp32s3 merge-bin -o ..\..\dist\VoiceStick-0.6.45-merged.bin "@flash_args"`.
+
 ## Why a new board is different
 
 - New boards ship with **M5Stack’s own firmware** (UiFlow2 / ESP-Claw demos or similar), not VoiceStick. Its version, partition table and NVS differ from ours. Do **not** compare the version shown on the M5Stack screen with our `VERSION` (currently 0.6.45).
@@ -51,7 +68,7 @@ python -m esptool --chip esp32s3 -p COM5 chip_id
 
    It should print `Chip is ESP32-S3 ...`. If no port appears or connection fails: try another data cable/USB port, replug then repeat the long press; close serial monitors and other programs using the port. Holding the button while plugging in USB is another option.
 
-## Step 2 — erase the whole flash (first time only)
+## Step 2 — erase the whole flash (manual four-piece path; included by `--erase-all` for the merged image)
 
 Open the ESP-IDF environment per the README, then from the repo’s `firmware` directory:
 
@@ -71,7 +88,7 @@ python -m esptool --chip esp32s3 -p COM5 erase_flash
 
 Wait for `Erase flash ...` to finish. If the COM port disappears or fails afterwards, repeat Step 1 to re-enter Download Mode.
 
-## Step 3 — write all four pieces (one command)
+## Step 3 — manual four-piece write (fallback; prefer the merged image above)
 
 Recommended, from the `firmware` directory:
 
