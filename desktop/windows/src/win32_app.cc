@@ -46,6 +46,8 @@ constexpr UINT kMenuQuit = 1005;
 constexpr UINT kMenuPairScan = 1006;
 constexpr UINT kMenuCheckAppUpdates = 1008;
 constexpr UINT kMenuAutoEnter = 1011;
+constexpr UINT kMenuAddSwitchApp = 1014;
+constexpr UINT kMenuClearSwitchApps = 1015;
 constexpr UINT kMenuOutputFocusedApp = 1012;
 constexpr UINT kMenuOutputSubtitle = 1013;
 constexpr UINT kMenuConfirmationBase = 1014;
@@ -1131,6 +1133,42 @@ LRESULT Win32App::HandleMessage(UINT message, WPARAM w_param, LPARAM l_param) {
             config_.default_output_profile.target = OutputTarget::kSubtitle;
             SaveInputOptions();
             return 0;
+        case kMenuAddSwitchApp: {
+            /* Capture whatever app is in front right now (VoiceStick itself is a
+             * tray app and never foreground, so this is the user's real app). */
+            auto captured = input_injector_.CaptureApp();
+            if (!captured) {
+                MessageBoxW(hwnd_, L"没有检测到前台应用窗口。请先切换到要添加的应用，再点此菜单。",
+                            L"加入切换列表", MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND);
+                return 0;
+            }
+            const auto duplicate = std::ranges::find_if(config_.saved_apps,
+                [&](const AppConfig::SavedApp& app) { return app.path == captured->path; });
+            if (duplicate != config_.saved_apps.end()) {
+                duplicate->field_id = captured->field_id;
+            } else {
+                config_.saved_apps.push_back(*captured);
+            }
+            try {
+                config_.Save();
+                LogLine("switch app list add " + captured->path);
+                SetStatus("已加入切换列表");
+            } catch (const std::exception& error) {
+                LogLine(std::string("switch app list save failed: ") + error.what());
+                SetStatus("切换列表保存失败");
+            }
+            return 0;
+        }
+        case kMenuClearSwitchApps:
+            config_.saved_apps.clear();
+            try {
+                config_.Save();
+                SetStatus("已清空切换列表");
+            } catch (const std::exception& error) {
+                LogLine(std::string("switch app list save failed: ") + error.what());
+                SetStatus("切换列表保存失败");
+            }
+            return 0;
         case kMenuSettings:
             ShowSettings();
             return 0;
@@ -1539,6 +1577,16 @@ void Win32App::ShowTrayMenu() {
                 kMenuAutoEnter,
                 L"粘贴后按回车");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    {
+        std::wstring add_label = L"把当前应用加入切换列表";
+        if (!config_.saved_apps.empty()) {
+            add_label += L"（已有 " + std::to_wstring(config_.saved_apps.size()) + L" 个）";
+        }
+        AppendMenuW(menu, MF_STRING, kMenuAddSwitchApp, add_label.c_str());
+        AppendMenuW(menu, MF_STRING | (config_.saved_apps.empty() ? MF_GRAYED : 0),
+                    kMenuClearSwitchApps, L"清空切换列表");
+        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    }
     AppendMenuW(menu, MF_STRING, kMenuSettings, L"设置…");
     AppendMenuW(menu, MF_STRING, kMenuCheckAppUpdates, L"检查更新…");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
