@@ -2081,7 +2081,12 @@ winrt::fire_and_forget BleCentralWin::UpdateFirmwareAsync(
 
         // Limit outstanding commands by ending each batch with a write request.
         // The firmware rejects that request unless it has written every earlier offset.
-        constexpr int kPacketsPerBatch = 3;
+        /* Firmware validates offset == written on every write, so writes must
+         * stay ordered. A larger batch is still safe because each batch ends with
+         * a WriteRequest that acts as a barrier, but keep it moderate: too many
+         * outstanding WriteWithoutResponse packets can be dropped silently by the
+         * controller on congested links. 8 gives a solid speedup over 3. */
+        constexpr int kPacketsPerBatch = 8;
         const int packets_per_ack = !sf32 && HasWriteWithoutResponse(ota_rx) ? kPacketsPerBatch : 1;
         LogBleLine("OTA data VS-" + update_session->device_id +
                    " chunk_size=" + std::to_string(chunk_size) +
