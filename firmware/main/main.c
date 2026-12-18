@@ -239,6 +239,7 @@ static float s_am_filt_yaw, s_am_filt_pitch;
 static float s_am_pend_x, s_am_pend_y;
 static float s_att_base_ax;         /* accel at the press instant (baseline) */
 static bool s_tilt_local_active;    /* side button held -> local accel sampling for tilt */
+static bool s_tilt_long_armed;      /* set by the button long-press event; gates tilt actions */
 static int64_t s_tilt_local_next_us;
 static bool s_tilt_baselining;      /* collecting still samples before tilt is enabled */
 static int s_tilt_base_n;
@@ -1837,6 +1838,7 @@ static void handle_button_event(const app_event_t *event)
             }
         } else if (s_tilt_local_active) {
             s_tilt_local_active = false;
+            s_tilt_long_armed = false;
             if (!s_imu_stream.active && s_imu) {
                 (void)s_imu->set_enabled(false, false, 0);
             }
@@ -2270,21 +2272,16 @@ static void handle_tilt_sample(float h, float v, int64_t now_us)
     const float mv = v < 0.0f ? -v : v;
     const float angle = tilt_angle_deg(h, v);
     const int new_dir = (mh >= mv) ? (h >= 0.0f ? 1 : 0) : (v >= 0.0f ? 2 : 3);
-    /* The first detent used to sit at 20 degrees, which the natural wrist motion
-     * of pressing the side button already exceeds -- so merely holding the
-     * button fired a tilt action. Start at 35 degrees: that requires a
-     * deliberate tilt, and keep two further detents for knob-style repeat. */
-    static const float kBounds[3] = {35.0f, 55.0f, 75.0f};
+    static const float kBounds[3] = {20.0f, 40.0f, 60.0f}; /* three equal steps within +/-60 degrees */
     while (stage < 3 && angle >= kBounds[stage]) {
         if (stage == 0) dir = new_dir;
         ++stage;
         tilt_emit_direction(dir);
     }
-    /* On the way back each detent returns to the previous stage, and the first
-     * one only clears near neutral. 2 degrees of hysteresis on the upper
-     * boundaries prevents chatter. */
+    /* On the way back: 60->40 returns to stage 2, 40->20 to stage 1,
+     * 20->0 to neutral. 2 degrees of hysteresis on the first two boundaries. */
     while (stage > 0) {
-        const float lower = (stage >= 2) ? kBounds[stage - 2] : 12.0f;
+        const float lower = (stage >= 2) ? kBounds[stage - 2] : 5.0f;
         const float hysteresis = (stage >= 2) ? 2.0f : 0.0f;
         if (angle >= lower - hysteresis) break;
         const int opposite = (dir == 0) ? 1 : (dir == 1) ? 0 : (dir == 2) ? 3 : 2;
@@ -2642,6 +2639,19 @@ static void handle_button_gesture(const app_event_t *event)
         return;
     }
 
+    /* The button's own long-press event arms tilt actions; sampling itself starts
+     * on press so the baseline is taken at that instant. */
+    if (is_secondary) {
+        if (event->gesture == BUTTON_GESTURE_LONG_START) {
+            s_tilt_long_armed = true;
+            s_tilt_reset_req = true;
+        } else if (event->gesture == BUTTON_GESTURE_LONG_UP ||
+                   event->gesture == BUTTON_GESTURE_SINGLE ||
+                   event->gesture == BUTTON_GESTURE_DOUBLE) {
+            s_tilt_long_armed = false;
+        }
+    }
+
     /* Normal context: the firmware only reports the raw button.gesture.
      * The client ButtonRouter is the single owner for normal actions
      * (record_toggle, mouse mode, wheel mode, task switch, etc.). */
@@ -2714,25 +2724,16 @@ static void ble_ota_cb(voice_ble_ota_event_t event, uint32_t written, uint32_t s
 /* Conditional tilt: only while the SIDE button is held (and not recording/
  * mouse). The pose at press instant is the level baseline. Shared by the BLE
  * IMU stream path and the local side-hold sampling path. */
-/* Tilt only arms after the side button has been held for a moment. Without
- * this a plain click on the side button -- whose own wrist motion already
- * exceeds the first detent -- fired a tilt action. */
-static const int64_t kTiltArmHoldUs = 250 * 1000;
-static int64_t s_side_press_us;
-
 static void process_conditional_tilt(float gx, float gy, int64_t now)
 {
     const int side_gpio = side_button_gpio();
-    const bool side_down = (!s_mouse_mode && !s_audio_stream.capturing && side_gpio >= 0 &&
+    /* Sampling runs as soon as the button is down (the baseline is captured then),
+     * but tilt actions only fire after the button's own long-press event. A quick
+     * tap therefore never produces a tilt action. */
+    const bool tilt_down = (!s_mouse_mode && !s_audio_stream.capturing && side_gpio >= 0 &&
                             gpio_get_level((gpio_num_t)side_gpio) == 0);
-    if (!side_down) {
-        s_side_press_us = 0;
-    } else if (s_side_press_us == 0) {
-        s_side_press_us = now;
-    }
-    const bool armed = side_down && s_side_press_us != 0 &&
-                       (now - s_side_press_us) >= kTiltArmHoldUs;
-    const bool tilt_on = armed;
+    if (!tilt_down) s_tilt_long_armed = false;
+    const bool tilt_on = tilt_down;
     if (tilt_on) {
         if (!s_side_active) {
             s_side_active = true;
@@ -2754,7 +2755,7 @@ static void process_conditional_tilt(float gx, float gy, int64_t now)
         const bool tilt_horiz = fabsf(dh) >= fabsf(dv);
         const float tilt_deg = tilt_horiz ? (dh >= 0.0f ? tilt_mag_deg : -tilt_mag_deg) : 0.0f;
         ui_status_set_tilt_scale(tilt_deg);
-        handle_tilt_sample(dh, dv, now);
+        if (s_tilt_long_armed) handle_tilt_sample(dh, dv, now);
     } else {
         if (s_side_active) {
             s_side_active = false;
