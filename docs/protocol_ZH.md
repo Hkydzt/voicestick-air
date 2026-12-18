@@ -1,6 +1,6 @@
 # VoiceStick BLE 协议（v2）中文说明
 
-本文件是 [protocol.md](protocol.md) 的中文参考，描述本 fork 当前固件（0.6.46）的实际协议。
+本文件是 [protocol.md](protocol.md) 的中文参考，描述本 fork 当前固件（0.6.47）的实际协议。
 所有多字节字段小端。
 
 ## GATT

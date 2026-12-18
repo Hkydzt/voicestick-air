@@ -2,7 +2,7 @@
 
 Native Win32/C++20 implementation workspace for the Windows desktop client.
 
-## Current implementation highlights (0.6.46)
+## Current implementation highlights (0.6.47)
 
 - BLE-only air mouse: binary 0x11 frames at 200 Hz, 2M PHY, 7.5 ms connection interval,
   client-side One-Euro smoothing. WiFi/UDP mouse transport has been removed.

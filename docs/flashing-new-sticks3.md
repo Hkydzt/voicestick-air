@@ -6,24 +6,24 @@ This guide is for a **new or factory-firmware** M5Stack StickS3 (ESP32-S3-PICO-1
 
 ## Fastest path: flash the merged image from the repo (recommended)
 
-The repo provides **`dist/VoiceStick-0.6.46-merged.bin`** (0x2BF130 bytes, SHA-256 `1AD48A1584D0F667D90A22A0AC0DA29CF0A32822282A7D7A50929CB5A3D1C52F`). It already contains the four pieces packed at their offsets — just write the single file at **`0x0`**, no need to remember four addresses.
+The repo provides **`dist/VoiceStick-0.6.47-merged.bin`** (0x2BF280 bytes, SHA-256 `D43F0023069F3D56A4D9F546FC1416B3538B9F5448E3966A2F4219F3C67897BD`). It already contains the four pieces packed at their offsets — just write the single file at **`0x0`**, no need to remember four addresses.
 
 Enter Download Mode first (Step 1 below), then from the repo root (COM5 is an example; open the ESP-IDF environment first):
 
 ```powershell
 cd D:\ESP_Project\voicestick_repo
-python -m esptool --chip esp32s3 -p COM5 -b 460800 --before default-reset --after hard-reset write-flash --erase-all --flash-mode dio --flash-freq 80m --flash-size 8MB 0x0 dist\VoiceStick-0.6.46-merged.bin
+python -m esptool --chip esp32s3 -p COM5 -b 460800 --before default-reset --after hard-reset write-flash --erase-all --flash-mode dio --flash-freq 80m --flash-size 8MB 0x0 dist\VoiceStick-0.6.47-merged.bin
 ```
 
-`--erase-all` erases the factory firmware first, then writes the merged image from `0x0` — one command for a new board (plus entering Download Mode). Success looks like `Wrote 0x2BF130 bytes ... at 0x00000000` / `Hash of data verified.`. Note: **this merged image is for USB serial only, not an OTA package** (client OTA still takes `voice_stick.bin`).
+`--erase-all` erases the factory firmware first, then writes the merged image from `0x0` — one command for a new board (plus entering Download Mode). Success looks like `Wrote 0x2BF280 bytes ... at 0x00000000` / `Hash of data verified.`. Note: **this merged image is for USB serial only, not an OTA package** (client OTA still takes `voice_stick.bin`).
 
 If your esptool lacks `--erase-all`: run `python -m esptool --chip esp32s3 -p COM5 erase_flash`, then drop `--erase-all` and run the command above. The manual four-piece section below is a fallback for understanding.
 
-To regenerate the merged image (maintainers, from `firmware\build-ui`; in PowerShell `@flash_args` must be quoted): `python -m esptool --chip esp32s3 merge-bin -o ..\..\dist\VoiceStick-0.6.46-merged.bin "@flash_args"`.
+To regenerate the merged image (maintainers, from `firmware\build-ui`; in PowerShell `@flash_args` must be quoted): `python -m esptool --chip esp32s3 merge-bin -o ..\..\dist\VoiceStick-0.6.47-merged.bin "@flash_args"`.
 
 ## Why a new board is different
 
-- New boards ship with **M5Stack’s own firmware** (UiFlow2 / ESP-Claw demos or similar), not VoiceStick. Its version, partition table and NVS differ from ours. Do **not** compare the version shown on the M5Stack screen with our `VERSION` (currently 0.6.46).
+- New boards ship with **M5Stack’s own firmware** (UiFlow2 / ESP-Claw demos or similar), not VoiceStick. Its version, partition table and NVS differ from ours. Do **not** compare the version shown on the M5Stack screen with our `VERSION` (currently 0.6.47).
 - VoiceStick uses the two-OTA-slot layout from `firmware/partitions_ota.csv`:
 
   | Partition | Offset | Size |
@@ -114,7 +114,7 @@ python -m esptool --chip esp32s3 -p COM5 -b 460800 --before default-reset --afte
 | `0x0` | `build-ui/bootloader/bootloader.bin` | bootloader |
 | `0x8000` | `build-ui/partition_table/partition-table.bin` | our dual-OTA partition table |
 | `0xD000` | `build-ui/ota_data_initial.bin` | initial OTA boot data |
-| **`0x10000`** | **`build-ui/voice_stick.bin`** | **VoiceStick app firmware (0.6.46)** |
+| **`0x10000`** | **`build-ui/voice_stick.bin`** | **VoiceStick app firmware (0.6.47)** |
 
 **Do not write only `voice_stick.bin` at `0x10000`**: the new board’s partition table and otadata are not ours; the first 3 pieces are missing and there are no OTA slots. Keep `--flash-size 8MB` / `--flash-mode dio` / `--flash-freq 80m` unchanged.
 
@@ -122,7 +122,7 @@ python -m esptool --chip esp32s3 -p COM5 -b 460800 --before default-reset --afte
 
 - esptool should end with `Hash of data verified.` and `Hard resetting via RTS pin...`.
 - The device should reboot to the VoiceStick boot UI; Windows Bluetooth can find `VS-XXXX`.
-- Settings should report firmware **0.6.46**. From now on use client WiFi/BLE OTA for updates.
+- Settings should report firmware **0.6.47**. From now on use client WiFi/BLE OTA for updates.
 
 ## Troubleshooting
 
