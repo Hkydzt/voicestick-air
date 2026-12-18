@@ -1,5 +1,7 @@
 #include "input_injector_win.h"
 
+#include "log.h"
+
 #include <timeapi.h>
 
 #include <array>
@@ -309,21 +311,28 @@ std::optional<AppConfig::SavedApp> InputInjectorWin::CaptureApp() {
      * (Explorer, terminals, UWP hosts) unrecordable when the tray menu had focus.
      * Capturing only needs "which exe is in front", so query it directly. */
     HWND window = GetForegroundWindow();
-    /* Opening the tray menu makes VoiceStick itself the foreground window, so
-     * prefer the last external window recorded before the menu opened. */
     DWORD window_pid = 0;
-    if (!window || !GetWindowThreadProcessId(window, &window_pid) ||
-        window_pid == GetCurrentProcessId()) {
-        /* Only trust a snapshot taken just before the menu opened. */
-        constexpr unsigned long long kMaxSnapshotAgeMs = 10000;
-        if (last_external_.window && IsWindow(last_external_.window) &&
-            GetTickCount64() - last_external_ms_ <= kMaxSnapshotAgeMs) {
+    const bool own_window =
+        !window || !GetWindowThreadProcessId(window, &window_pid) ||
+        window_pid == GetCurrentProcessId();
+    if (own_window) {
+        /* The tray menu made VoiceStick foreground, so fall back to the window
+         * that was in front before it opened. No age limit: the snapshot is
+         * refreshed every time the menu opens, and a stale-but-alive window is
+         * still a far better answer than failing outright. */
+        if (last_external_.window && IsWindow(last_external_.window)) {
             window = last_external_.window;
+        } else if (last_external_ms_ == 0) {
+            return std::nullopt;
         }
     }
-    if (!window || window == GetShellWindow() || window == GetDesktopWindow()) return std::nullopt;
+    if (!window || window == GetShellWindow() || window == GetDesktopWindow()) {
+        LogApp("capture app: no usable foreground window");
+        return std::nullopt;
+    }
     auto path = AppPathForWindow(window);
     if (path.empty()) {
+        LogApp("capture app: path query failed, using title fallback");
         /* Elevated processes deny PROCESS_QUERY_LIMITED_INFORMATION. Fall back to
          * a title-derived key so the app can still be listed and matched, even
          * though it cannot be re-activated reliably. */
@@ -338,6 +347,7 @@ std::optional<AppConfig::SavedApp> InputInjectorWin::CaptureApp() {
     target.window = window;
     if (!GetWindowThreadProcessId(window, &target.process) ||
         target.process == GetCurrentProcessId()) {
+        LogApp("capture app: window belongs to VoiceStick itself");
         return std::nullopt;
     }
     target.control = FocusedControl(window);

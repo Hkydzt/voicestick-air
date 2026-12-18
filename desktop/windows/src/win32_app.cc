@@ -1177,6 +1177,9 @@ LRESULT Win32App::HandleMessage(UINT message, WPARAM w_param, LPARAM l_param) {
             }
             try {
                 config_.Save();
+                /* The coordinator keeps its own AppConfig copy; without this the
+                 * button action would keep cycling the old list. */
+                if (coordinator_) coordinator_->UpdateConfig(config_);
                 LogLine("switch app list add " + captured->path);
                 SetStatus("已加入切换列表");
             } catch (const std::exception& error) {
@@ -1189,6 +1192,7 @@ LRESULT Win32App::HandleMessage(UINT message, WPARAM w_param, LPARAM l_param) {
             config_.saved_apps.clear();
             try {
                 config_.Save();
+                if (coordinator_) coordinator_->UpdateConfig(config_);
                 SetStatus("已清空切换列表");
             } catch (const std::exception& error) {
                 LogLine(std::string("switch app list save failed: ") + error.what());
@@ -1223,6 +1227,7 @@ LRESULT Win32App::HandleMessage(UINT message, WPARAM w_param, LPARAM l_param) {
                 config_.saved_apps.erase(config_.saved_apps.begin() + static_cast<std::ptrdiff_t>(index));
                 try {
                     config_.Save();
+                    if (coordinator_) coordinator_->UpdateConfig(config_);
                     LogLine("switch app list remove " + removed);
                     SetStatus("已从切换列表移除");
                 } catch (const std::exception& error) {
