@@ -46,8 +46,11 @@ constexpr UINT kMenuQuit = 1005;
 constexpr UINT kMenuPairScan = 1006;
 constexpr UINT kMenuCheckAppUpdates = 1008;
 constexpr UINT kMenuAutoEnter = 1011;
-constexpr UINT kMenuAddSwitchApp = 1014;
-constexpr UINT kMenuClearSwitchApps = 1015;
+/* Confirmation durations occupy 1014..1021 (kMenuConfirmationBase + 8 options);
+ * anything in that span is swallowed by the confirmation branch, so keep these
+ * well clear of it. */
+constexpr UINT kMenuAddSwitchApp = 1030;
+constexpr UINT kMenuClearSwitchApps = 1031;
 constexpr UINT kMenuOutputFocusedApp = 1012;
 constexpr UINT kMenuOutputSubtitle = 1013;
 constexpr UINT kMenuConfirmationBase = 1014;
