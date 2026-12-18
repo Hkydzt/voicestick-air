@@ -11,7 +11,7 @@ VoiceStick Air 是基于 **M5Stack StickS3（ESP32-S3）** 的 BLE 语音输入 
 
 ## 当前状态
 
-- 固件 / 客户端版本：**0.6.47**
+- 固件 / 客户端版本：**0.6.48**
 - 主要目标硬件：**M5Stack StickS3**，135×240 ST7789，BMI270 IMU，ES8311 音频
 - Windows 客户端是主要测试客户端；macOS / Linux 源码保留
 - 空中鼠标只走 **BLE**（早期 WiFi/UDP 鼠标路径已移除）
@@ -126,7 +126,7 @@ python "$env:IDF_PATH\tools\idf.py" -B build-ui -p COMx flash
 ```
 其他板：`-B build-voicestick-c3` / `-B build-magiclick-2p5`。
 
-> **新买的 M5Stack StickS3 第一次烧录**（还是原厂固件）请先看 [docs/flashing-new-sticks3_ZH.md](docs/flashing-new-sticks3_ZH.md)。**推荐直接烧仓库里的合并固件 `dist/VoiceStick-0.6.47-merged.bin` 到 `0x0`（一条命令）**；手工方式才需要先 USB 整片擦除，再按 4 个地址写 bootloader、partition table、ota_data_initial、app，不能只烧 app 到 `0x10000`。
+> **新买的 M5Stack StickS3 第一次烧录**（还是原厂固件）请先看 [docs/flashing-new-sticks3_ZH.md](docs/flashing-new-sticks3_ZH.md)。**推荐直接烧仓库里的合并固件 `dist/VoiceStick-0.6.48-merged.bin` 到 `0x0`（一条命令）**；手工方式才需要先 USB 整片擦除，再按 4 个地址写 bootloader、partition table、ota_data_initial、app，不能只烧 app 到 `0x10000`。
 
 ### Windows 客户端
 先退出正在运行的 VoiceStick，再：

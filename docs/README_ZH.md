@@ -2,7 +2,7 @@
 
 [English](README.md) · 简体中文
 
-本目录是 **本 fork**（版本 0.6.47）的权威说明。官方仓库仅作为按需同步的来源。
+本目录是 **本 fork**（版本 0.6.48）的权威说明。官方仓库仅作为按需同步的来源。
 
 | 文档 | English | 中文 | 内容 |
 | --- | --- | --- | --- |
@@ -15,6 +15,7 @@
 | 新板首次烧录 | [flashing-new-sticks3.md](flashing-new-sticks3.md) | [flashing-new-sticks3_ZH.md](flashing-new-sticks3_ZH.md) | M5Stack StickS3 新板（原厂固件）USB 串口烧录 |
 | 0.6.46 发布说明 | [release-notes-0.6.46.md](release-notes-0.6.46.md) | （中文原稿） | Windows 客户端 + StickS3 OTA / 首次烧录固件 |
 | 0.6.47 发布说明 | [release-notes-0.6.47.md](release-notes-0.6.47.md) | （中文原稿） | Windows 客户端 + StickS3 OTA / 首次烧录固件；WiFi 提醒多设备隔离 |
+| 0.6.48 发布说明 | [release-notes-0.6.48.md](release-notes-0.6.48.md) | （中文原稿） | Windows 客户端 + StickS3 固件；客户端内检查/自动下载/直接更新 |
 | 工程规范 | [engineering-standards.md](engineering-standards.md) | （中文原稿） | 编码/架构/并发/测试 |
 | 新功能测试清单 | [new_feature_test_plan.md](new_feature_test_plan.md) | （中文原稿） | 人工验收清单 |
 | UI 设计语言 | [../design/OBSIDIAN_UI_SYSTEM.md](../design/OBSIDIAN_UI_SYSTEM.md) | （中文原稿） | Obsidian 暗色设计语言与视觉稿 |

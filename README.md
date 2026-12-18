@@ -13,7 +13,7 @@ short UI sound cues.
 
 ## Current status
 
-- Firmware / app version: **0.6.47**
+- Firmware / app version: **0.6.48**
 - Primary target: **M5Stack StickS3**, 135×240 ST7789, BMI270 IMU, ES8311 audio
 - Windows client is the main tested desktop client; macOS/Linux sources are kept in the repo
 - BLE is the only air-mouse transport (the earlier WiFi/UDP mouse path was removed)
@@ -137,7 +137,7 @@ python "$env:IDF_PATH\tools\idf.py" -B build-ui -p COMx flash
 ```
 Other boards: `-B build-voicestick-c3` / `-B build-magiclick-2p5`.
 
-> **First flash for a new M5Stack StickS3** (still on factory firmware): read [docs/flashing-new-sticks3.md](docs/flashing-new-sticks3.md) first. **Recommended: flash the merged `dist/VoiceStick-0.6.47-merged.bin` at `0x0` (one command).** The manual path needs a USB full erase then the four offsets (bootloader, partition table, ota_data_initial, app) — not just the app at `0x10000`.
+> **First flash for a new M5Stack StickS3** (still on factory firmware): read [docs/flashing-new-sticks3.md](docs/flashing-new-sticks3.md) first. **Recommended: flash the merged `dist/VoiceStick-0.6.48-merged.bin` at `0x0` (one command).** The manual path needs a USB full erase then the four offsets (bootloader, partition table, ota_data_initial, app) — not just the app at `0x10000`.
 
 ### Windows client
 Exit VoiceStick first, then:

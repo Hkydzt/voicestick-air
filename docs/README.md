@@ -2,7 +2,7 @@
 
 English · [简体中文](README_ZH.md)
 
-Authoritative docs for **this fork** (version 0.6.47). Upstream is only a source for selective sync.
+Authoritative docs for **this fork** (version 0.6.48). Upstream is only a source for selective sync.
 
 | Document | English | 中文 | Scope |
 | --- | --- | --- | --- |
@@ -15,6 +15,7 @@ Authoritative docs for **this fork** (version 0.6.47). Upstream is only a source
 | First flash for a new board | [flashing-new-sticks3.md](flashing-new-sticks3.md) | [flashing-new-sticks3_ZH.md](flashing-new-sticks3_ZH.md) | USB first-flash guide for a factory M5Stack StickS3 |
 | 0.6.46 release notes | [release-notes-0.6.46.md](release-notes-0.6.46.md) | (中文原稿) | Windows client + StickS3 OTA / first-flash firmware |
 | 0.6.47 release notes | [release-notes-0.6.47.md](release-notes-0.6.47.md) | (中文原稿) | Windows client + StickS3 OTA / first-flash firmware; WiFi reminder device isolation |
+| 0.6.48 release notes | [release-notes-0.6.48.md](release-notes-0.6.48.md) | (中文原稿) | Windows client + StickS3 firmware; in-client check / auto-download / direct update |
 | Engineering standards | [engineering-standards.md](engineering-standards.md) | (中文原稿) | Coding/architecture/concurrency/tests |
 | New-feature test plan | [new_feature_test_plan.md](new_feature_test_plan.md) | (中文原稿) | Manual acceptance checklist |
 | UI design system | [../design/OBSIDIAN_UI_SYSTEM.md](../design/OBSIDIAN_UI_SYSTEM.md) | (中文原稿) | Obsidian dark UI language + mockups |
