@@ -76,6 +76,7 @@ internal sealed class GestureSettings
         ("focus_next_input", "查找/切换输入框"),
         ("switch_task", "切换后台任务 (Alt+Tab)"),
         ("switch_app", "切换应用（白名单轮转）"),
+        ("save_app", "把当前应用加入/移出列表"),
         ("task_next", "下一个 (Tab)"),
         ("task_prev", "上一个 (Shift+Tab)")
     };

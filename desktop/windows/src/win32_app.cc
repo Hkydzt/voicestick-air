@@ -488,6 +488,9 @@ int Win32App::Run() {
                 }
             });
         };
+        coordinator_->on_save_app = [this](const std::string& device_id) {
+            ToggleSavedApp(device_id);
+        };
         LogLine("Starting coordinator");
         coordinator_->Start();
         LogLine("Coordinator started");
@@ -1440,6 +1443,37 @@ void Win32App::RemoveTrayIcon() {
     data.hWnd = hwnd_;
     data.uID = kTrayIconId;
     Shell_NotifyIconW(NIM_DELETE, &data);
+}
+
+void Win32App::ToggleSavedApp(const std::string& device_id) {
+    /* Mirrors the upstream design: capture the foreground app while a gesture
+     * runs (no menu is open, so nothing steals focus), then toggle membership. */
+    auto app = input_injector_.CaptureApp();
+    if (!app) {
+        SetStatus("没有检测到前台应用");
+        ShowNotification("切换应用列表", "没有检测到前台应用窗口。");
+        LogLine("save_app: no foreground app captured");
+        return;
+    }
+    auto updated = config_;
+    const bool removed = std::erase_if(updated.saved_apps,
+        [&](const AppConfig::SavedApp& item) { return item.path == app->path; }) > 0;
+    if (!removed) updated.saved_apps.push_back(*app);
+    try {
+        updated.Save();
+        config_ = std::move(updated);
+        if (coordinator_) coordinator_->UpdateConfig(config_);
+    } catch (const std::exception& error) {
+        LogLine(std::string("save_app failed: ") + error.what());
+        SetStatus("切换列表保存失败");
+        return;
+    }
+    const auto name = SwitchAppDisplayName(app->path);
+    const std::wstring message = (removed ? L"已移出：" : L"已加入：") + name;
+    SetStatus(std::string(removed ? "已移出切换列表" : "已加入切换列表"));
+    LogLine("save_app " + std::string(removed ? "remove " : "add ") + app->path);
+    ShowNotification("切换应用列表", Utf8FromWide(message));
+    if (device_id.empty()) return;
 }
 
 void Win32App::ShowTrayMenu() {

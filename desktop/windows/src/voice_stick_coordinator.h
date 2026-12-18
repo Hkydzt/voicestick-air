@@ -329,6 +329,8 @@ public:
     // Raised for actions the host application owns (open settings, toggle
     // interaction mode). Cancel/restore actions stay inside the coordinator.
     std::function<void(ButtonAction action, const std::string& device_id)> on_button_gesture_action;
+    /* Toggle the foreground app in/out of the switch whitelist (ButtonAction::kSaveApp). */
+    std::function<void(const std::string& device_id)> on_save_app;
 
 private:
     enum class PendingPasteKind {

@@ -32,6 +32,10 @@ enum class ButtonAction {
     /* Cycle through the user's configured app whitelist (saved_apps) instead of
      * the OS Alt+Tab stack. Selected per gesture in the settings dialog. */
     kSwitchApp,
+    /* Toggle the current foreground app in/out of the switch whitelist. Bound to
+     * a gesture so capture happens while the user's real app is foreground --
+     * a tray menu cannot do this because the menu itself steals focus. */
+    kSaveApp,
     kTaskNext,
     kTaskPrev,
     /* Unified button contract (schema v2). */
@@ -90,6 +94,7 @@ inline const char* ButtonActionName(ButtonAction action) {
     case ButtonAction::kFocusNextInput: return "focus_next_input";
     case ButtonAction::kSwitchTask: return "switch_task";
     case ButtonAction::kSwitchApp: return "switch_app";
+    case ButtonAction::kSaveApp: return "save_app";
     case ButtonAction::kTaskNext: return "task_next";
     case ButtonAction::kTaskPrev: return "task_prev";
     case ButtonAction::kRecordToggle: return "record_toggle";
@@ -110,6 +115,7 @@ inline ButtonAction ButtonActionFromName(std::string_view name) {
     if (name == "focus_next_input") return ButtonAction::kFocusNextInput;
     if (name == "switch_task") return ButtonAction::kSwitchTask;
     if (name == "switch_app") return ButtonAction::kSwitchApp;
+    if (name == "save_app") return ButtonAction::kSaveApp;
     if (name == "task_next") return ButtonAction::kTaskNext;
     if (name == "task_prev") return ButtonAction::kTaskPrev;
     if (name == "record_toggle") return ButtonAction::kRecordToggle;
@@ -129,6 +135,7 @@ inline const char* ButtonActionDisplayName(ButtonAction action) {
     case ButtonAction::kFocusNextInput: return "Find / Switch Input Field";
     case ButtonAction::kSwitchTask: return "Switch Task (Alt+Tab)";
     case ButtonAction::kSwitchApp: return "Switch App (whitelist)";
+    case ButtonAction::kSaveApp: return "Save App to whitelist";
     case ButtonAction::kTaskNext: return "Next (Tab)";
     case ButtonAction::kTaskPrev: return "Previous (Shift+Tab)";
     case ButtonAction::kRecordToggle: return "Start / Stop Recording";

@@ -1007,6 +1007,11 @@ void VoiceStickCoordinator::ExecuteButtonAction(const std::string& device_id, Bu
             }
         }
         break;
+    case ButtonAction::kSaveApp:
+        /* Capture happens here, on a gesture, while the user's real app is
+         * foreground. The tray menu cannot do this: opening it steals focus. */
+        if (on_save_app) on_save_app(device_id);
+        break;
     case ButtonAction::kSwitchApp: {
         /* Whitelist cycling: activate the next running app from saved_apps.
          * Unlike kSwitchTask this never touches the OS Alt+Tab stack. */

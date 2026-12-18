@@ -95,6 +95,8 @@ private:
     void ShowFirmwareUpdatePrompt(std::string device_id, DeviceFirmwareInfo info);
     void ShowAppUpdateRequiredForFirmware(const std::string& minimum_version);
     void CheckForUpdates();
+    /* Toggle the foreground app in/out of the switch whitelist. */
+    void ToggleSavedApp(const std::string& device_id);
     void StartClientUpdate(const LatestReleaseInfo& release);
     void PairDevice(const std::string& device_id, std::uint64_t bluetooth_address,
                     BluetoothAddressKind address_kind, const std::string& name);
