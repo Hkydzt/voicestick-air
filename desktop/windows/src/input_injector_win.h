@@ -67,6 +67,9 @@ private:
     static std::wstring Utf16FromUtf8(const std::string& text);
     Target target_;
     Target last_external_;
+    /* GetTickCount64 when last_external_ was captured; CaptureApp only trusts a
+     * recent snapshot so a stale window is never recorded as the current app. */
+    unsigned long long last_external_ms_ = 0;
     std::map<std::string, Target> app_targets_;
     std::string last_switched_;
     Microsoft::WRL::ComPtr<IUIAutomation2> automation_;

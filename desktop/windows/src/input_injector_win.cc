@@ -304,16 +304,57 @@ InputInjectorWin::Target InputInjectorWin::ForegroundTarget() {
 }
 
 std::optional<AppConfig::SavedApp> InputInjectorWin::CaptureApp() {
-    auto target = ForegroundTarget();
-    auto path = AppPathForWindow(target.window);
-    if (path.empty() || target.window == GetShellWindow() || target.window == GetDesktopWindow()) {
+    /* Deliberately not ForegroundTarget(): that helper requires the window to be
+     * foreground *after* probing UIA and bails out otherwise, which made many apps
+     * (Explorer, terminals, UWP hosts) unrecordable when the tray menu had focus.
+     * Capturing only needs "which exe is in front", so query it directly. */
+    HWND window = GetForegroundWindow();
+    /* Opening the tray menu makes VoiceStick itself the foreground window, so
+     * prefer the last external window recorded before the menu opened. */
+    DWORD window_pid = 0;
+    if (!window || !GetWindowThreadProcessId(window, &window_pid) ||
+        window_pid == GetCurrentProcessId()) {
+        /* Only trust a snapshot taken just before the menu opened. */
+        constexpr unsigned long long kMaxSnapshotAgeMs = 10000;
+        if (last_external_.window && IsWindow(last_external_.window) &&
+            GetTickCount64() - last_external_ms_ <= kMaxSnapshotAgeMs) {
+            window = last_external_.window;
+        }
+    }
+    if (!window || window == GetShellWindow() || window == GetDesktopWindow()) return std::nullopt;
+    auto path = AppPathForWindow(window);
+    if (path.empty()) {
+        /* Elevated processes deny PROCESS_QUERY_LIMITED_INFORMATION. Fall back to
+         * a title-derived key so the app can still be listed and matched, even
+         * though it cannot be re-activated reliably. */
+        wchar_t title[512]{};
+        GetWindowTextW(window, title, static_cast<int>(std::size(title)));
+        const auto title_utf8 = Utf8FromWide(title);
+        if (title_utf8.empty()) return std::nullopt;
+        path = "title:" + title_utf8;
+    }
+
+    Target target;
+    target.window = window;
+    if (!GetWindowThreadProcessId(window, &target.process) ||
+        target.process == GetCurrentProcessId()) {
         return std::nullopt;
     }
+    target.control = FocusedControl(window);
+    /* Field id is a best-effort convenience for restoring the caret later; a
+     * window without a text field is still a perfectly valid switch target. */
     std::string field_id;
-    if (target.field) {
-        BSTR id = nullptr;
-        if (SUCCEEDED(target.field->get_CurrentAutomationId(&id)) && id) field_id = Utf8FromWide(id);
-        SysFreeString(id);
+    if (auto* automation = Automation()) {
+        Microsoft::WRL::ComPtr<IUIAutomationElement> element;
+        int process = 0;
+        if (SUCCEEDED(automation->GetFocusedElement(&element)) && element &&
+            SUCCEEDED(element->get_CurrentProcessId(&process)) &&
+            static_cast<DWORD>(process) == target.process) {
+            BSTR id = nullptr;
+            if (SUCCEEDED(element->get_CurrentAutomationId(&id)) && id) field_id = Utf8FromWide(id);
+            SysFreeString(id);
+            target.field = std::move(element);
+        }
     }
     app_targets_[path] = std::move(target);
     return AppConfig::SavedApp{path, field_id};
@@ -346,9 +387,13 @@ std::optional<std::string> InputInjectorWin::SwitchApp(const std::vector<AppConf
     std::vector<std::string> running;
     for (const auto& app : apps) {
         const auto it = app_targets_.find(app.path);
-        if (it != app_targets_.end() && IsWindowVisible(it->second.window) &&
-            AppPathForWindow(it->second.window) == app.path) {
-            windows[app.path] = it->second.window;
+        if (it != app_targets_.end() && IsWindowVisible(it->second.window)) {
+            /* Entries captured with the "title:" fallback cannot be verified by
+             * exe path, so accept the remembered window while it still exists. */
+            const bool title_keyed = app.path.rfind("title:", 0) == 0;
+            if (title_keyed || AppPathForWindow(it->second.window) == app.path) {
+                windows[app.path] = it->second.window;
+            }
         }
         if (windows.contains(app.path)) running.push_back(app.path);
     }
@@ -593,6 +638,7 @@ void InputInjectorWin::NoteForeground() {
     last_external_.process = pid;
     last_external_.control = FocusedControl(fg);
     last_external_.field.Reset();
+    last_external_ms_ = GetTickCount64();
 }
 
 bool InputInjectorWin::IsTargetFocused(const Target& target) {

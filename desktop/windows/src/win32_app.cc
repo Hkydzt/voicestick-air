@@ -1397,6 +1397,9 @@ void Win32App::RemoveTrayIcon() {
 }
 
 void Win32App::ShowTrayMenu() {
+    /* Remember the app the user was in before the menu steals the foreground,
+     * so "add current app to switch list" can still capture it. */
+    input_injector_.NoteForeground();
     HMENU menu = CreatePopupMenu();
     if (has_recoverable_input_) AppendMenuW(menu, MF_STRING, kMenuRestore, L"恢复上次输入");
     AppendMenuW(menu, MF_STRING, kMenuPairScan, L"配对设备…");
