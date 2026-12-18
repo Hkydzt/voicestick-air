@@ -4,6 +4,7 @@
 
 #include <timeapi.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <utility>
@@ -351,19 +352,32 @@ std::optional<AppConfig::SavedApp> InputInjectorWin::CaptureApp() {
         return std::nullopt;
     }
     target.control = FocusedControl(window);
-    /* Field id is a best-effort convenience for restoring the caret later; a
-     * window without a text field is still a perfectly valid switch target. */
+    /* Record a field id only when the focused element is an actual text input.
+     * Web/Electron apps often report containers such as "RootWebArea" as the
+     * focused element; saving those made a later switch focus a non-editable
+     * container and land in the wrong place. */
     std::string field_id;
     if (auto* automation = Automation()) {
         Microsoft::WRL::ComPtr<IUIAutomationElement> element;
         int process = 0;
+        CONTROLTYPEID type = 0;
         if (SUCCEEDED(automation->GetFocusedElement(&element)) && element &&
             SUCCEEDED(element->get_CurrentProcessId(&process)) &&
-            static_cast<DWORD>(process) == target.process) {
-            BSTR id = nullptr;
-            if (SUCCEEDED(element->get_CurrentAutomationId(&id)) && id) field_id = Utf8FromWide(id);
-            SysFreeString(id);
-            target.field = std::move(element);
+            static_cast<DWORD>(process) == target.process &&
+            SUCCEEDED(element->get_CurrentControlType(&type))) {
+            VARIANT text_pattern{};
+            const bool is_text =
+                type == UIA_EditControlTypeId || type == UIA_DocumentControlTypeId ||
+                (SUCCEEDED(element->GetCurrentPropertyValue(UIA_IsTextPatternAvailablePropertyId,
+                                                            &text_pattern)) &&
+                 text_pattern.vt == VT_BOOL && text_pattern.boolVal == VARIANT_TRUE);
+            VariantClear(&text_pattern);
+            if (is_text) {
+                BSTR id = nullptr;
+                if (SUCCEEDED(element->get_CurrentAutomationId(&id)) && id) field_id = Utf8FromWide(id);
+                SysFreeString(id);
+                target.field = std::move(element);
+            }
         }
     }
     app_targets_[path] = std::move(target);
@@ -427,7 +441,11 @@ std::optional<std::string> InputInjectorWin::SwitchApp(const std::vector<AppConf
     const HWND window = windows.at(next);
     DWORD pid = 0;
     if (!GetWindowThreadProcessId(window, &pid)) return std::nullopt;
-    if (target.window != window || target.process != pid) target = Target{window, nullptr, pid, nullptr};
+    if (target.window != window || target.process != pid) {
+        /* The remembered window is gone or belongs to another process now; keep
+         * the cached field element only when it still belongs to this window. */
+        target = Target{window, nullptr, pid, nullptr};
+    }
     if (IsIconic(window)) ShowWindowAsync(window, SW_RESTORE);
     if (!RestoreFocus(target) && GetForegroundWindow() != window) {
         /* Windows denies foreground activation to a background tray process, so
@@ -441,6 +459,31 @@ std::optional<std::string> InputInjectorWin::SwitchApp(const std::vector<AppConf
         RestoreFocus(target);
     }
     if (GetForegroundWindow() != window) return std::nullopt;
+    /* If we remembered a concrete text field for this app, restore the caret to
+     * it; otherwise the window is simply brought forward. */
+    const auto saved = std::find_if(apps.begin(), apps.end(),
+        [&](const AppConfig::SavedApp& item) { return item.path == next; });
+    if (saved != apps.end() && !saved->field_id.empty()) {
+        auto* automation = Automation();
+        Microsoft::WRL::ComPtr<IUIAutomationElement> root;
+        Microsoft::WRL::ComPtr<IUIAutomationElement> field;
+        if (automation && SUCCEEDED(automation->ElementFromHandle(window, &root)) && root) {
+            VARIANT value{};
+            value.vt = VT_BSTR;
+            value.bstrVal = SysAllocString(Utf16FromUtf8(saved->field_id).c_str());
+            Microsoft::WRL::ComPtr<IUIAutomationCondition> condition;
+            const auto created = automation->CreatePropertyCondition(
+                UIA_AutomationIdPropertyId, value, &condition);
+            VariantClear(&value);
+            if (SUCCEEDED(created) && condition) {
+                root->FindFirst(TreeScope_Descendants, condition.Get(), &field);
+            }
+        }
+        if (field) {
+            target.field = field;
+            RestoreFocus(target);
+        }
+    }
     last_switched_ = next;
     return next;
 }
