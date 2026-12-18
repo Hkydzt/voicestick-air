@@ -184,27 +184,39 @@ bool InputInjectorWin::FocusNextInputField() {
     Microsoft::WRL::ComPtr<IUIAutomationElement> root;
     if (FAILED(automation->ElementFromHandle(window, &root)) || !root) return false;
 
-    /* Only real Edit controls -- the previous TextPattern-based condition also
-     * matched document/page elements (non-input areas), which is why focus
-     * jumped onto them. */
-    VARIANT edit_value{};
-    edit_value.vt = VT_I4;
-    edit_value.lVal = UIA_EditControlTypeId;
-    Microsoft::WRL::ComPtr<IUIAutomationCondition> edit_cond;
-    if (FAILED(automation->CreatePropertyCondition(UIA_ControlTypePropertyId, edit_value, &edit_cond)) ||
-        !edit_cond) {
-        return false;
-    }
-
-    Microsoft::WRL::ComPtr<IUIAutomationElementArray> found;
-    int count = 0;
-    for (int attempt = 0; attempt < 3; ++attempt) {
-        found.Reset();
-        if (SUCCEEDED(root->FindAll(TreeScope_Descendants, edit_cond.Get(), &found)) && found) {
-            found->get_Length(&count);
+    /* Match Edit controls first. Browser and Electron apps expose their text
+     * inputs as Document elements instead, so a second pass accepts those too --
+     * but every candidate still has to be enabled, writable and focusable, which
+     * filters out page containers that are not real inputs. */
+    auto collect = [&](long control_type) {
+        VARIANT type_value{};
+        type_value.vt = VT_I4;
+        type_value.lVal = control_type;
+        Microsoft::WRL::ComPtr<IUIAutomationCondition> condition;
+        if (FAILED(automation->CreatePropertyCondition(UIA_ControlTypePropertyId, type_value,
+                                                       &condition)) ||
+            !condition) {
+            return Microsoft::WRL::ComPtr<IUIAutomationElementArray>{};
         }
-        if (count > 0) break;
-        Sleep(20);
+        Microsoft::WRL::ComPtr<IUIAutomationElementArray> array;
+        for (int attempt = 0; attempt < 3; ++attempt) {
+            array.Reset();
+            if (SUCCEEDED(root->FindAll(TreeScope_Descendants, condition.Get(), &array)) && array) {
+                int length = 0;
+                array->get_Length(&length);
+                if (length > 0) break;
+            }
+            Sleep(20);
+        }
+        return array;
+    };
+
+    Microsoft::WRL::ComPtr<IUIAutomationElementArray> found = collect(UIA_EditControlTypeId);
+    int count = 0;
+    if (found) found->get_Length(&count);
+    if (count == 0) {
+        found = collect(UIA_DocumentControlTypeId);
+        if (found) found->get_Length(&count);
     }
 
     std::vector<Microsoft::WRL::ComPtr<IUIAutomationElement>> fields;

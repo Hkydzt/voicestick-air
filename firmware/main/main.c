@@ -1677,6 +1677,10 @@ static void handle_control_rpc(const char *json)
         if (!on) {
             s_tilt_long_armed = false;
             s_tilt_reset_req = true;
+            /* No tilt work outside task switching, so hide the on-screen scale
+             * and level dot rather than leaving stale marks. */
+            ui_status_set_attitude(0.0f, 0.0f);
+            ui_status_clear_tilt_scale();
         }
         send_rpc_result(has_id, id_num, cJSON_CreateObject());
         return;
