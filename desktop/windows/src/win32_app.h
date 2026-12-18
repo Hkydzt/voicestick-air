@@ -92,6 +92,7 @@ private:
                                                     const DeviceFirmwareInfo& info) const;
     void ShowFirmwareUpdatePrompt(std::string device_id, DeviceFirmwareInfo info);
     void ShowAppUpdateRequiredForFirmware(const std::string& minimum_version);
+    void CheckForUpdates();
     void PairDevice(const std::string& device_id, std::uint64_t bluetooth_address,
                     BluetoothAddressKind address_kind, const std::string& name);
     void HandlePairingCompleted(const std::string& device_id, std::optional<DeviceInfo> info);
@@ -138,6 +139,7 @@ private:
     bool is_shutting_down_ = false;
     bool is_tray_menu_open_ = false;
     bool is_showing_firmware_prompt_ = false;
+    bool update_check_in_progress_ = false;
 };
 
 } // namespace voicestick

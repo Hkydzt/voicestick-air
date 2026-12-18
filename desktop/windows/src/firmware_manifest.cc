@@ -213,7 +213,9 @@ FirmwareManifestClient::FirmwareManifestClient(std::string_view manifest_url)
 std::string_view FirmwareManifestClient::ManifestUrlForHardware(std::string_view hardware) {
     const auto normalized = NormalizedHardwareName(hardware);
     if (normalized == "sticks3") {
-        return "https://78.github.io/voicestick/firmwares/m5stack_stick_s3/latest/manifest.json";
+        /* Fork releases publish manifest.json as a release asset; "latest" always
+         * points at the newest published VoiceStick release. */
+        return "https://github.com/Hkydzt/voicestick-air/releases/latest/download/manifest.json";
     }
     if (normalized == "voicestickc3") {
         return "https://78.github.io/voicestick/firmwares/voicestick_c3/latest/manifest.json";

@@ -5,6 +5,7 @@
 #include "ble_protocol.h"
 #include "byte_utils.h"
 #include "firmware_manifest.h"
+#include "release_update.h"
 #include "ogg_opus_muxer.h"
 #include "openai_realtime_protocol.h"
 #include "voice_stick_coordinator.h"
@@ -759,7 +760,7 @@ void TestFirmwareManifestParsingAndVersionCompare() {
     const auto stick_url = FirmwareManifestClient::ManifestUrlForHardware("stick_s3");
     const auto c3_url = FirmwareManifestClient::ManifestUrlForHardware("voicestick_c3");
     const auto magiclick_url = FirmwareManifestClient::ManifestUrlForHardware("magiclick_2p5");
-    assert(stick_url.ends_with("/m5stack_stick_s3/latest/manifest.json"));
+    assert(stick_url == "https://github.com/Hkydzt/voicestick-air/releases/latest/download/manifest.json");
     assert(c3_url.ends_with("/voicestick_c3/latest/manifest.json"));
     assert(magiclick_url.ends_with("/magiclick_2p5/latest/manifest.json"));
     assert(FirmwareManifestClient::ManifestUrlForHardware("MagiClick 2P5") == magiclick_url);
@@ -771,6 +772,14 @@ void TestFirmwareManifestParsingAndVersionCompare() {
     assert(!IsFirmwareHardwareCompatible("stick_s3", "0.3.7", "voicestick_c3"));
     assert(IsFirmwareHardwareCompatible("magiclick_2p5", "0.4.2", "magiclick_2p5"));
     assert(!IsFirmwareHardwareCompatible("magiclick_2p5", "0.4.2", "stick_s3"));
+}
+
+void TestLatestReleaseInfoParse() {
+    auto info = ParseLatestReleaseInfo(R"({"tag_name":"v0.6.47","html_url":"https://github.com/Hkydzt/voicestick-air/releases/tag/v0.6.47","draft":false,"prerelease":false})");
+    assert(info.has_value());
+    assert(info->version == "0.6.47");
+    assert(info->html_url.ends_with("/v0.6.47"));
+    assert(!ParseLatestReleaseInfo("{}").has_value());
 }
 
 void TestFirmwareWindowsAppVersionRequirement() {
@@ -1576,6 +1585,7 @@ int main() {
     TestOpenAIRealtimeProtocol();
     TestAppConfig();
     TestFirmwareManifestParsingAndVersionCompare();
+    TestLatestReleaseInfoParse();
     TestFirmwareWindowsAppVersionRequirement();
     TestFirmwareAvailabilityForDeviceMenuAndReminders();
     TestCoordinatorRequiresInputProtocolOnEachConnection();

@@ -9,6 +9,7 @@
 #include "log.h"
 #include "resource.h"
 #include "version.h"
+#include "release_update.h"
 #include "wifi_dialog.h"
 
 #include <CommDlg.h>
@@ -776,6 +777,69 @@ void Win32App::ShowAppUpdateRequiredForFirmware(const std::string& minimum_versi
     if (result == IDYES && !is_shutting_down_) win_sparkle_check_update_with_ui();
 }
 
+void Win32App::CheckForUpdates() {
+    if (is_shutting_down_ || update_check_in_progress_) return;
+    update_check_in_progress_ = true;
+    SetStatus("正在检查更新…");
+    std::thread([this] {
+        std::string release_error;
+        auto release = FetchLatestReleaseInfo(release_error);
+        std::string manifest_error;
+        auto manifest = FirmwareManifestClient(
+            FirmwareManifestClient::ManifestUrlForHardware("stick_s3")).FetchManifestSync(manifest_error);
+        DispatchToUi([this, release = std::move(release), release_error = std::move(release_error),
+                      manifest = std::move(manifest), manifest_error = std::move(manifest_error)]() mutable {
+            update_check_in_progress_ = false;
+            if (is_shutting_down_) return;
+            if (!release) {
+                SetStatus("检查更新失败");
+                MessageBoxW(hwnd_, (L"检查客户端更新失败：" + Utf16(release_error)).c_str(),
+                            L"检查更新", MB_OK | MB_ICONWARNING | MB_SETFOREGROUND);
+                return;
+            }
+            const bool app_newer = FirmwareVersion::IsOlderThan(VOICESTICK_VERSION_STR, release->version);
+            std::wstring message;
+            message += L"当前客户端：" + Utf16(VOICESTICK_VERSION_STR) + L"\n";
+            message += L"最新客户端：" + Utf16(release->version) +
+                       (app_newer ? L"（可更新）" : L"（已是最新）") + L"\n\n";
+            bool firmware_newer = false;
+            if (manifest) {
+                message += L"最新固件：" + Utf16(manifest->version) + L"\n";
+                if (connected_devices_.empty()) message += L"当前没有连接设备，无法比较设备固件。\n";
+                for (const auto& device : connected_devices_) {
+                    std::string current;
+                    if (const auto it = device_info_map_.find(device.id); it != device_info_map_.end())
+                        current = it->second.firmware_version;
+                    if (current.empty()) {
+                        if (const auto fi = firmware_info_map_.find(device.id); fi != firmware_info_map_.end())
+                            current = fi->second.current_version;
+                    }
+                    message += L"设备 VS-" + Utf16(device.id) + L"：";
+                    if (current.empty()) {
+                        message += L"固件版本未知\n";
+                    } else if (FirmwareVersion::IsOlderThan(current, manifest->version)) {
+                        firmware_newer = true;
+                        message += L"固件 " + Utf16(current) + L" → " + Utf16(manifest->version) + L"（可更新）\n";
+                    } else {
+                        message += L"固件 " + Utf16(current) + L"（已是最新）\n";
+                    }
+                }
+            } else {
+                message += L"最新固件：检查失败（" + Utf16(manifest_error) + L"）\n";
+            }
+            const bool has_update = app_newer || firmware_newer;
+            if (has_update) message += L"\n是否打开最新版本下载页？";
+            const int result = MessageBoxW(hwnd_, message.c_str(), L"检查更新",
+                MB_ICONINFORMATION | MB_SETFOREGROUND | (has_update ? (MB_YESNO | MB_DEFBUTTON1) : MB_OK));
+            if (has_update && result == IDYES) {
+                const auto url = Utf16(release->html_url);
+                ShellExecuteW(hwnd_, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            }
+            if (coordinator_) coordinator_->CheckFirmwareUpdates();
+        });
+    }).detach();
+}
+
 void Win32App::SetPairedDeviceIds(const std::vector<std::string>& ids) {
     DispatchToUi([this, ids] {
         paired_device_ids_ = ids;
@@ -968,7 +1032,7 @@ LRESULT Win32App::HandleMessage(UINT message, WPARAM w_param, LPARAM l_param) {
             ShowPairDeviceDialog();
             return 0;
         case kMenuCheckAppUpdates:
-            win_sparkle_check_update_with_ui();
+            CheckForUpdates();
             return 0;
         case kMenuAutoEnter:
             config_.auto_enter = !config_.auto_enter;
@@ -1391,7 +1455,7 @@ void Win32App::ShowTrayMenu() {
                 L"粘贴后按回车");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, kMenuSettings, L"设置…");
-    AppendMenuW(menu, MF_STRING, kMenuCheckAppUpdates, L"检查应用更新…");
+    AppendMenuW(menu, MF_STRING, kMenuCheckAppUpdates, L"检查更新…");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, kMenuQuit, L"退出");
     POINT point{};
