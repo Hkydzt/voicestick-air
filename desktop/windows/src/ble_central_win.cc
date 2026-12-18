@@ -1937,6 +1937,7 @@ void BleCentralWin::HandleControlMessage(const std::string& device_id,
         {
             std::lock_guard lock(mutex_);
             if (wifi_firmware_session_ && !wifi_firmware_session_->finished.load()) {
+                wifi_firmware_session_->confirmed_bytes = static_cast<std::size_t>(*ev.written);
                 progress = wifi_firmware_session_->progress;
             }
         }
@@ -2499,16 +2500,36 @@ void BleCentralWin::HandleDeviceDisconnected(const std::string& device_id,
                        !wifi_firmware_session_->finished.load();
     }
     if (wifi_pending) {
-        // A WiFi firmware update normally ends with the device rebooting, so the
-        // BLE link dropping here is expected; give it a moment, then treat it as
-        // success and re-scan for the device coming back with the new firmware.
-        LogBleLine("wifi OTA link lost VS-" + device_id + "; assuming device reboot");
+        /* A WiFi update normally ends with the device rebooting, so losing the
+         * link is expected. It is only a success if the device confirmed the
+         * whole image first; otherwise the transfer died midway (client restart,
+         * WiFi drop) and the old firmware keeps running. */
+        std::size_t confirmed = 0;
+        std::size_t expected = 0;
+        {
+            std::lock_guard lock(mutex_);
+            if (wifi_firmware_session_) {
+                confirmed = wifi_firmware_session_->confirmed_bytes.load();
+                expected = wifi_firmware_session_->size;
+            }
+        }
+        const bool complete = expected > 0 && confirmed >= expected;
+        LogBleLine("wifi OTA link lost VS-" + device_id +
+                   " confirmed=" + std::to_string(confirmed) + "/" + std::to_string(expected) +
+                   (complete ? " (complete)" : " (incomplete, treating as failure)"));
         std::weak_ptr<BleCentralWin> weak = weak_from_this();
-        std::thread([weak, device_id] {
+        std::thread([weak, device_id, complete, confirmed, expected] {
             std::this_thread::sleep_for(std::chrono::milliseconds(2000));
             if (auto self = weak.lock()) {
-                self->DispatchToUiThread([self, device_id] {
-                    self->FinishWifiUpdate(device_id, true, "设备正在重启并进入新固件。");
+                self->DispatchToUiThread([self, device_id, complete, confirmed, expected] {
+                    if (complete) {
+                        self->FinishWifiUpdate(device_id, true, "设备正在重启并进入新固件。");
+                    } else {
+                        self->FinishWifiUpdate(
+                            device_id, false,
+                            "WiFi 固件更新未完成（" + std::to_string(confirmed) + "/" +
+                                std::to_string(expected) + " 字节），设备仍在运行旧固件。");
+                    }
                 });
             }
         }).detach();

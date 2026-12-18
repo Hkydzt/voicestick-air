@@ -153,6 +153,9 @@ private:
         std::function<void(FirmwareUpdateProgress)> progress;
         std::function<void(bool, std::string)> completion;
         std::atomic_bool finished{false};
+        /* Bytes the device confirmed writing; compared against size to tell a
+         * real reboot-into-new-firmware from a transfer that died midway. */
+        std::atomic<std::size_t> confirmed_bytes{0};
     };
 
     struct PendingConnection {
