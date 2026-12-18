@@ -547,6 +547,7 @@ void Win32App::SetConnectedDevices(const std::vector<ConnectedDevice>& devices) 
         });
         if (pair_device_dialog_) pair_device_dialog_->SetConnectedDevices(devices);
         RebuildTooltip();
+        UpdateAgentBridge();
     });
 }
 
@@ -1575,9 +1576,17 @@ void Win32App::UpdateAgentBridge() {
     if (!config_.agent_alerts_enabled) return;
     auto bridge = std::make_unique<AgentBridge>();
     std::string error;
-    if (bridge->Start(static_cast<uint16_t>(config_.agent_alerts_port), &error, config_.agent_notify_agents)) {
+    std::vector<std::string> target_device_ids = config_.paired_device_ids;
+    for (const auto& device : connected_devices_) {
+        if (std::find(target_device_ids.begin(), target_device_ids.end(), device.id) ==
+            target_device_ids.end()) {
+            target_device_ids.push_back(device.id);
+        }
+    }
+    if (bridge->Start(static_cast<uint16_t>(config_.agent_alerts_port), &error,
+                      config_.agent_notify_agents, target_device_ids)) {
         agent_bridge_ = std::move(bridge);
-        LogLine("Agent bridge listening on 127.0.0.1:" +
+        LogLine("Agent bridge listening on 0.0.0.0:" +
                 std::to_string(config_.agent_alerts_port));
     } else {
         LogLine("Agent bridge start failed: " + error);

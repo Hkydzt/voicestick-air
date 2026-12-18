@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/select.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
 
@@ -2338,7 +2339,7 @@ static void agent_send_ack(void)
 {
     if (s_agent_udp_sock < 0 || !s_agent_peer_valid) return;
     char json[128];
-    snprintf(json, sizeof(json), "{\"type\":\"ack\",\"id\":\"%s\"}", s_agent_id);
+    snprintf(json, sizeof(json), "{\"type\":\"ack\",\"id\":\"%s\",\"device_id\":\"%s\"}", s_agent_id, voice_ble_device_id());
     (void)sendto(s_agent_udp_sock, json, strlen(json), 0,
                  (struct sockaddr *)&s_agent_peer, sizeof(s_agent_peer));
 }
@@ -2393,7 +2394,7 @@ static bool agent_notification_blocked(void)
     }
     /* Do not switch scenes out from under an active input mode: wheel holds the
      * IMU loop, side-hold drives the tilt ruler/task switcher, and mouse mode
-     * has its own screen. The host re-broadcasts every 2.5 s, so deferring here
+     * has its own screen. The device polls every 2.5 s, so deferring here
      * delivers the notification after the mode ends. */
     if (s_wheel_mode || s_side_active || s_tilt_local_active || s_mouse_mode ||
         s_mouse_scroll_mode || s_imu_stream.active) {
@@ -2417,7 +2418,8 @@ static void agent_send_pending_query(void)
     addr.sin_family = AF_INET;
     addr.sin_port = htons(17862);
     addr.sin_addr.s_addr = htonl(INADDR_BROADCAST);
-    const char *msg = "{\"type\":\"agent.pending\"}";
+    char msg[96];
+    snprintf(msg, sizeof(msg), "{\"type\":\"agent.pending\",\"device_id\":\"%s\"}", voice_ble_device_id());
     (void)sendto(s_agent_udp_sock, msg, strlen(msg), 0,
                  (struct sockaddr *)&addr, sizeof(addr));
     ESP_LOGI(TAG, "agent pending query sent (wifi connected)");
@@ -2466,14 +2468,29 @@ static void agent_udp_task(void *arg)
         vTaskDelay(pdMS_TO_TICKS(500));
     }
     agent_send_pending_query();
+    int64_t last_pending_query_us = esp_timer_get_time();
 
     uint8_t buf[1400];
     while (true) {
+        /* Poll our paired bridge with our device_id every 2.5 s. The bridge
+         * answers only the matching device and unicasts to its address. */
+        fd_set readfds;
+        FD_ZERO(&readfds);
+        FD_SET(s_agent_udp_sock, &readfds);
+        struct timeval tv = {0, 250000};
+        if (select(s_agent_udp_sock + 1, &readfds, NULL, NULL, &tv) <= 0) {
+            if (esp_timer_get_time() - last_pending_query_us >= 2500000) {
+                agent_send_pending_query();
+                last_pending_query_us = esp_timer_get_time();
+            }
+            continue;
+        }
         struct sockaddr_in peer;
         socklen_t plen = sizeof(peer);
         int n = recvfrom(s_agent_udp_sock, buf, sizeof(buf), 0,
                          (struct sockaddr *)&peer, &plen);
         if (n <= 0) continue;
+        last_pending_query_us = esp_timer_get_time();
         if (n >= 4 && memcmp(buf, "AIVS", 4) == 0 && buf[4] == 2) {
             if (n < 8 || !s_agent_alert_active) continue;
             const int chunk = buf[5];
@@ -2498,6 +2515,12 @@ static void agent_udp_task(void *arg)
         if (!root) continue;
         const cJSON *type = cJSON_GetObjectItemCaseSensitive(root, "type");
         if (cJSON_IsString(type) && strcmp(type->valuestring, "agent") == 0) {
+            const char *device_id = cJSON_GetStringValue(
+                cJSON_GetObjectItemCaseSensitive(root, "device_id"));
+            if (device_id == NULL || strcmp(device_id, voice_ble_device_id()) != 0) {
+                cJSON_Delete(root);
+                continue;
+            }
             if (agent_notification_blocked()) {
                 ESP_LOGI(TAG, "agent notification deferred: device busy");
                 cJSON_Delete(root);

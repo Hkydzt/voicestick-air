@@ -166,3 +166,15 @@ curl -X POST http://127.0.0.1:17860/agent/complete \
 - HTTP 监听改为 `0.0.0.0`（原 127.0.0.1）：新增 `GET /agent/pending` 返回队首同一份 agent JSON（`{"pending":false}` 表示无），可重复查询。
 - UDP 17862 新增 `{"type":"agent.pending"}` 询问：AgentBridge 立即 `SendCurrentTo(peer)` 回队首，不等2.5秒广播。
 - 设备 `agent_udp_task`：WiFi 连接（wifi_manager_get_status.connected）后立刻 `agent_send_pending_query()`，主动领队首；之后照常接收广播/图标。
+
+## 11. 多设备隔离：WiFi 提醒按 device_id 定向（2026-12-18）
+
+问题：AgentBridge 原先把通知每 2.5s 广播到 255.255.255.255:17861，设备发 `agent.pending` 时也不带身份。同一局域网有多台同款设备/多个客户端时，A 的通知会弹到 B 的设备上，A 设备也可能收到 B 客户端的队列。
+
+修复后：
+
+- 设备端 `agent_send_pending_query()` 发 `{"type":"agent.pending","device_id":"<voice_ble_device_id() 如 FC30>"}`；每 2.5s 轮询一次（select 超时，不再依赖广播）。
+- 设备端 `agent_send_ack()` 的 ack 也带 `device_id`；收到 `agent` 元数据包时校验 `device_id == voice_ble_device_id()`，不匹配直接丢弃。
+- 客户端 AgentBridge::Start 传入 `target_device_ids`（`config_.paired_device_ids` ∪ `connected_devices_` 的 id）；`agent.pending` 只有目标 device_id 才回应；`ack` 也要匹配目标 device_id 才出队。
+- `SendCurrentTo` 的 JSON 加 `device_id` 字段；对有目标列表的客户端，`BroadcastCurrent` 不再发 255.255.255.255，只 unicast 到该目标最近一次发 `agent.pending` 的源地址（`device_addresses_`）。
+- 兼容：目标列表为空时保持旧广播行为；旧固件不带 device_id 的包会被新固件丢弃，需客户端和固件一起升级。

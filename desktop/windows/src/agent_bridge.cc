@@ -16,6 +16,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <cwchar>
 #include <cwctype>
 #include <mutex>
@@ -89,6 +90,14 @@ std::string CanonicalAgentKey(std::string_view text) {
     if (key == "cursoragent" || key == "cursorcli") return "cursor";
     if (key == "geminicli") return "geminicli";
     if (key == "qwen" || key == "qwencodecli") return "qwencode";
+    return key;
+}
+
+std::string CanonicalDeviceId(std::string_view text) {
+    std::string key;
+    for (unsigned char c : text) {
+        if (!std::isspace(c)) key.push_back(static_cast<char>(std::toupper(c)));
+    }
     return key;
 }
 
@@ -192,9 +201,16 @@ public:
     ~Impl() { Stop(); }
 
     bool Start(uint16_t http_port, std::string* error,
-               const std::vector<std::string>& allowed_agents = {}) {
+               const std::vector<std::string>& allowed_agents = {},
+               const std::vector<std::string>& target_device_ids = {}) {
         allowed_agent_keys_.clear();
         for (const auto& agent : allowed_agents) allowed_agent_keys_.push_back(CanonicalAgentKey(agent));
+        target_device_ids_.clear();
+        for (const auto& id : target_device_ids) {
+            auto key = CanonicalDeviceId(id);
+            if (!key.empty()) target_device_ids_.push_back(std::move(key));
+        }
+        device_addresses_.clear();
         LoadQueue();
         WSADATA data{};
         if (WSAStartup(MAKEWORD(2, 2), &data) != 0) {
@@ -470,11 +486,15 @@ private:
                     if (root) {
                         const std::string type = JsonString(root, "type");
                         const std::string id = JsonString(root, "id");
+                        const std::string device_id = JsonString(root, "device_id");
                         cJSON_Delete(root);
                         if (type == "agent.pending" || type == "agent.pending_request") {
-                            SendCurrentTo(peer);
-                            last_broadcast = std::chrono::steady_clock::now() - std::chrono::seconds(10);
-                        } else if (type == "ack") {
+                            if (!IsTargetDeviceId(device_id)) continue;
+                            const std::string key = CanonicalDeviceId(device_id);
+                            if (!key.empty()) device_addresses_[key] = peer;
+                            SendCurrentTo(peer, device_id);
+                            last_broadcast = std::chrono::steady_clock::now();
+                        } else if (type == "ack" && IsTargetDeviceId(device_id)) {
                             Item done;
                             bool found = false;
                             {
@@ -499,7 +519,14 @@ private:
         }
     }
 
-    void SendCurrentTo(const sockaddr_in& addr) {
+    bool IsTargetDeviceId(const std::string& id) const {
+        if (target_device_ids_.empty()) return true;  /* backwards compatible */
+        if (id.empty()) return false;
+        return std::find(target_device_ids_.begin(), target_device_ids_.end(),
+                         CanonicalDeviceId(id)) != target_device_ids_.end();
+    }
+
+    void SendCurrentTo(const sockaddr_in& addr, const std::string& device_id = std::string()) {
         Item item;
         int count = 0;
         {
@@ -510,6 +537,7 @@ private:
         }
         cJSON* root = cJSON_CreateObject();
         cJSON_AddStringToObject(root, "type", "agent");
+        if (!device_id.empty()) cJSON_AddStringToObject(root, "device_id", device_id.c_str());
         cJSON_AddStringToObject(root, "id", item.id.c_str());
         cJSON_AddStringToObject(root, "agent", item.agent.c_str());
         cJSON_AddStringToObject(root, "agent_id", item.agent_id.c_str());
@@ -533,6 +561,17 @@ private:
     }
 
     void BroadcastCurrent() {
+        if (!target_device_ids_.empty()) {
+            /* Unicast only to paired devices that have asked us from this LAN.
+             * No 255.255.255.255 flood: other VoiceStick units on the same LAN
+             * must never receive this client's reminder. */
+            for (const auto& id : target_device_ids_) {
+                auto it = device_addresses_.find(id);
+                if (it != device_addresses_.end()) SendCurrentTo(it->second, id);
+            }
+            return;
+        }
+        /* Legacy fallback when no paired-device list exists. */
         sockaddr_in addr{};
         addr.sin_family = AF_INET;
         addr.sin_port = htons(kDevicePort);
@@ -548,13 +587,16 @@ private:
     std::mutex mutex_;
     std::vector<Item> queue_;
     std::vector<std::string> allowed_agent_keys_;
+    std::vector<std::string> target_device_ids_;
+    std::map<std::string, sockaddr_in> device_addresses_;
 };
 
 AgentBridge::AgentBridge() : impl_(std::make_unique<Impl>()) {}
 AgentBridge::~AgentBridge() = default;
 bool AgentBridge::Start(uint16_t http_port, std::string* error,
-                         const std::vector<std::string>& allowed_agents) {
-    running_ = impl_->Start(http_port, error, allowed_agents);
+                         const std::vector<std::string>& allowed_agents,
+                         const std::vector<std::string>& target_device_ids) {
+    running_ = impl_->Start(http_port, error, allowed_agents, target_device_ids);
     return running_;
 }
 void AgentBridge::Stop() {

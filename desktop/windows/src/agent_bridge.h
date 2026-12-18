@@ -17,7 +17,8 @@ public:
     AgentBridge& operator=(const AgentBridge&) = delete;
 
     bool Start(uint16_t http_port, std::string* error,
-               const std::vector<std::string>& allowed_agents = {});
+               const std::vector<std::string>& allowed_agents = {},
+               const std::vector<std::string>& target_device_ids = {});
     void Stop();
     bool running() const { return running_; }
 
