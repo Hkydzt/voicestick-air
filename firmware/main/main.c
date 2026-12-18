@@ -914,6 +914,9 @@ static void handle_rpc_device_get_info(bool has_id, double id_num)
         if (s_imu->max_rate_hz >= 100) {
             cJSON_AddItemToArray(imu_rates, cJSON_CreateNumber(100));
         }
+        if (s_imu->coordinate_frame) {
+            cJSON_AddStringToObject(imu, "coordinate_frame", s_imu->coordinate_frame);
+        }
         cJSON_AddNumberToObject(imu, "accel_lsb_per_g", s_imu->accel_lsb_per_g);
         if (s_imu->has_gyro) {
             cJSON_AddNumberToObject(imu, "gyro_lsb_per_dps", s_imu->gyro_lsb_per_dps);

@@ -54,7 +54,7 @@ public:
             info.has_audio_in = true;
             info.has_display = true;
             if (with_imu) {
-                info.imu = DeviceImuCapabilities{8192, 16.384, 100, true};
+                info.imu = DeviceImuCapabilities{8192, 16.384, 100, true, "sensor_raw"};
             }
             ready_device_ids.insert(device_id);
             if (on_device_info) on_device_info(device_id, info);
@@ -382,7 +382,7 @@ void TestBatteryAndControlEventsV2() {
         R"("device_uuid":"5a8f3b0e-2c71-4e6b-9d12-7f84b06d3ac1","max_message_bytes":1024,)"
         R"("buttons":["primary","secondary"],)"
         R"("streams":{"input":{},"audio_in":{"codecs":["opus"],"sample_rates":[16000],"channels":[1],"frame_ms":[60]},)"
-        R"("imu":{"channels":["accel","gyro"],"rates_hz":[50,100],"accel_lsb_per_g":8192,"gyro_lsb_per_dps":16.384,"max_lease_ms":5000}},)"
+        R"("imu":{"channels":["accel","gyro"],"rates_hz":[50,100],"accel_lsb_per_g":8192,"gyro_lsb_per_dps":16.384,"coordinate_frame":"sensor_raw","max_lease_ms":5000}},)"
         R"("display":{"scenes":["idle","recording","busy","error"]},)"
         R"("battery":{"percent":88,"charging":false,"usb_powered":true}}})");
     assert(rpc && rpc->kind == ControlMessage::Kind::kRpcResponse && !rpc->rpc_response.is_error);
@@ -390,6 +390,7 @@ void TestBatteryAndControlEventsV2() {
     assert(rpc->rpc_response.device_info->device_uuid == "5A8F3B0E-2C71-4E6B-9D12-7F84B06D3AC1");
     assert((rpc->rpc_response.device_info->buttons == std::vector<std::string>{"primary", "secondary"}));
     assert(rpc->rpc_response.device_info->imu && rpc->rpc_response.device_info->imu->has_gyro);
+    assert(rpc->rpc_response.device_info->imu->coordinate_frame == "sensor_raw");
     assert((rpc->rpc_response.device_info->battery == DeviceBatteryStatus{88, false, true}));
 
     auto err = BleProtocol::ParseControlMessage(

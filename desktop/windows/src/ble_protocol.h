@@ -56,6 +56,9 @@ struct DeviceImuCapabilities {
     double gyro_lsb_per_dps = 0.0;
     std::uint32_t max_rate_hz = 0;
     bool has_gyro = false;
+    /* Axis convention of the samples on the wire. Firmware that reports raw
+     * sensor axes sends "sensor_raw"; empty means the field was not reported. */
+    std::string coordinate_frame;
 };
 
 struct DeviceInfoResult {
