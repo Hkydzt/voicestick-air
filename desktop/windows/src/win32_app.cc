@@ -1450,9 +1450,22 @@ void Win32App::ToggleSavedApp(const std::string& device_id) {
      * runs (no menu is open, so nothing steals focus), then toggle membership. */
     auto app = input_injector_.CaptureApp();
     if (!app) {
+        /* Report the concrete window so a failure is diagnosable instead of a
+         * generic "no app" message. */
+        HWND foreground = GetForegroundWindow();
+        wchar_t title[256]{};
+        if (foreground) GetWindowTextW(foreground, title, static_cast<int>(std::size(title)));
+        DWORD pid = 0;
+        if (foreground) GetWindowThreadProcessId(foreground, &pid);
+        LogLine("save_app: capture failed hwnd=" + std::to_string(reinterpret_cast<uintptr_t>(foreground)) +
+                " pid=" + std::to_string(pid) +
+                " own=" + std::to_string(pid == GetCurrentProcessId() ? 1 : 0) +
+                " title=" + Utf8FromWide(title));
         SetStatus("没有检测到前台应用");
-        ShowNotification("切换应用列表", "没有检测到前台应用窗口。");
-        LogLine("save_app: no foreground app captured");
+        const std::string title_text = Utf8FromWide(title);
+        ShowNotification("切换应用列表",
+                         title_text.empty() ? std::string("没有检测到前台应用窗口。")
+                                            : "无法读取该窗口所属程序：" + title_text);
         return;
     }
     auto updated = config_;

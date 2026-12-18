@@ -390,7 +390,21 @@ std::optional<std::string> InputInjectorWin::SwitchApp(const std::vector<AppConf
             return TRUE;
         }
         auto path = AppPathForWindow(window);
-        if (!path.empty()) found->try_emplace(std::move(path), window);
+        if (path.empty()) return TRUE;
+        /* Multi-window apps (browsers, chat clients) expose several top-level
+         * windows per exe. Prefer the largest one: that is the main window the
+         * user expects to land in, not whichever the enumerator happened to
+         * report first. */
+        auto area = [](HWND handle) -> long long {
+            RECT bounds{};
+            if (!GetWindowRect(handle, &bounds)) return 0;
+            return static_cast<long long>(bounds.right - bounds.left) *
+                   static_cast<long long>(bounds.bottom - bounds.top);
+        };
+        const auto existing = found->find(path);
+        if (existing == found->end() || area(window) > area(existing->second)) {
+            found->insert_or_assign(std::move(path), window);
+        }
         return TRUE;
     }, reinterpret_cast<LPARAM>(&context));
 
