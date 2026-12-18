@@ -103,6 +103,8 @@ public:
     // ButtonRouter actions. Default no-ops keep simple test doubles working.
     virtual void SetMouseMode(const std::string& device_id, bool on) {}
     virtual void SetWheelMode(const std::string& device_id, bool on) {}
+    /* Opt the device into tilt detection; only used while task switching. */
+    virtual void SetTiltMode(const std::string& device_id, bool on) {}
     virtual void ToggleAudioCapture(const std::string& device_id) {}
     virtual std::vector<std::string> ConnectedReadyDeviceIds() const = 0;
     virtual void UpdateFirmware(ByteVector image,

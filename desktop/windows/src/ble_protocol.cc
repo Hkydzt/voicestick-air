@@ -532,6 +532,11 @@ std::string BleProtocol::RpcWheelMode(std::uint32_t id, bool on) {
            ",\"method\":\"wheel.mode\",\"params\":{\"on\":" + (on ? "true" : "false") + "}}";
 }
 
+std::string BleProtocol::RpcTiltMode(std::uint32_t id, bool on) {
+    return "{\"id\":" + std::to_string(id) +
+           ",\"method\":\"tilt.mode\",\"params\":{\"on\":" + (on ? "true" : "false") + "}}";
+}
+
 std::string BleProtocol::RpcAudioCaptureToggle(std::uint32_t id) {
     return "{\"id\":" + std::to_string(id) +
            ",\"method\":\"audio.capture_toggle\",\"params\":{}}";

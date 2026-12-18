@@ -240,6 +240,7 @@ static float s_am_pend_x, s_am_pend_y;
 static float s_att_base_ax;         /* accel at the press instant (baseline) */
 static bool s_tilt_local_active;    /* side button held -> local accel sampling for tilt */
 static bool s_tilt_long_armed;      /* set by the button long-press event; gates tilt actions */
+static bool s_tilt_enabled;         /* host opt-in: tilt runs only while task switching */
 static int64_t s_tilt_local_next_us;
 static bool s_tilt_baselining;      /* collecting still samples before tilt is enabled */
 static int s_tilt_base_n;
@@ -1667,6 +1668,18 @@ static void handle_control_rpc(const char *json)
         (void)board_speaker_play_cue(on ? 1 : 2);
         send_rpc_result(has_id, id_num, cJSON_CreateObject());
         return;
+    } else if (strcmp(method, "tilt.mode") == 0 && has_id) {
+        /* Tilt is opt-in: the host enables it only while Alt+Tab task switching is
+         * active, so the IMU stays off the rest of the time. */
+        const cJSON *onj = cJSON_GetObjectItemCaseSensitive(params, "on");
+        const bool on = cJSON_IsTrue(onj) || (cJSON_IsNumber(onj) && onj->valueint != 0);
+        s_tilt_enabled = on;
+        if (!on) {
+            s_tilt_long_armed = false;
+            s_tilt_reset_req = true;
+        }
+        send_rpc_result(has_id, id_num, cJSON_CreateObject());
+        return;
     } else if (strcmp(method, "wheel.mode") == 0 && has_id) {
         const cJSON *onj = cJSON_GetObjectItemCaseSensitive(params, "on");
         const bool on = cJSON_IsTrue(onj) || (cJSON_IsNumber(onj) && onj->valueint != 0);
@@ -2730,7 +2743,8 @@ static void process_conditional_tilt(float gx, float gy, int64_t now)
     /* Sampling runs as soon as the button is down (the baseline is captured then),
      * but tilt actions only fire after the button's own long-press event. A quick
      * tap therefore never produces a tilt action. */
-    const bool tilt_down = (!s_mouse_mode && !s_audio_stream.capturing && side_gpio >= 0 &&
+    const bool tilt_down = (s_tilt_enabled && !s_mouse_mode && !s_audio_stream.capturing &&
+                            side_gpio >= 0 &&
                             gpio_get_level((gpio_num_t)side_gpio) == 0);
     if (!tilt_down) s_tilt_long_armed = false;
     const bool tilt_on = tilt_down;

@@ -608,6 +608,23 @@ void BleCentralWin::SetWheelMode(const std::string& device_id, bool on) {
     });
 }
 
+void BleCentralWin::SetTiltMode(const std::string& device_id, bool on) {
+    std::shared_ptr<DeviceSession> session;
+    {
+        std::lock_guard lock(mutex_);
+        auto it = sessions_by_device_id_.find(device_id);
+        if (it == sessions_by_device_id_.end() || !it->second->ready || !it->second->initialized) return;
+        session = it->second;
+    }
+    SendRpc(device_id, session, [on](std::uint32_t rpc_id) {
+        return BleProtocol::RpcTiltMode(rpc_id, on);
+    }, [device_id, on](std::optional<ControlRpcResponse> resp) {
+        if (!resp || resp->is_error) {
+            LogBleLine("tilt.mode " + std::string(on ? "on" : "off") + " failed VS-" + device_id);
+        }
+    });
+}
+
 void BleCentralWin::ToggleAudioCapture(const std::string& device_id) {
     std::shared_ptr<DeviceSession> session;
     {

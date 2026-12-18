@@ -58,6 +58,7 @@ public:
     void SetAudioVolume(const std::string& device_id, int volume) override;
     void SetMouseMode(const std::string& device_id, bool on) override;
     void SetWheelMode(const std::string& device_id, bool on) override;
+    void SetTiltMode(const std::string& device_id, bool on) override;
     void ToggleAudioCapture(const std::string& device_id) override;
     std::vector<std::string> ConnectedReadyDeviceIds() const override;
     void UpdateFirmware(ByteVector image,

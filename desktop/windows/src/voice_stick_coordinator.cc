@@ -912,6 +912,7 @@ void VoiceStickCoordinator::HandleButtonGesture(const std::string& device_id,
         if (task_switch_active_) {
             if (input_injector_) input_injector_->TaskSwitchEnd();
             task_switch_active_ = false;
+            ble_->SetTiltMode(device_id, false);
         }
         if (wheel_mode_active_) {
             ble_->SetWheelMode(device_id, false);
@@ -1010,6 +1011,9 @@ void VoiceStickCoordinator::ExecuteButtonAction(const std::string& device_id, Bu
             if (gesture == ButtonGesture::kLongPress) {
                 input_injector_->TaskSwitchBegin();  // hold: switcher stays until release
                 task_switch_active_ = true;
+                /* Tilt is only meaningful while cycling the switcher, so the IMU
+                 * stays off the rest of the time. */
+                ble_->SetTiltMode(device_id, true);
             } else {
                 input_injector_->SwitchTask();       // quick switch for click gestures
             }
