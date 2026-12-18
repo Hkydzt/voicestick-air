@@ -1,0 +1,11 @@
+{
+  "hardware": "stick_s3",
+  "version": "0.6.49",
+  "minimum_app_versions": {},
+  "ota_url": "https://github.com/Hkydzt/voicestick-air/releases/download/v0.6.49/VoiceStick-0.6.49-ota.bin",
+  "ota_sha256": "1db6b611de7310f19c6655a5e4c35c8bb3551ddb1986c3242363950e270b5b64",
+  "ota_size": 2814592,
+  "merged_url": "https://github.com/Hkydzt/voicestick-air/releases/download/v0.6.49/VoiceStick-0.6.49-merged.bin",
+  "merged_sha256": "3b88ffddb370288769a7d1e65c0a57c5549c84309ee213456e49de27ebc97d2a",
+  "merged_size": 2880128
+}

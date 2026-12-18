@@ -6,24 +6,24 @@
 
 ## 最短路线：烧仓库里的合并固件（推荐）
 
-仓库已提供 **`dist/VoiceStick-0.6.48-merged.bin`**（`0x2BF280` 字节，SHA-256 `A65E9C12821C19C6C6248AFEA75B660986A1451F899AD32BF60CD7D34CA62974`）：它已经把下面 4 段按偏移拼成一个文件，直接写到 **`0x0`** 即可，不用再记 4 个地址。
+仓库已提供 **`dist/VoiceStick-0.6.49-merged.bin`**（`0x2BF280` 字节，SHA-256 `3B88FFDDB370288769A7D1E65C0A57C5549C84309EE213456E49DE27EBC97D2A`）：它已经把下面 4 段按偏移拼成一个文件，直接写到 **`0x0`** 即可，不用再记 4 个地址。
 
 先按“第 1 步”进入下载模式，然后在仓库根目录执行（COM5 换成实际端口；需先打开 ESP-IDF 环境）：
 
 ```powershell
 cd D:\ESP_Project\voicestick_repo
-python -m esptool --chip esp32s3 -p COM5 -b 460800 --before default-reset --after hard-reset write-flash --erase-all --flash-mode dio --flash-freq 80m --flash-size 8MB 0x0 dist\VoiceStick-0.6.48-merged.bin
+python -m esptool --chip esp32s3 -p COM5 -b 460800 --before default-reset --after hard-reset write-flash --erase-all --flash-mode dio --flash-freq 80m --flash-size 8MB 0x0 dist\VoiceStick-0.6.49-merged.bin
 ```
 
 `--erase-all` 会先整片擦除原厂固件，再从 `0x0` 写入合并镜像——新板第一次只需这一条命令（外加进入下载模式）。看到 `Wrote 0x2BF280 bytes ... at 0x00000000`/`Hash of data verified.` 即成功。注意：**合并镜像只能 USB 串口烧，不是 OTA 包**（客户端 OTA 仍选 `voice_stick.bin`）。
 
 如果你的 esptool 不支持 `--erase-all`：先 `python -m esptool --chip esp32s3 -p COM5 erase_flash`，再去掉 `--erase-all` 执行上面命令。下面“手工四段”章节是备用/理解用。
 
-重新生成合并固件（维护者，在 `firmware\build-ui` 目录；PowerShell 里 `@flash_args` 必须加引号）：`python -m esptool --chip esp32s3 merge-bin -o ..\..\dist\VoiceStick-0.6.48-merged.bin "@flash_args"`。
+重新生成合并固件（维护者，在 `firmware\build-ui` 目录；PowerShell 里 `@flash_args` 必须加引号）：`python -m esptool --chip esp32s3 merge-bin -o ..\..\dist\VoiceStick-0.6.49-merged.bin "@flash_args"`。
 
 ## 为什么新板比较麻烦
 
-- 新板出厂里是 **M5Stack 自己的固件**（UiFlow2 / ESP-Claw 等演示工程），不是 VoiceStick。它的版本号、分区表、NVS 都和我们不同；**不能拿 M5Stack 界面上显示的版本号跟 `VERSION`（当前仓库是 0.6.48）比较**。
+- 新板出厂里是 **M5Stack 自己的固件**（UiFlow2 / ESP-Claw 等演示工程），不是 VoiceStick。它的版本号、分区表、NVS 都和我们不同；**不能拿 M5Stack 界面上显示的版本号跟 `VERSION`（当前仓库是 0.6.49）比较**。
 - 当前 VoiceStick 用 `firmware/partitions_ota.csv` 的双 OTA 槽布局：
 
   | 分区 | 起始地址 | 大小 |
@@ -115,7 +115,7 @@ python -m esptool --chip esp32s3 -p COM5 -b 460800 --before default-reset --afte
 | `0x0` | `build-ui/bootloader/bootloader.bin` | 引导程序 |
 | `0x8000` | `build-ui/partition_table/partition-table.bin` | 我们的双 OTA 分区表 |
 | `0xD000` | `build-ui/ota_data_initial.bin` | 初始 OTA 启动数据 |
-| **`0x10000`** | **`build-ui/voice_stick.bin`** | **VoiceStick app 固件（0.6.48）** |
+| **`0x10000`** | **`build-ui/voice_stick.bin`** | **VoiceStick app 固件（0.6.49）** |
 
 **不要只烧 `voice_stick.bin` 到 `0x10000`**：新板的分区表和 otadata 不是我们的，缺上面 3 段起不来或没有 OTA 槽。也不要改 `--flash-size 8MB` / `--flash-mode dio` / `--flash-freq 80m`。
 
@@ -123,7 +123,7 @@ python -m esptool --chip esp32s3 -p COM5 -b 460800 --before default-reset --afte
 
 - esptool 最后应看到 `Hash of data verified.` 和 `Hard resetting via RTS pin...`。
 - 设备自动重启后应出现 VoiceStick 的开机界面；Windows 蓝牙能搜到 `VS-XXXX`。
-- 设置里固件版本应为 **0.6.48**。之后日常升级用客户端 WiFi/BLE OTA 即可。
+- 设置里固件版本应为 **0.6.49**。之后日常升级用客户端 WiFi/BLE OTA 即可。
 
 ## 常见问题
 

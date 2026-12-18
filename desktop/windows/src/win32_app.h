@@ -86,6 +86,7 @@ private:
     void StartFirmwareUpdateFromFile(const std::string& device_id);
     void ShowWifiDialog(const std::string& device_id);
     void StartWifiFirmwareUpdate(const std::string& device_id);
+    void StartWifiFirmwareUpdateFromManifest(const std::string& device_id, const FirmwareManifest& manifest);
     void CheckDeviceFirmwareUpdates(std::string device_id);
     void CheckFirmwareReminders();
     bool RecordFirmwareReminder(const std::string& device_key, const std::string& version);

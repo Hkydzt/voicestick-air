@@ -2,7 +2,7 @@
 
 Windows 原生 Win32 / C++20 客户端。
 
-## 当前实现要点（0.6.48）
+## 当前实现要点（0.6.49）
 
 - **仅 BLE 空中鼠标**：二进制 0x11 帧，200Hz、2M PHY、7.5ms 连接间隔，客户端 One-Euro 滤波；
   已移除 WiFi/UDP 鼠标传输。
@@ -45,4 +45,4 @@ tools\build_windows.ps1 -Test
 - 设置包含 ASR 服务商、润色模型/语言、热词、悬浮窗字体与大小、主题强调色、鼠标灵敏度、
   音效音量、调试选项。
 - 设备菜单：检查固件更新 / 从本地固件文件更新（.bin，≤3MiB，开发用）/ 查看设备日志。
-- 托盘「检查更新…」读取 GitHub 最新 Release 的客户端版本与 `releases/latest/download/manifest.json` 的固件版本；发现新版可自动下载并更新：客户端 zip 校验 SHA-256 解压后由 updater 脚本退出重启完成覆盖，固件 OTA 自动下载并通过 BLE 更新。
+- 托盘「检查更新…」读取 GitHub 最新 Release 的客户端版本与 `releases/latest/download/manifest.json` 的固件版本；发现新版可自动下载并更新：客户端 zip 校验 SHA-256 解压后由 updater 脚本退出重启完成覆盖，固件 OTA 默认走 WiFi：先查设备 WiFi 状态（未连接提示先 WiFi 配网），客户端下载并校验 OTA，用本地 HTTP server 供设备通过 WiFi 下载更新。

@@ -833,12 +833,12 @@ void Win32App::CheckForUpdates() {
             }
             const bool has_update = app_newer || firmware_newer;
             if (app_newer) message += L"\n点击“是”：自动下载并安装新版客户端。";
-            else if (firmware_newer) message += L"\n点击“是”：下载并更新设备固件。";
+            else if (firmware_newer) message += L"\n点击“是”：通过 WiFi 下载并更新设备固件。";
             const int result = MessageBoxW(hwnd_, message.c_str(), L"检查更新",
                 MB_ICONINFORMATION | MB_SETFOREGROUND | (has_update ? (MB_YESNO | MB_DEFBUTTON1) : MB_OK));
             if (has_update && result == IDYES) {
                 if (app_newer) { StartClientUpdate(*release); return; }
-                if (!first_firmware_update_device.empty()) { CheckDeviceFirmwareUpdates(first_firmware_update_device); return; }
+                if (!first_firmware_update_device.empty() && manifest) { StartWifiFirmwareUpdateFromManifest(first_firmware_update_device, *manifest); return; }
             }
             if (coordinator_) coordinator_->CheckFirmwareUpdates();
         });
@@ -2001,6 +2001,110 @@ void Win32App::ShowWifiDialog(const std::string& device_id) {
         });
     };
     dialog->Show();
+}
+
+void Win32App::StartWifiFirmwareUpdateFromManifest(const std::string& device_id,
+                                                       const FirmwareManifest& manifest) {
+    if (!coordinator_ || is_shutting_down_) return;
+    if (firmware_update_dialog_ && IsWindowVisible(firmware_update_dialog_->hwnd())) {
+        firmware_update_dialog_->Show();
+        return;
+    }
+    const auto connected = std::ranges::find(connected_devices_, device_id, &ConnectedDevice::id);
+    if (connected == connected_devices_.end()) {
+        MessageBoxW(hwnd_, L"请先连接此设备，再通过 WiFi 更新固件。", L"无法更新固件",
+                    MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND);
+        return;
+    }
+    if (!connected->supports_firmware_update) {
+        MessageBoxW(hwnd_, L"当前连接不支持固件更新。", L"无法更新固件",
+                    MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND);
+        return;
+    }
+    if (!ble_central_) return;
+    ble_central_->WifiStatus(device_id, [this, device_id, manifest](
+        bool ok, WifiStatusInfo info, std::string status_error) {
+        PostToUi([this, device_id, manifest, ok, info = std::move(info), status_error = std::move(status_error)]() mutable {
+            if (is_shutting_down_) return;
+            if (!ok) {
+                MessageBoxW(hwnd_, (L"无法查询设备 WiFi 状态：" + Utf16(status_error)).c_str(),
+                            L"通过 WiFi 更新固件", MB_OK | MB_ICONWARNING | MB_SETFOREGROUND);
+                return;
+            }
+            if (!info.connected) {
+                MessageBoxW(hwnd_, L"设备尚未连接 WiFi。\n\n请先右键设备 →「WiFi 配网…」连接 WiFi 后，再回来「检查更新…」。",
+                            L"通过 WiFi 更新固件", MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND);
+                return;
+            }
+            std::wstring message = L"将通过 WiFi 向 VS-" + Utf16(device_id) + L" 写入固件 " +
+                                   Utf16(manifest.version) + L"（" +
+                                   std::to_wstring(manifest.ota_size / 1024) + L" KiB）。\n\n"
+                                   L"设备已连接 " + Utf16(info.ssid) + L"。\n\n"
+                                   L"更新期间请保持设备供电，不要关闭 VoiceStick 或本应用。\n\n继续吗？";
+            if (MessageBoxW(hwnd_, message.c_str(), L"通过 WiFi 更新固件",
+                            MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2 | MB_SETFOREGROUND) != IDYES) {
+                return;
+            }
+            firmware_update_dialog_ = std::make_unique<FirmwareUpdateDialog>(
+                instance_, hwnd_, "正在通过 WiFi 准备更新…");
+            firmware_update_dialog_->SetTransportLabel(L"WiFi");
+            firmware_update_dialog_->on_cancel = [this] {
+                if (coordinator_) coordinator_->CancelFirmwareUpdate();
+            };
+            firmware_update_dialog_->on_open_web_flasher = [this] {
+                if (reinterpret_cast<INT_PTR>(ShellExecuteW(hwnd_, L"open", kWebFlasherUrl, nullptr, nullptr, SW_SHOWNORMAL)) <= 32) {
+                    const auto open_error = std::wstring(L"无法打开 VoiceStick 网页烧录器。\n\n") + kWebFlasherUrl;
+                    MessageBoxW(hwnd_, open_error.c_str(), L"固件更新失败", MB_ICONWARNING | MB_OK | MB_SETFOREGROUND);
+                }
+            };
+            firmware_update_dialog_->Show();
+            firmware_update_dialog_->SetCancelEnabled(false);
+            std::thread([this, device_id, manifest] {
+                std::string error;
+                FirmwareManifestClient client(FirmwareManifestClient::ManifestUrlForHardware(manifest.hardware));
+                auto image = client.DownloadOtaSync(manifest, error);
+                if (!image) {
+                    DispatchToUi([this, error] {
+                        if (firmware_update_dialog_) firmware_update_dialog_->Finish(false, error.empty() ? "下载 OTA 固件失败。" : error);
+                    });
+                    return;
+                }
+                DispatchToUi([this, device_id, manifest, image = std::move(*image)]() mutable {
+                    if (is_shutting_down_) return;
+                    std::wstring temp_path;
+                    if (!WriteTempFirmware(image, &temp_path)) {
+                        if (firmware_update_dialog_) firmware_update_dialog_->Finish(false, "无法写入临时固件文件。");
+                        return;
+                    }
+                    if (http_server_) { http_server_->Stop(); http_server_.reset(); }
+                    auto server = std::make_unique<LocalHttpServer>();
+                    std::string url;
+                    std::string start_error;
+                    const bool started = server->Start(temp_path, &url, &start_error);
+                    DeleteFileW(temp_path.c_str());
+                    if (!started) {
+                        if (firmware_update_dialog_) firmware_update_dialog_->Finish(false, start_error.empty() ? "无法启动本地 HTTP 文件服务。" : start_error);
+                        return;
+                    }
+                    http_server_ = std::move(server);
+                    coordinator_->UpdateFirmwareOverWifi(
+                        device_id, url, manifest.ota_sha256, manifest.ota_size,
+                        [this](FirmwareUpdateProgress progress) {
+                            DispatchToUi([this, progress] {
+                                if (firmware_update_dialog_) firmware_update_dialog_->UpdateProgress(progress);
+                            });
+                        },
+                        [this](bool success, std::string message) {
+                            DispatchToUi([this, success, message] {
+                                if (http_server_) { http_server_->Stop(); http_server_.reset(); }
+                                if (firmware_update_dialog_) firmware_update_dialog_->Finish(success, message);
+                                if (success) ShowNotification("VoiceStick 固件已更新", "设备正在重启并进入新固件。");
+                            });
+                        });
+                });
+            }).detach();
+        });
+    });
 }
 
 void Win32App::StartWifiFirmwareUpdate(const std::string& device_id) {
