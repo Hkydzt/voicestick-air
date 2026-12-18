@@ -2321,7 +2321,7 @@ void VoiceStickCoordinator::ConfirmPendingPaste() {
         FinishPendingPaste(text);
     } else {
         pending_paste_state_.text = text;
-        ShowConfirmationPasteFailure();
+        UseCurrentFieldForConfirmation();
     }
 }
 
@@ -2343,15 +2343,15 @@ void VoiceStickCoordinator::DismissPendingConfirmation() {
 void VoiceStickCoordinator::CompletePendingPaste(const std::string& text) {
     if (!input_injector_->Paste(text, config_.auto_enter)) {
         EnterPausedConfirmation(text, "paste_failed");
-        ShowConfirmationPasteFailure();
+        UseCurrentFieldForConfirmation();
         return;
     }
     FinishPendingPaste(text);
 }
 
-void VoiceStickCoordinator::ShowConfirmationPasteFailure() {
+void VoiceStickCoordinator::UseCurrentFieldForConfirmation() {
     pending_paste_state_.use_current_field = true;
-    ui_->ShowPasteFailure();
+    ui_->ShowPasteHere();
     if (active_device_id_) RefreshDeviceUiState(*active_device_id_);
 }
 
@@ -2365,7 +2365,6 @@ void VoiceStickCoordinator::FinishPendingPaste(const std::string& text) {
 void VoiceStickCoordinator::RememberInput(const std::string& text) {
     last_recoverable_text_ = text;
     last_recoverable_device_id_ = active_device_id_;
-    input_injector_->RememberTarget();
     ui_->SetHasRecoverableInput(true);
 }
 
@@ -2375,8 +2374,9 @@ bool VoiceStickCoordinator::RestoreLastInputConfirmation(std::optional<std::stri
         return false;
     }
     active_device_id_ = std::move(device_id);
-    input_injector_->RestoreTarget();
+    // Restore only the draft. The user may choose a field after opening it.
     EnterPausedConfirmation(*last_recoverable_text_, "restore_last_input");
+    UseCurrentFieldForConfirmation();
     return true;
 }
 

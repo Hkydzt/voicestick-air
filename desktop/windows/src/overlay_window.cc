@@ -422,7 +422,7 @@ void OverlayWindow::ConcealConfirmation() {
     ShowWindow(hwnd_, SW_HIDE);
 }
 
-void OverlayWindow::ShowPasteFailure() {
+void OverlayWindow::ShowPasteHere() {
     if (!confirmation_active_) return;
     retrying_paste_ = true;
     SetWindowTextW(confirmation_status_, L"点击输入框，然后按“粘贴到这里”。");

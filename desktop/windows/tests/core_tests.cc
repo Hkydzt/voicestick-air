@@ -210,7 +210,7 @@ public:
     }
     std::optional<std::string> EditedConfirmationText() const override { return edited_confirmation; }
     void ConcealConfirmation() override { ++concealed_confirmations; }
-    void ShowPasteFailure() override { ++paste_failures; }
+    void ShowPasteHere() override { ++paste_here_prompts; }
     void ShowError(const std::string& text,
                    const std::optional<std::string>&,
                    std::function<void()> on_complete) override {
@@ -253,7 +253,7 @@ public:
     bool has_recoverable_input_set = false;
     std::optional<std::string> edited_confirmation;
     int countdown_duration_ms = 0;
-    int paste_failures = 0;
+    int paste_here_prompts = 0;
     int concealed_confirmations = 0;
     int show_listening_count = 0;
     int hide_overlay_count = 0;
@@ -1224,7 +1224,7 @@ void TestCoordinatorPrimaryPausesAndShakeDeletesLastPhrase() {
     // Manual confirm now pastes to the currently selected field and honours auto_enter.
     assert(input.attempted_enter && input.used_current_field);
     assert(ui.concealed_confirmations == 1);
-    assert(ui.paste_failures == 1);
+    assert(ui.paste_here_prompts == 2);
     assert(input.pasted_text.empty());
 
     input.paste_succeeds = true;

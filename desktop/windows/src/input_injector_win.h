@@ -36,8 +36,6 @@ public:
     void CaptureForegroundTarget();
     void CaptureConfirmationTarget() override;
     void NoteForeground() override;
-    void RememberTarget() override { last_target_ = target_; }
-    void RestoreTarget() override { target_ = last_target_; }
     void SetClipboardOwner(HWND owner) { clipboard_owner_ = owner; }
 
 private:
@@ -58,7 +56,6 @@ private:
     bool PasteTo(const Target& target, const std::string& text, bool press_enter, FocusPolicy focus);
     static std::wstring Utf16FromUtf8(const std::string& text);
     Target target_;
-    Target last_target_;
     Target last_external_;
     Microsoft::WRL::ComPtr<IUIAutomation2> automation_;
     HWND clipboard_owner_ = nullptr;
