@@ -51,6 +51,8 @@ constexpr UINT kMenuAutoEnter = 1011;
  * well clear of it. */
 constexpr UINT kMenuAddSwitchApp = 1030;
 constexpr UINT kMenuClearSwitchApps = 1031;
+constexpr UINT kMenuRemoveSwitchAppBase = 1032;
+constexpr UINT kMenuRemoveSwitchAppEnd = 1131;
 constexpr UINT kMenuOutputFocusedApp = 1012;
 constexpr UINT kMenuOutputSubtitle = 1013;
 constexpr UINT kMenuConfirmationBase = 1014;
@@ -80,6 +82,27 @@ constexpr UINT kMenuTranslationsPerDevice = 24;
 #endif
 
 constexpr wchar_t kWebFlasherUrl[] = L"https://78.github.io/voicestick/#flash";
+
+/* Friendly label for a whitelist entry: the exe's file name (without .exe),
+ * or the window title for entries captured through the title fallback. */
+std::wstring SwitchAppDisplayName(const std::string& path) {
+    std::wstring wide;
+    if (!path.empty()) {
+        const int need = MultiByteToWideChar(CP_UTF8, 0, path.c_str(),
+                                             static_cast<int>(path.size()), nullptr, 0);
+        if (need > 0) {
+            wide.resize(static_cast<std::size_t>(need));
+            MultiByteToWideChar(CP_UTF8, 0, path.c_str(), static_cast<int>(path.size()),
+                                wide.data(), need);
+        }
+    }
+    constexpr std::wstring_view kTitlePrefix = L"title:";
+    if (wide.rfind(kTitlePrefix, 0) == 0) return wide.substr(kTitlePrefix.size());
+    const auto slash = wide.find_last_of(L"\\/");
+    auto name = (slash == std::wstring::npos) ? wide : wide.substr(slash + 1);
+    if (name.size() > 4 && name.ends_with(L".exe")) name.resize(name.size() - 4);
+    return name;
+}
 
 std::atomic<HWND> updater_window{nullptr};
 
@@ -1193,7 +1216,22 @@ LRESULT Win32App::HandleMessage(UINT message, WPARAM w_param, LPARAM l_param) {
                     LogLine(std::string("Confirmation setting save failed: ") + error.what());
                     SetStatus("输入设置保存失败");
                 }
-            } else if (cmd >= kMenuForgetBase && cmd <= kMenuForgetEnd) {
+            } else if (cmd >= kMenuRemoveSwitchAppBase && cmd <= kMenuRemoveSwitchAppEnd) {
+            const std::size_t index = cmd - kMenuRemoveSwitchAppBase;
+            if (index < config_.saved_apps.size()) {
+                const auto removed = config_.saved_apps[index].path;
+                config_.saved_apps.erase(config_.saved_apps.begin() + static_cast<std::ptrdiff_t>(index));
+                try {
+                    config_.Save();
+                    LogLine("switch app list remove " + removed);
+                    SetStatus("已从切换列表移除");
+                } catch (const std::exception& error) {
+                    LogLine(std::string("switch app list save failed: ") + error.what());
+                    SetStatus("切换列表保存失败");
+                }
+            }
+            return 0;
+        } else if (cmd >= kMenuForgetBase && cmd <= kMenuForgetEnd) {
                 std::size_t index = cmd - kMenuForgetBase;
                 if (index < paired_device_ids_.size() && coordinator_) {
                     auto device_id = paired_device_ids_[index];
@@ -1584,13 +1622,30 @@ void Win32App::ShowTrayMenu() {
                 L"粘贴后按回车");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     {
-        std::wstring add_label = L"把当前应用加入切换列表";
-        if (!config_.saved_apps.empty()) {
-            add_label += L"（已有 " + std::to_wstring(config_.saved_apps.size()) + L" 个）";
+        /* Submenu so the whitelist is visible: every entry is listed with its
+         * file name and can be removed individually, plus add/clear actions. */
+        HMENU switch_menu = CreatePopupMenu();
+        AppendMenuW(switch_menu, MF_STRING, kMenuAddSwitchApp, L"把当前应用加入列表");
+        AppendMenuW(switch_menu, MF_SEPARATOR, 0, nullptr);
+        if (config_.saved_apps.empty()) {
+            AppendMenuW(switch_menu, MF_STRING | MF_DISABLED, 0, L"（列表为空）");
+        } else {
+            const std::size_t limit = std::min<std::size_t>(
+                config_.saved_apps.size(), kMenuRemoveSwitchAppEnd - kMenuRemoveSwitchAppBase + 1);
+            for (std::size_t i = 0; i < limit; ++i) {
+                const auto name = SwitchAppDisplayName(config_.saved_apps[i].path);
+                const auto label = L"删除：" + name;
+                AppendMenuW(switch_menu, MF_STRING,
+                            kMenuRemoveSwitchAppBase + static_cast<UINT>(i), label.c_str());
+            }
+            AppendMenuW(switch_menu, MF_SEPARATOR, 0, nullptr);
+            AppendMenuW(switch_menu, MF_STRING, kMenuClearSwitchApps, L"清空列表");
         }
-        AppendMenuW(menu, MF_STRING, kMenuAddSwitchApp, add_label.c_str());
-        AppendMenuW(menu, MF_STRING | (config_.saved_apps.empty() ? MF_GRAYED : 0),
-                    kMenuClearSwitchApps, L"清空切换列表");
+        std::wstring title = L"切换应用列表";
+        if (!config_.saved_apps.empty()) {
+            title += L"（" + std::to_wstring(config_.saved_apps.size()) + L" 个）";
+        }
+        AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(switch_menu), title.c_str());
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     }
     AppendMenuW(menu, MF_STRING, kMenuSettings, L"设置…");
