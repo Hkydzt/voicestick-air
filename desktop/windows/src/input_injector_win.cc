@@ -123,6 +123,32 @@ bool IsClaudeDesktopWindow(HWND hwnd, DWORD pid) {
     return LowerWide(title).find(L"claude") != std::wstring::npos;
 }
 
+std::string Utf8FromWide(const std::wstring& wide) {
+    if (wide.empty()) return {};
+    const int need = WideCharToMultiByte(CP_UTF8, 0, wide.c_str(), static_cast<int>(wide.size()),
+                                         nullptr, 0, nullptr, nullptr);
+    if (need <= 0) return {};
+    std::string result(static_cast<std::size_t>(need), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, wide.c_str(), static_cast<int>(wide.size()), result.data(), need,
+                        nullptr, nullptr);
+    return result;
+}
+
+std::string AppPathForWindow(HWND window) {
+    DWORD pid = 0;
+    if (!window || !GetWindowThreadProcessId(window, &pid) || pid == GetCurrentProcessId()) return {};
+    HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!process) return {};
+    wchar_t path[32768]{};
+    DWORD size = static_cast<DWORD>(std::size(path));
+    std::string result;
+    if (QueryFullProcessImageNameW(process, 0, path, &size)) {
+        result = Utf8FromWide(std::wstring(path, size));
+    }
+    CloseHandle(process);
+    return result;
+}
+
 } // namespace
 
 bool InputInjectorWin::Paste(const std::string& text, bool press_enter) {
@@ -275,6 +301,79 @@ InputInjectorWin::Target InputInjectorWin::ForegroundTarget() {
         VariantClear(&text_pattern);
     }
     return GetForegroundWindow() == target.window ? target : Target{};
+}
+
+std::optional<AppConfig::SavedApp> InputInjectorWin::CaptureApp() {
+    auto target = ForegroundTarget();
+    auto path = AppPathForWindow(target.window);
+    if (path.empty() || target.window == GetShellWindow() || target.window == GetDesktopWindow()) {
+        return std::nullopt;
+    }
+    std::string field_id;
+    if (target.field) {
+        BSTR id = nullptr;
+        if (SUCCEEDED(target.field->get_CurrentAutomationId(&id)) && id) field_id = Utf8FromWide(id);
+        SysFreeString(id);
+    }
+    app_targets_[path] = std::move(target);
+    return AppConfig::SavedApp{path, field_id};
+}
+
+void InputInjectorWin::ForgetApp(const std::string& path) {
+    app_targets_.erase(path);
+    if (last_switched_ == path) last_switched_.clear();
+}
+
+std::optional<std::string> InputInjectorWin::SwitchApp(const std::vector<AppConfig::SavedApp>& apps) {
+    if (apps.empty()) return std::nullopt;
+    const auto front = AppPathForWindow(GetForegroundWindow());
+    std::map<std::string, HWND> windows;
+    struct EnumContext {
+        std::map<std::string, HWND>* found;
+    } context{&windows};
+    EnumWindows([](HWND window, LPARAM param) -> BOOL {
+        auto* found = reinterpret_cast<EnumContext*>(param)->found;
+        if (!IsWindowVisible(window) || GetWindow(window, GW_OWNER) ||
+            (GetWindowLongPtrW(window, GWL_EXSTYLE) & WS_EX_TOOLWINDOW) ||
+            window == GetShellWindow()) {
+            return TRUE;
+        }
+        auto path = AppPathForWindow(window);
+        if (!path.empty()) found->try_emplace(std::move(path), window);
+        return TRUE;
+    }, reinterpret_cast<LPARAM>(&context));
+
+    std::vector<std::string> running;
+    for (const auto& app : apps) {
+        const auto it = app_targets_.find(app.path);
+        if (it != app_targets_.end() && IsWindowVisible(it->second.window) &&
+            AppPathForWindow(it->second.window) == app.path) {
+            windows[app.path] = it->second.window;
+        }
+        if (windows.contains(app.path)) running.push_back(app.path);
+    }
+    const auto next = NextSavedApp(running, front, last_switched_);
+    if (next.empty()) return std::nullopt;
+    auto& target = app_targets_[next];
+    const HWND window = windows.at(next);
+    DWORD pid = 0;
+    if (!GetWindowThreadProcessId(window, &pid)) return std::nullopt;
+    if (target.window != window || target.process != pid) target = Target{window, nullptr, pid, nullptr};
+    if (IsIconic(window)) ShowWindowAsync(window, SW_RESTORE);
+    if (!RestoreFocus(target) && GetForegroundWindow() != window) {
+        /* Windows denies foreground activation to a background tray process, so
+         * fall back to a UI Automation focus request. */
+        auto* automation = Automation();
+        Microsoft::WRL::ComPtr<IUIAutomationElement> root;
+        if (!automation || FAILED(automation->ElementFromHandle(window, &root)) || !root ||
+            FAILED(root->SetFocus()) || GetForegroundWindow() != window) {
+            return std::nullopt;
+        }
+        RestoreFocus(target);
+    }
+    if (GetForegroundWindow() != window) return std::nullopt;
+    last_switched_ = next;
+    return next;
 }
 
 void InputInjectorWin::CaptureForegroundTarget() {

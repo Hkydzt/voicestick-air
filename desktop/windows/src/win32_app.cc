@@ -448,6 +448,7 @@ int Win32App::Run() {
                 case ButtonAction::kRestoreLastInput:
                 case ButtonAction::kFocusNextInput:
                 case ButtonAction::kSwitchTask:
+                case ButtonAction::kSwitchApp:
                 case ButtonAction::kTaskNext:
                 case ButtonAction::kTaskPrev:
                 case ButtonAction::kRecordToggle:

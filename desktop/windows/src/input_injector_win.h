@@ -1,5 +1,6 @@
 #pragma once
 
+#include "app_config.h"
 #include "voice_stick_coordinator.h"
 
 #include <Windows.h>
@@ -9,8 +10,11 @@
 
 #include <string>
 #include <atomic>
+#include <map>
 #include <mutex>
+#include <optional>
 #include <thread>
+#include <vector>
 
 namespace voicestick {
 
@@ -34,6 +38,12 @@ public:
     void MouseLeftDown() override;
     void MouseLeftUp() override;
     void CaptureForegroundTarget();
+    /* Whitelist app cycling used by ButtonAction::kSwitchApp. CaptureApp records
+     * the current foreground app (exe path + focused field) so it can be offered
+     * in the settings list; SwitchApp activates the next running whitelisted app. */
+    std::optional<AppConfig::SavedApp> CaptureApp();
+    void ForgetApp(const std::string& path);
+    std::optional<std::string> SwitchApp(const std::vector<AppConfig::SavedApp>& apps);
     void CaptureConfirmationTarget() override;
     void NoteForeground() override;
     void SetClipboardOwner(HWND owner) { clipboard_owner_ = owner; }
@@ -57,6 +67,8 @@ private:
     static std::wstring Utf16FromUtf8(const std::string& text);
     Target target_;
     Target last_external_;
+    std::map<std::string, Target> app_targets_;
+    std::string last_switched_;
     Microsoft::WRL::ComPtr<IUIAutomation2> automation_;
     HWND clipboard_owner_ = nullptr;
     /* 4ms smoothing pump: spread each received delta into small continuous moves

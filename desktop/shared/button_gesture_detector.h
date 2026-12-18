@@ -29,6 +29,9 @@ enum class ButtonAction {
     kToggleInteractionMode,
     kFocusNextInput,
     kSwitchTask,
+    /* Cycle through the user's configured app whitelist (saved_apps) instead of
+     * the OS Alt+Tab stack. Selected per gesture in the settings dialog. */
+    kSwitchApp,
     kTaskNext,
     kTaskPrev,
     /* Unified button contract (schema v2). */
@@ -86,6 +89,7 @@ inline const char* ButtonActionName(ButtonAction action) {
     case ButtonAction::kToggleInteractionMode: return "toggle_interaction_mode";
     case ButtonAction::kFocusNextInput: return "focus_next_input";
     case ButtonAction::kSwitchTask: return "switch_task";
+    case ButtonAction::kSwitchApp: return "switch_app";
     case ButtonAction::kTaskNext: return "task_next";
     case ButtonAction::kTaskPrev: return "task_prev";
     case ButtonAction::kRecordToggle: return "record_toggle";
@@ -105,6 +109,7 @@ inline ButtonAction ButtonActionFromName(std::string_view name) {
     if (name == "toggle_interaction_mode") return ButtonAction::kToggleInteractionMode;
     if (name == "focus_next_input") return ButtonAction::kFocusNextInput;
     if (name == "switch_task") return ButtonAction::kSwitchTask;
+    if (name == "switch_app") return ButtonAction::kSwitchApp;
     if (name == "task_next") return ButtonAction::kTaskNext;
     if (name == "task_prev") return ButtonAction::kTaskPrev;
     if (name == "record_toggle") return ButtonAction::kRecordToggle;
@@ -123,6 +128,7 @@ inline const char* ButtonActionDisplayName(ButtonAction action) {
     case ButtonAction::kToggleInteractionMode: return "Toggle Interaction Mode";
     case ButtonAction::kFocusNextInput: return "Find / Switch Input Field";
     case ButtonAction::kSwitchTask: return "Switch Task (Alt+Tab)";
+    case ButtonAction::kSwitchApp: return "Switch App (whitelist)";
     case ButtonAction::kTaskNext: return "Next (Tab)";
     case ButtonAction::kTaskPrev: return "Previous (Shift+Tab)";
     case ButtonAction::kRecordToggle: return "Start / Stop Recording";

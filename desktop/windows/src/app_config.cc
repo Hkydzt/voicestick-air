@@ -167,6 +167,18 @@ std::filesystem::path AppConfig::DefaultDebugAudioDirectory() {
     return KnownFolder(FOLDERID_LocalAppData, L"LOCALAPPDATA") / L"VoiceStick" / L"DebugAudio";
 }
 
+std::string NextSavedApp(const std::vector<std::string>& running, const std::string& front,
+                         const std::string& last) {
+    if (running.empty()) return {};
+    const auto current = std::find(running.begin(), running.end(), front);
+    if (current != running.end()) {
+        if (running.size() == 1) return {};
+        const auto next = std::next(current);
+        return next == running.end() ? running.front() : *next;
+    }
+    return std::find(running.begin(), running.end(), last) != running.end() ? last : running.front();
+}
+
 AppConfig AppConfig::Defaults() {
     AppConfig config;
     config.debug_audio_directory = DefaultDebugAudioDirectory();
@@ -347,12 +359,16 @@ OutputProfile ParseOutputProfile(const toml::table& table, const OutputProfile& 
 } // namespace
 
 AppConfig AppConfig::Load() {
-    AppConfig config = Defaults();
     std::ifstream input(ConfigPath());
+    return Read(input);
+}
+
+AppConfig AppConfig::Read(std::istream& input) {
+    AppConfig config = Defaults();
     if (!input) return config;
 
     try {
-        auto table = toml::parse(input, ConfigPath().native());
+        auto table = toml::parse(input, std::string("config"));
 
         if (auto value = TomlString(table, "asr_provider")) config.asr_provider = AsrProviderFromName(*value);
         if (auto value = TomlString(table, "voicestick_api_key")) config.voicestick_api_key = *value;
@@ -410,6 +426,16 @@ AppConfig AppConfig::Load() {
             value && std::ranges::find(send_confirmation_options_ms, *value) !=
                          std::end(send_confirmation_options_ms)) {
             config.send_confirmation_ms = *value;
+        }
+        if (auto apps = table["saved_apps"].as_array()) {
+            for (const auto& node : *apps) {
+                const auto* app = node.as_table();
+                if (!app) continue;
+                auto path = TomlString(*app, "path");
+                if (path && !path->empty()) {
+                    config.saved_apps.push_back({*path, TomlString(*app, "field_id").value_or("")});
+                }
+            }
         }
         auto clamppct = [](int v) { return v < 25 ? 25 : (v > 500 ? 500 : v); };
         if (const auto v = table["mouse_sensitivity_x_percent"].value<int>(); v && *v >= 25 && *v <= 500) {
@@ -470,6 +496,12 @@ void AppConfig::Save() const {
     if (!output) {
         throw std::runtime_error("failed to open config for writing");
     }
+    Write(output);
+    output.close();
+    if (!output) throw std::runtime_error("failed to write config");
+}
+
+void AppConfig::Write(std::ostream& output) const {
     std::ostringstream paired;
     for (std::size_t i = 0; i < paired_device_ids.size(); ++i) {
         if (i != 0) paired << ",";
@@ -499,6 +531,13 @@ void AppConfig::Save() const {
         device_overlay_positions, paired_device_ids, OverlayPosition::kCenter, OverlayPositionName)) << "\"\n";
     output << "overlay_size = \"" << OverlaySizeName(overlay_size) << "\"\n";
     output << "send_confirmation_ms = " << send_confirmation_ms << "\n";
+    toml::array saved_apps_array;
+    for (const auto& app : saved_apps) {
+        toml::table entry{{"path", app.path}, {"field_id", app.field_id}};
+        entry.is_inline(true);
+        saved_apps_array.push_back(std::move(entry));
+    }
+    output << "saved_apps = " << saved_apps_array << "\n";
     output << "mouse_use_wifi = " << (mouse_use_wifi ? "true" : "false") << "\n";
     output << "refine_language = \"" << TomlEscape(refine_language) << "\"\n";
     output << "polish_level = \"" << PolishLevelName(polish_level) << "\"\n";

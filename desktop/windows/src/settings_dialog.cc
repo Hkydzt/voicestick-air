@@ -382,6 +382,7 @@ constexpr ButtonAction kButtonActions[] = {
     ButtonAction::kToggleInteractionMode,
     ButtonAction::kFocusNextInput,
     ButtonAction::kSwitchTask,
+    ButtonAction::kSwitchApp,
     ButtonAction::kTaskNext,
     ButtonAction::kTaskPrev,
     ButtonAction::kRecordToggle,
@@ -412,6 +413,7 @@ std::wstring ButtonActionLabel(ButtonAction action) {
     case ButtonAction::kToggleInteractionMode: return L"切换交互模式";
     case ButtonAction::kFocusNextInput: return L"查找/切换输入框";
     case ButtonAction::kSwitchTask: return L"切换后台任务 (Alt+Tab)";
+    case ButtonAction::kSwitchApp: return L"切换应用（白名单轮转）";
     case ButtonAction::kTaskNext: return L"下一个 (Tab)";
     case ButtonAction::kTaskPrev: return L"上一个 (Shift+Tab)";
     case ButtonAction::kRecordToggle: return L"开始 / 停止录音";

@@ -1007,6 +1007,20 @@ void VoiceStickCoordinator::ExecuteButtonAction(const std::string& device_id, Bu
             }
         }
         break;
+    case ButtonAction::kSwitchApp: {
+        /* Whitelist cycling: activate the next running app from saved_apps.
+         * Unlike kSwitchTask this never touches the OS Alt+Tab stack. */
+        if (!input_injector_ || config_.saved_apps.empty()) {
+            LogCoordinatorLine("switch_app skipped: no saved apps configured");
+            break;
+        }
+        if (auto switched = input_injector_->SwitchApp(config_.saved_apps)) {
+            LogCoordinatorLine("switch_app -> " + *switched);
+        } else {
+            LogCoordinatorLine("switch_app found no running target");
+        }
+        break;
+    }
     case ButtonAction::kTaskNext:
         /* Always a bare Tab: moves to the next focusable item / tab in the app,
          * or the next entry when an Alt-held task switcher is open. */

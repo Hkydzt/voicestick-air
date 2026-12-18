@@ -236,6 +236,13 @@ public:
     virtual bool PasteConfirmation(const std::string& text, bool press_enter, bool use_current_field,
                                    const std::function<void()>& conceal) = 0;
     virtual void CaptureConfirmationTarget() {}
+    /* Whitelist app cycling for ButtonAction::kSwitchApp. The default returns
+     * nullopt so platforms without the feature simply do nothing. */
+    virtual std::optional<AppConfig::SavedApp> CaptureApp() { return std::nullopt; }
+    virtual void ForgetApp(const std::string&) {}
+    virtual std::optional<std::string> SwitchApp(const std::vector<AppConfig::SavedApp>&) {
+        return std::nullopt;
+    }
     // Records the current external foreground window (for "paste to selected field").
     virtual void NoteForeground() {}
     // Focus the next editable input field in the foreground window (cycles).

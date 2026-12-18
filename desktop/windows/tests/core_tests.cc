@@ -707,6 +707,35 @@ void TestAppConfig() {
     assert(cache.paired_devices.front().firmware_version == "0.1.2");
     assert(OverlayThemeColorFromName("pink") == OverlayThemeColor::kPink);
     assert(OverlayThemeColorName(OverlayThemeColor::kGreen) == "green");
+
+    /* Whitelist app cycling (ButtonAction::kSwitchApp). */
+    const std::vector<std::string> apps{"a.exe", "b.exe", "c.exe"};
+    assert(NextSavedApp(apps, "a.exe", "") == "b.exe");
+    assert(NextSavedApp(apps, "b.exe", "") == "c.exe");
+    assert(NextSavedApp(apps, "c.exe", "") == "a.exe");       /* wraps */
+    assert(NextSavedApp(apps, "other.exe", "c.exe") == "c.exe"); /* not front: keep last */
+    assert(NextSavedApp(apps, "other.exe", "") == "a.exe");      /* no history: first */
+    assert(NextSavedApp({"only.exe"}, "only.exe", "").empty());  /* single app: no-op */
+    assert(NextSavedApp({}, "a.exe", "").empty());
+    assert(ButtonActionFromName("switch_app") == ButtonAction::kSwitchApp);
+    assert(std::string(ButtonActionName(ButtonAction::kSwitchApp)) == "switch_app");
+    assert(ButtonActionFromName("switch_task") == ButtonAction::kSwitchTask);
+
+    /* saved_apps must survive a config save/load round trip. */
+    {
+        AppConfig with_apps = AppConfig::Defaults();
+        with_apps.saved_apps.push_back({"C:\\Apps\\editor.exe", "Edit1"});
+        with_apps.saved_apps.push_back({"C:\\Apps\\chat.exe", ""});
+        std::ostringstream out;
+        with_apps.Write(out);
+        std::istringstream in(out.str());
+        const AppConfig reloaded = AppConfig::Read(in);
+        assert(reloaded.saved_apps.size() == 2);
+        assert(reloaded.saved_apps[0].path == "C:\\Apps\\editor.exe");
+        assert(reloaded.saved_apps[0].field_id == "Edit1");
+        assert(reloaded.saved_apps[1].path == "C:\\Apps\\chat.exe");
+        assert(reloaded.saved_apps[1].field_id.empty());
+    }
     assert(OverlayThemeColorDisplayName(OverlayThemeColor::kYellow) == "黄色");
     assert(OverlayPositionFromName("top_right") == OverlayPosition::kTopRight);
     assert(OverlayPositionName(OverlayPosition::kBottomLeft) == "bottom_left");
