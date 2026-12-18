@@ -851,6 +851,14 @@ void VoiceStickCoordinator::HandleDeviceReady(const DeviceInfoResult&, const std
 }
 
 void VoiceStickCoordinator::RestoreVoiceMode(const std::string& device_id) {
+    /* While an utterance is still being transcribed or polished the microphone
+     * must stay closed, otherwise the device keeps streaming audio that ends up
+     * in the next utterance. */
+    if (session_state_ == SessionState::kFinalizing && active_device_id_ == device_id) {
+        ble_->StopAudioIn(device_id);
+        SendUiStateForActiveDevice("thinking");
+        return;
+    }
     if ((session_state_ == SessionState::kPendingConfirmation ||
          session_state_ == SessionState::kPausedConfirmation) &&
         active_device_id_ == device_id) {
@@ -2657,6 +2665,12 @@ void VoiceStickCoordinator::EnterReady(std::string_view reason, bool hide_overla
 }
 
 void VoiceStickCoordinator::EnterFinalizing(std::string_view reason) {
+    /* Stop the device microphone as soon as the utterance ends. Transcription and
+     * polishing take seconds, and leaving capture running recorded ambient speech
+     * and the device's own cue sounds into the next utterance. */
+    if (active_device_id_) {
+        ble_->StopAudioIn(*active_device_id_);
+    }
     SetSessionState(SessionState::kFinalizing, reason);
     ui_->SetStatus("处理中");
     SendUiStateForActiveDevice("thinking");
