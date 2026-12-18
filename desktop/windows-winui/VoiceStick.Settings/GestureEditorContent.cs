@@ -14,20 +14,13 @@ internal sealed class GestureEditorContent
     private readonly ComboBox _secondaryDouble;
     private readonly ComboBox _secondaryTriple;
     private readonly ComboBox _secondaryLong;
-    private readonly ToggleSwitch _tiltEnabled = new()
-    {
-        Header = "启用倾斜手势（按住侧键时的倾斜旋钮）",
-        OnContent = "开启", OffContent = "关闭"
-    };
-    private readonly ComboBox _tiltLeft = new();
-    private readonly ComboBox _tiltRight = new();
-    private readonly ComboBox _tiltForward = new();
-    private readonly ComboBox _tiltBack = new();
-
     public FrameworkElement Root { get; }
+
+    private readonly GestureSettings _initialTilt;
 
     public GestureEditorContent(GestureSettings initial)
     {
+        _initialTilt = initial;
         var panel = new StackPanel { Spacing = 10, MinWidth = 420 };
 
         panel.Children.Add(new TextBlock
@@ -54,23 +47,6 @@ internal sealed class GestureEditorContent
             Text = "系统固定：确认窗口里主键单击=确认发送，主键双击/长按或侧键单击=取消；Agent 提醒里只有主键单击=打开；鼠标模式与滚轮模式的按键表固定，不在此矩阵内。",
             TextWrapping = TextWrapping.Wrap,
             Opacity = 0.72
-        });
-
-        panel.Children.Add(new TextBlock
-        {
-            Text = "姿态控制（6 轴倾斜触发）", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-            Margin = new Thickness(0, 8, 0, 0)
-        });
-        _tiltEnabled.IsOn = initial.TiltEnabled;
-        panel.Children.Add(_tiltEnabled);
-        AddRow(panel, "左倾", _tiltLeft, initial.TiltLeft);
-        AddRow(panel, "右倾", _tiltRight, initial.TiltRight);
-        AddRow(panel, "前倾", _tiltForward, initial.TiltForward);
-        AddRow(panel, "后倾", _tiltBack, initial.TiltBack);
-        panel.Children.Add(new TextBlock
-        {
-            Text = "左右倾是一对旋钮动作：到达一档后回退会自动触发对侧动作。",
-            TextWrapping = TextWrapping.Wrap, Opacity = 0.72
         });
 
         Root = new ScrollViewer
@@ -154,10 +130,12 @@ internal sealed class GestureEditorContent
         SecondaryDouble = ValueOf(_secondaryDouble),
         SecondaryTriple = ValueOf(_secondaryTriple),
         SecondaryLong = ValueOf(_secondaryLong),
-        TiltEnabled = _tiltEnabled.IsOn,
-        TiltLeft = ValueOf(_tiltLeft),
-        TiltRight = ValueOf(_tiltRight),
-        TiltForward = ValueOf(_tiltForward),
-        TiltBack = ValueOf(_tiltBack)
+        /* Tilt stays at its stored values: it is a conditional, firmware-side
+         * behaviour and not user-facing configuration. */
+        TiltEnabled = _initialTilt.TiltEnabled,
+        TiltLeft = _initialTilt.TiltLeft,
+        TiltRight = _initialTilt.TiltRight,
+        TiltForward = _initialTilt.TiltForward,
+        TiltBack = _initialTilt.TiltBack
     };
 }
