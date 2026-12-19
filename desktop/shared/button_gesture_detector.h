@@ -29,19 +29,33 @@ enum class ButtonAction {
     kToggleInteractionMode,
     kFocusNextInput,
     kSwitchTask,
+    /* Cycle through the user's configured app whitelist (saved_apps) instead of
+     * the OS Alt+Tab stack. Selected per gesture in the settings dialog. */
+    kSwitchApp,
+    /* Toggle the current foreground app in/out of the switch whitelist. Bound to
+     * a gesture so capture happens while the user's real app is foreground --
+     * a tray menu cannot do this because the menu itself steals focus. */
+    kSaveApp,
     kTaskNext,
     kTaskPrev,
+    /* Unified button contract (schema v2). */
+    kRecordToggle,
+    kConfirmPaste,
+    kDismissConfirmation,
+    kToggleMouseMode,
+    kWheelMode,
 };
 
 struct ButtonGestureConfig {
-    ButtonAction primary_single = ButtonAction::kNone;
-    ButtonAction primary_double = ButtonAction::kNone;
-    ButtonAction primary_triple = ButtonAction::kNone;
-    ButtonAction primary_long = ButtonAction::kNone;
-    ButtonAction secondary_single = ButtonAction::kCancelRestore;
+    /* The complete default normal-context button map (schema v2). */
+    ButtonAction primary_single = ButtonAction::kRecordToggle;
+    ButtonAction primary_double = ButtonAction::kCancelRestore;
+    ButtonAction primary_triple = ButtonAction::kToggleMouseMode;
+    ButtonAction primary_long = ButtonAction::kWheelMode;
+    ButtonAction secondary_single = ButtonAction::kFocusNextInput;
     ButtonAction secondary_double = ButtonAction::kNone;
     ButtonAction secondary_triple = ButtonAction::kNone;
-    ButtonAction secondary_long = ButtonAction::kNone;
+    ButtonAction secondary_long = ButtonAction::kSwitchTask;
 
     bool operator==(const ButtonGestureConfig& other) const = default;
 };
@@ -79,8 +93,15 @@ inline const char* ButtonActionName(ButtonAction action) {
     case ButtonAction::kToggleInteractionMode: return "toggle_interaction_mode";
     case ButtonAction::kFocusNextInput: return "focus_next_input";
     case ButtonAction::kSwitchTask: return "switch_task";
+    case ButtonAction::kSwitchApp: return "switch_app";
+    case ButtonAction::kSaveApp: return "save_app";
     case ButtonAction::kTaskNext: return "task_next";
     case ButtonAction::kTaskPrev: return "task_prev";
+    case ButtonAction::kRecordToggle: return "record_toggle";
+    case ButtonAction::kConfirmPaste: return "confirm_paste";
+    case ButtonAction::kDismissConfirmation: return "dismiss_confirmation";
+    case ButtonAction::kToggleMouseMode: return "toggle_mouse_mode";
+    case ButtonAction::kWheelMode: return "wheel_mode";
     case ButtonAction::kNone:
     default: return "none";
     }
@@ -93,8 +114,15 @@ inline ButtonAction ButtonActionFromName(std::string_view name) {
     if (name == "toggle_interaction_mode") return ButtonAction::kToggleInteractionMode;
     if (name == "focus_next_input") return ButtonAction::kFocusNextInput;
     if (name == "switch_task") return ButtonAction::kSwitchTask;
+    if (name == "switch_app") return ButtonAction::kSwitchApp;
+    if (name == "save_app") return ButtonAction::kSaveApp;
     if (name == "task_next") return ButtonAction::kTaskNext;
     if (name == "task_prev") return ButtonAction::kTaskPrev;
+    if (name == "record_toggle") return ButtonAction::kRecordToggle;
+    if (name == "confirm_paste") return ButtonAction::kConfirmPaste;
+    if (name == "dismiss_confirmation") return ButtonAction::kDismissConfirmation;
+    if (name == "toggle_mouse_mode") return ButtonAction::kToggleMouseMode;
+    if (name == "wheel_mode") return ButtonAction::kWheelMode;
     return ButtonAction::kNone;
 }
 
@@ -106,8 +134,15 @@ inline const char* ButtonActionDisplayName(ButtonAction action) {
     case ButtonAction::kToggleInteractionMode: return "Toggle Interaction Mode";
     case ButtonAction::kFocusNextInput: return "Find / Switch Input Field";
     case ButtonAction::kSwitchTask: return "Switch Task (Alt+Tab)";
+    case ButtonAction::kSwitchApp: return "Switch App (whitelist)";
+    case ButtonAction::kSaveApp: return "Save App to whitelist";
     case ButtonAction::kTaskNext: return "Next (Tab)";
     case ButtonAction::kTaskPrev: return "Previous (Shift+Tab)";
+    case ButtonAction::kRecordToggle: return "Start / Stop Recording";
+    case ButtonAction::kConfirmPaste: return "Confirm / Paste";
+    case ButtonAction::kDismissConfirmation: return "Dismiss Confirmation";
+    case ButtonAction::kToggleMouseMode: return "Toggle Mouse Mode";
+    case ButtonAction::kWheelMode: return "Wheel Mode (hold)";
     case ButtonAction::kNone:
     default: return "None";
     }

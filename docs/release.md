@@ -1,5 +1,7 @@
 # VoiceStick Release Process
 
+> **Fork release targets (2026-12-18):** this fork's `.github/workflows/release.yml` no longer has the macOS build job or the VoiceStick C3 firmware board. The workflow runs only via `workflow_dispatch` (not tag push), and its firmware targets are M5Stack StickS3, MagiClick 2P5 and VoiceStick SF32. The Windows client is a manual GitHub Release.
+
 > Fork note: this repository (`Hkydzt/voicestick`) is a maintained fork; the upstream
 > commands below are kept as a reference. Release from the fork with its own
 > owner/repository names, and do not assume upstream Actions/secrets are available.

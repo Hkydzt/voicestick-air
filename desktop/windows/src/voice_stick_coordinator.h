@@ -100,6 +100,12 @@ public:
     virtual void SetMouseNet(const std::string& device_id, const std::string& ip, int port) {}
     virtual void PlayAudioCue(const std::string& device_id, int kind) {}
     virtual void SetAudioVolume(const std::string& device_id, int volume) {}
+    // ButtonRouter actions. Default no-ops keep simple test doubles working.
+    virtual void SetMouseMode(const std::string& device_id, bool on) {}
+    virtual void SetWheelMode(const std::string& device_id, bool on) {}
+    /* Opt the device into tilt detection; only used while task switching. */
+    virtual void SetTiltMode(const std::string& device_id, bool on) {}
+    virtual void ToggleAudioCapture(const std::string& device_id) {}
     virtual std::vector<std::string> ConnectedReadyDeviceIds() const = 0;
     virtual void UpdateFirmware(ByteVector image,
                                 const std::string& device_id,
@@ -211,7 +217,7 @@ public:
     virtual void ShowPausedFinal(const std::string& text, const std::optional<std::string>& device_id) = 0;
     virtual std::optional<std::string> EditedConfirmationText() const = 0;
     virtual void ConcealConfirmation() = 0;
-    virtual void ShowPasteFailure() = 0;
+    virtual void ShowPasteHere() = 0;
     virtual void ShowError(const std::string& text,
                            const std::optional<std::string>& device_id,
                            std::function<void()> on_complete) = 0;
@@ -232,8 +238,13 @@ public:
     virtual bool PasteConfirmation(const std::string& text, bool press_enter, bool use_current_field,
                                    const std::function<void()>& conceal) = 0;
     virtual void CaptureConfirmationTarget() {}
-    virtual void RememberTarget() {}
-    virtual void RestoreTarget() {}
+    /* Whitelist app cycling for ButtonAction::kSwitchApp. The default returns
+     * nullopt so platforms without the feature simply do nothing. */
+    virtual std::optional<AppConfig::SavedApp> CaptureApp() { return std::nullopt; }
+    virtual void ForgetApp(const std::string&) {}
+    virtual std::optional<std::string> SwitchApp(const std::vector<AppConfig::SavedApp>&) {
+        return std::nullopt;
+    }
     // Records the current external foreground window (for "paste to selected field").
     virtual void NoteForeground() {}
     // Focus the next editable input field in the foreground window (cycles).
@@ -320,6 +331,8 @@ public:
     // Raised for actions the host application owns (open settings, toggle
     // interaction mode). Cancel/restore actions stay inside the coordinator.
     std::function<void(ButtonAction action, const std::string& device_id)> on_button_gesture_action;
+    /* Toggle the foreground app in/out of the switch whitelist (ButtonAction::kSaveApp). */
+    std::function<void(const std::string& device_id)> on_save_app;
 
 private:
     enum class PendingPasteKind {
@@ -457,7 +470,7 @@ private:
     void RecoverFromAsrError(bool hide_overlay = true);
     void CompletePendingPaste(const std::string& text);
     void FinishPendingPaste(const std::string& text);
-    void ShowConfirmationPasteFailure();
+    void UseCurrentFieldForConfirmation();
     void RememberInput(const std::string& text);
     bool RestoreLastInputConfirmation(std::optional<std::string> device_id);
     bool HandleFrontButtonDuringPendingPaste(const std::string& device_id);
@@ -541,6 +554,7 @@ private:
     // while the audio stream is still closed and does not start a new recording.
     std::uint64_t suppress_reopen_until_ms_ = 0;
     bool task_switch_active_ = false;
+    bool wheel_mode_active_ = false;
     std::uint64_t tilt_suppress_until_ms_ = 0;
     std::uint64_t tilt_last_log_ms_ = 0;
     std::map<std::string, DeviceFirmwareInfo> firmware_info_by_device_id_;

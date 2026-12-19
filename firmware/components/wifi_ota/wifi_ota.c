@@ -10,6 +10,7 @@
 #include "esp_ota_ops.h"
 #include "esp_system.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/idf_additions.h"
 #include "freertos/task.h"
 #include "voice_ble.h"
 
@@ -48,7 +49,11 @@ static void wifi_ota_task(void *arg)
     uint32_t written = 0;
     uint32_t next_report = WIFI_OTA_PROGRESS_STEP;
 
-    buf = (char *)heap_caps_malloc(WIFI_OTA_BUFFER_SIZE, MALLOC_CAP_8BIT);
+    /* Download buffer also goes to PSRAM for the same reason as the stack. */
+    buf = (char *)heap_caps_malloc(WIFI_OTA_BUFFER_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!buf) {
+        buf = (char *)heap_caps_malloc(WIFI_OTA_BUFFER_SIZE, MALLOC_CAP_8BIT);
+    }
     if (!buf) {
         err_code = "no_mem";
         goto fail;
@@ -172,7 +177,7 @@ static void wifi_ota_task(void *arg)
 
     vTaskDelay(pdMS_TO_TICKS(WIFI_OTA_REBOOT_DELAY_MS));
     esp_restart();
-    vTaskDelete(NULL);
+    vTaskDeleteWithCaps(NULL);
     return;
 
 fail:
@@ -192,7 +197,7 @@ fail:
     }
     s_active = false;
     free(job);
-    vTaskDelete(NULL);
+    vTaskDeleteWithCaps(NULL);
 }
 
 esp_err_t wifi_ota_start(const char *url, const char *sha256_hex, uint32_t expected_size,
@@ -222,11 +227,22 @@ esp_err_t wifi_ota_start(const char *url, const char *sha256_hex, uint32_t expec
     job->on_error = on_error;
 
     s_active = true;
-    ESP_LOGI(TAG, "ota task create free=%u internal_largest=%u",
+    ESP_LOGI(TAG, "ota task create free=%u internal_largest=%u spiram_largest=%u",
              (unsigned)esp_get_free_heap_size(),
-             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
-    if (xTaskCreatePinnedToCore(wifi_ota_task, "wifi_ota", WIFI_OTA_TASK_STACK,
-                               job, 5, NULL, tskNO_AFFINITY) != pdPASS) {
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    /* The task stack must live in PSRAM: with WiFi up, the largest free internal
+     * block is well below this stack size, and allocating it internally made the
+     * device reboot a few dozen KiB into the download. */
+    BaseType_t created = xTaskCreatePinnedToCoreWithCaps(
+        wifi_ota_task, "wifi_ota", WIFI_OTA_TASK_STACK, job, 5, NULL, tskNO_AFFINITY,
+        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (created != pdPASS) {
+        ESP_LOGW(TAG, "psram task create failed, falling back to internal ram");
+        created = xTaskCreatePinnedToCore(wifi_ota_task, "wifi_ota", WIFI_OTA_TASK_STACK,
+                                          job, 5, NULL, tskNO_AFFINITY);
+    }
+    if (created != pdPASS) {
         s_active = false;
         free(job);
         return ESP_ERR_NO_MEM;

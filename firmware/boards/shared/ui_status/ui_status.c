@@ -210,6 +210,8 @@ static bool s_tilt_scale_active;
 static float s_tilt_scale_angle;
 static int s_tilt_scale_cy;
 static int s_tilt_scale_half;
+static const float kTiltScaleAngles[3] = {20.0f, 40.0f, 60.0f}; /* must match main.c kBounds */
+static const float kTiltScaleMaxDeg = 60.0f; /* +/-60 degree full scale */
 static bool s_asleep;
 #if 0
 static bool s_backlight_ready;
@@ -852,6 +854,16 @@ static void apply_mode_locked(void)
         lv_obj_clear_flag(s_orbit, LV_OBJ_FLAG_HIDDEN);
     } else {
         lv_obj_add_flag(s_orbit, LV_OBJ_FLAG_HIDDEN);
+    }
+    if (s_tilt_scale_layer) {
+        /* The ruler overlay is only valid on the normal input screens. A scene
+         * change (agent notification, confirm, mouse/wheel...) must hide it,
+         * otherwise it stays on top of the new screen and garbles LVGL. */
+        const bool tilt_scale_visible = s_tilt_scale_active &&
+            (s_scene == UI_SCENE_IDLE || s_scene == UI_SCENE_PAIRING ||
+             s_scene == UI_SCENE_RECORDING);
+        if (tilt_scale_visible) lv_obj_clear_flag(s_tilt_scale_layer, LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_add_flag(s_tilt_scale_layer, LV_OBJ_FLAG_HIDDEN);
     }
     if (s_mouse_layer) {
         if (s_scene == UI_SCENE_MOUSE) {
@@ -1539,9 +1551,9 @@ static void create_tilt_scale(void)
     lv_obj_set_style_radius(s_tilt_scale_track, 1, 0);
     lv_obj_set_pos(s_tilt_scale_track, track_x, s_tilt_scale_cy - 1);
 
-    /* Three tick marks on each side of zero (30 / 60 / 90 degrees). */
+    /* Three tick marks on each side of zero (20 / 40 / 60 degrees; same as trigger). */
     for (int i = 1; i <= 3; ++i) {
-        const int off = (s_tilt_scale_half * i + 1) / 3;
+        const int off = (int)lroundf((float)s_tilt_scale_half * kTiltScaleAngles[i - 1] / kTiltScaleMaxDeg);
         const int tick_h = 6 + i * 3;
         for (int side = 0; side < 2; ++side) {
             const int x = s_width / 2 + (side == 0 ? -off : off);
@@ -1555,7 +1567,9 @@ static void create_tilt_scale(void)
     static const char *kLabels[7] = {"-3", "-2", "-1", "0", "1", "2", "3"};
     for (int i = 0; i < 7; ++i) {
         const int slot = i - 3;
-        const int x = s_width / 2 + slot * s_tilt_scale_half / 3;
+        const int ai = slot < 0 ? -slot : slot;
+        const int off = slot == 0 ? 0 : (int)lroundf((float)s_tilt_scale_half * kTiltScaleAngles[ai - 1] / kTiltScaleMaxDeg);
+        const int x = s_width / 2 + (slot < 0 ? -off : off);
         lv_obj_t *label = make_label(s_tilt_scale_layer, kLabels[i], &ui_font_barlow_12,
                                      slot == 0 ? COLOR_TEXT : COLOR_DIM);
         lv_obj_set_width(label, 24);
@@ -1575,8 +1589,8 @@ static void create_tilt_scale(void)
 
 void ui_status_set_tilt_scale(float angle_degrees)
 {
-    if (angle_degrees < -90.0f) angle_degrees = -90.0f;
-    if (angle_degrees > 90.0f) angle_degrees = 90.0f;
+    if (angle_degrees < -kTiltScaleMaxDeg) angle_degrees = -kTiltScaleMaxDeg;
+    if (angle_degrees > kTiltScaleMaxDeg) angle_degrees = kTiltScaleMaxDeg;
     _lock_acquire(&s_lvgl_lock);
     if (s_tilt_scale_layer) {
         if (!s_tilt_scale_active) {
@@ -1585,10 +1599,12 @@ void ui_status_set_tilt_scale(float angle_degrees)
             if (s_orbit) lv_obj_add_flag(s_orbit, LV_OBJ_FLAG_HIDDEN);
         }
         s_tilt_scale_angle = angle_degrees;
-        const float norm = angle_degrees / 90.0f;
+        const float norm = angle_degrees / kTiltScaleMaxDeg;
         const int x = s_width / 2 + (int)lroundf(norm * (float)s_tilt_scale_half);
         lv_obj_set_pos(s_tilt_scale_cursor, x - 1, s_tilt_scale_cy - 12);
-        const int lit = (int)(angle_degrees < 0.0f ? -angle_degrees : angle_degrees) / 30;
+        const float abs_deg = angle_degrees < 0.0f ? -angle_degrees : angle_degrees;
+        int lit = 0;
+        for (int k = 0; k < 3; ++k) if (abs_deg >= kTiltScaleAngles[k]) lit = k + 1;
         for (int i = 1; i <= 3; ++i) {
             const lv_color_t c = i <= lit ? COLOR_GREEN : COLOR_MUTED;
             lv_obj_set_style_bg_color(s_tilt_scale_ticks[i - 1], c, 0);

@@ -578,6 +578,68 @@ void BleCentralWin::SetAudioVolume(const std::string& device_id, int volume) {
     }, [](std::optional<ControlRpcResponse>) {});
 }
 
+void BleCentralWin::SetMouseMode(const std::string& device_id, bool on) {
+    std::shared_ptr<DeviceSession> session;
+    {
+        std::lock_guard lock(mutex_);
+        auto it = sessions_by_device_id_.find(device_id);
+        if (it == sessions_by_device_id_.end() || !it->second->ready || !it->second->initialized) return;
+        session = it->second;
+    }
+    SendRpc(device_id, session, [on](std::uint32_t rpc_id) {
+        return BleProtocol::RpcMouseMode(rpc_id, on);
+    }, [device_id, on](std::optional<ControlRpcResponse> resp) {
+        if (!resp || resp->is_error) LogBleLine("mouse.mode " + std::string(on ? "on" : "off") + " failed VS-" + device_id);
+    });
+}
+
+void BleCentralWin::SetWheelMode(const std::string& device_id, bool on) {
+    std::shared_ptr<DeviceSession> session;
+    {
+        std::lock_guard lock(mutex_);
+        auto it = sessions_by_device_id_.find(device_id);
+        if (it == sessions_by_device_id_.end() || !it->second->ready || !it->second->initialized) return;
+        session = it->second;
+    }
+    SendRpc(device_id, session, [on](std::uint32_t rpc_id) {
+        return BleProtocol::RpcWheelMode(rpc_id, on);
+    }, [device_id, on](std::optional<ControlRpcResponse> resp) {
+        if (!resp || resp->is_error) LogBleLine("wheel.mode " + std::string(on ? "on" : "off") + " failed VS-" + device_id);
+    });
+}
+
+void BleCentralWin::SetTiltMode(const std::string& device_id, bool on) {
+    std::shared_ptr<DeviceSession> session;
+    {
+        std::lock_guard lock(mutex_);
+        auto it = sessions_by_device_id_.find(device_id);
+        if (it == sessions_by_device_id_.end() || !it->second->ready || !it->second->initialized) return;
+        session = it->second;
+    }
+    SendRpc(device_id, session, [on](std::uint32_t rpc_id) {
+        return BleProtocol::RpcTiltMode(rpc_id, on);
+    }, [device_id, on](std::optional<ControlRpcResponse> resp) {
+        if (!resp || resp->is_error) {
+            LogBleLine("tilt.mode " + std::string(on ? "on" : "off") + " failed VS-" + device_id);
+        }
+    });
+}
+
+void BleCentralWin::ToggleAudioCapture(const std::string& device_id) {
+    std::shared_ptr<DeviceSession> session;
+    {
+        std::lock_guard lock(mutex_);
+        auto it = sessions_by_device_id_.find(device_id);
+        if (it == sessions_by_device_id_.end() || !it->second->ready || !it->second->initialized) return;
+        session = it->second;
+    }
+    SendRpc(device_id, session, [](std::uint32_t rpc_id) {
+        return BleProtocol::RpcAudioCaptureToggle(rpc_id);
+    }, [device_id](std::optional<ControlRpcResponse> resp) {
+        if (!resp || resp->is_error) LogBleLine("audio.capture_toggle failed VS-" + device_id);
+    });
+}
+
 void BleCentralWin::PlayAudioCue(const std::string& device_id, int kind) {
     std::shared_ptr<DeviceSession> session;
     {
@@ -1875,6 +1937,7 @@ void BleCentralWin::HandleControlMessage(const std::string& device_id,
         {
             std::lock_guard lock(mutex_);
             if (wifi_firmware_session_ && !wifi_firmware_session_->finished.load()) {
+                wifi_firmware_session_->confirmed_bytes = static_cast<std::size_t>(*ev.written);
                 progress = wifi_firmware_session_->progress;
             }
         }
@@ -2036,7 +2099,12 @@ winrt::fire_and_forget BleCentralWin::UpdateFirmwareAsync(
 
         // Limit outstanding commands by ending each batch with a write request.
         // The firmware rejects that request unless it has written every earlier offset.
-        constexpr int kPacketsPerBatch = 3;
+        /* Firmware validates offset == written on every write, so writes must
+         * stay ordered. A larger batch is still safe because each batch ends with
+         * a WriteRequest that acts as a barrier, but keep it moderate: too many
+         * outstanding WriteWithoutResponse packets can be dropped silently by the
+         * controller on congested links. 8 gives a solid speedup over 3. */
+        constexpr int kPacketsPerBatch = 8;
         const int packets_per_ack = !sf32 && HasWriteWithoutResponse(ota_rx) ? kPacketsPerBatch : 1;
         LogBleLine("OTA data VS-" + update_session->device_id +
                    " chunk_size=" + std::to_string(chunk_size) +
@@ -2432,16 +2500,36 @@ void BleCentralWin::HandleDeviceDisconnected(const std::string& device_id,
                        !wifi_firmware_session_->finished.load();
     }
     if (wifi_pending) {
-        // A WiFi firmware update normally ends with the device rebooting, so the
-        // BLE link dropping here is expected; give it a moment, then treat it as
-        // success and re-scan for the device coming back with the new firmware.
-        LogBleLine("wifi OTA link lost VS-" + device_id + "; assuming device reboot");
+        /* A WiFi update normally ends with the device rebooting, so losing the
+         * link is expected. It is only a success if the device confirmed the
+         * whole image first; otherwise the transfer died midway (client restart,
+         * WiFi drop) and the old firmware keeps running. */
+        std::size_t confirmed = 0;
+        std::size_t expected = 0;
+        {
+            std::lock_guard lock(mutex_);
+            if (wifi_firmware_session_) {
+                confirmed = wifi_firmware_session_->confirmed_bytes.load();
+                expected = wifi_firmware_session_->size;
+            }
+        }
+        const bool complete = expected > 0 && confirmed >= expected;
+        LogBleLine("wifi OTA link lost VS-" + device_id +
+                   " confirmed=" + std::to_string(confirmed) + "/" + std::to_string(expected) +
+                   (complete ? " (complete)" : " (incomplete, treating as failure)"));
         std::weak_ptr<BleCentralWin> weak = weak_from_this();
-        std::thread([weak, device_id] {
+        std::thread([weak, device_id, complete, confirmed, expected] {
             std::this_thread::sleep_for(std::chrono::milliseconds(2000));
             if (auto self = weak.lock()) {
-                self->DispatchToUiThread([self, device_id] {
-                    self->FinishWifiUpdate(device_id, true, "设备正在重启并进入新固件。");
+                self->DispatchToUiThread([self, device_id, complete, confirmed, expected] {
+                    if (complete) {
+                        self->FinishWifiUpdate(device_id, true, "设备正在重启并进入新固件。");
+                    } else {
+                        self->FinishWifiUpdate(
+                            device_id, false,
+                            "WiFi 固件更新未完成（" + std::to_string(confirmed) + "/" +
+                                std::to_string(expected) + " 字节），设备仍在运行旧固件。");
+                    }
                 });
             }
         }).detach();

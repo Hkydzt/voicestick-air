@@ -3,6 +3,7 @@
 #include <cassert>
 
 #include "../button_gesture_detector.h"
+#include "../button_routing.h"
 
 namespace voicestick {
 
@@ -68,15 +69,37 @@ inline void TestButtonGestureDetectorSeparateButtonsAndReset() {
 
 inline void TestButtonGestureConfigMapping() {
     ButtonGestureConfig config;
-    assert(config.secondary_single == ButtonAction::kCancelRestore);
-    assert(config.primary_single == ButtonAction::kNone);
+    assert(config.primary_single == ButtonAction::kRecordToggle);
+    assert(config.primary_double == ButtonAction::kCancelRestore);
+    assert(config.primary_triple == ButtonAction::kToggleMouseMode);
+    assert(config.primary_long == ButtonAction::kWheelMode);
+    assert(config.secondary_single == ButtonAction::kFocusNextInput);
+    assert(config.secondary_long == ButtonAction::kSwitchTask);
     assert(ButtonActionForGesture(config, ButtonId::kSecondary,
-                                  ButtonGesture::kSingleClick) == ButtonAction::kCancelRestore);
+                                  ButtonGesture::kSingleClick) == ButtonAction::kFocusNextInput);
     config.primary_long = ButtonAction::kOpenSettings;
     assert(ButtonActionForGesture(config, ButtonId::kPrimary,
                                   ButtonGesture::kLongPress) == ButtonAction::kOpenSettings);
     assert(ButtonActionFromName("toggle_interaction_mode") == ButtonAction::kToggleInteractionMode);
+    assert(ButtonActionFromName("record_toggle") == ButtonAction::kRecordToggle);
+    assert(ButtonActionFromName("wheel_mode") == ButtonAction::kWheelMode);
     assert(ButtonActionFromName("bogus") == ButtonAction::kNone);
+    assert(ResolveButtonGesture(ButtonContext::kNormal, config,
+                                ButtonId::kPrimary, ButtonGesture::kLongPress) == ButtonAction::kOpenSettings);
+}
+
+inline void TestButtonRouterConfirmationContext() {
+    ButtonGestureConfig config;
+    assert(ResolveButtonGesture(ButtonContext::kConfirmation, config, ButtonId::kPrimary,
+                                ButtonGesture::kSingleClick) == ButtonAction::kConfirmPaste);
+    assert(ResolveButtonGesture(ButtonContext::kConfirmation, config, ButtonId::kPrimary,
+                                ButtonGesture::kDoubleClick) == ButtonAction::kDismissConfirmation);
+    assert(ResolveButtonGesture(ButtonContext::kConfirmation, config, ButtonId::kPrimary,
+                                ButtonGesture::kLongPress) == ButtonAction::kDismissConfirmation);
+    assert(ResolveButtonGesture(ButtonContext::kConfirmation, config, ButtonId::kSecondary,
+                                ButtonGesture::kSingleClick) == ButtonAction::kDismissConfirmation);
+    assert(ResolveButtonGesture(ButtonContext::kConfirmation, config, ButtonId::kPrimary,
+                                ButtonGesture::kTripleClick) == ButtonAction::kNone);
 }
 
 inline void RunButtonGestureDetectorTests() {
@@ -86,6 +109,7 @@ inline void RunButtonGestureDetectorTests() {
     TestButtonGestureDetectorLongPress();
     TestButtonGestureDetectorSeparateButtonsAndReset();
     TestButtonGestureConfigMapping();
+    TestButtonRouterConfirmationContext();
 }
 
 } // namespace voicestick

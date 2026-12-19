@@ -1,7 +1,10 @@
 #include "input_injector_win.h"
 
+#include "log.h"
+
 #include <timeapi.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <utility>
@@ -123,6 +126,32 @@ bool IsClaudeDesktopWindow(HWND hwnd, DWORD pid) {
     return LowerWide(title).find(L"claude") != std::wstring::npos;
 }
 
+std::string Utf8FromWide(const std::wstring& wide) {
+    if (wide.empty()) return {};
+    const int need = WideCharToMultiByte(CP_UTF8, 0, wide.c_str(), static_cast<int>(wide.size()),
+                                         nullptr, 0, nullptr, nullptr);
+    if (need <= 0) return {};
+    std::string result(static_cast<std::size_t>(need), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, wide.c_str(), static_cast<int>(wide.size()), result.data(), need,
+                        nullptr, nullptr);
+    return result;
+}
+
+std::string AppPathForWindow(HWND window) {
+    DWORD pid = 0;
+    if (!window || !GetWindowThreadProcessId(window, &pid) || pid == GetCurrentProcessId()) return {};
+    HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!process) return {};
+    wchar_t path[32768]{};
+    DWORD size = static_cast<DWORD>(std::size(path));
+    std::string result;
+    if (QueryFullProcessImageNameW(process, 0, path, &size)) {
+        result = Utf8FromWide(std::wstring(path, size));
+    }
+    CloseHandle(process);
+    return result;
+}
+
 } // namespace
 
 bool InputInjectorWin::Paste(const std::string& text, bool press_enter) {
@@ -155,27 +184,39 @@ bool InputInjectorWin::FocusNextInputField() {
     Microsoft::WRL::ComPtr<IUIAutomationElement> root;
     if (FAILED(automation->ElementFromHandle(window, &root)) || !root) return false;
 
-    /* Only real Edit controls -- the previous TextPattern-based condition also
-     * matched document/page elements (non-input areas), which is why focus
-     * jumped onto them. */
-    VARIANT edit_value{};
-    edit_value.vt = VT_I4;
-    edit_value.lVal = UIA_EditControlTypeId;
-    Microsoft::WRL::ComPtr<IUIAutomationCondition> edit_cond;
-    if (FAILED(automation->CreatePropertyCondition(UIA_ControlTypePropertyId, edit_value, &edit_cond)) ||
-        !edit_cond) {
-        return false;
-    }
-
-    Microsoft::WRL::ComPtr<IUIAutomationElementArray> found;
-    int count = 0;
-    for (int attempt = 0; attempt < 3; ++attempt) {
-        found.Reset();
-        if (SUCCEEDED(root->FindAll(TreeScope_Descendants, edit_cond.Get(), &found)) && found) {
-            found->get_Length(&count);
+    /* Match Edit controls first. Browser and Electron apps expose their text
+     * inputs as Document elements instead, so a second pass accepts those too --
+     * but every candidate still has to be enabled, writable and focusable, which
+     * filters out page containers that are not real inputs. */
+    auto collect = [&](long control_type) {
+        VARIANT type_value{};
+        type_value.vt = VT_I4;
+        type_value.lVal = control_type;
+        Microsoft::WRL::ComPtr<IUIAutomationCondition> condition;
+        if (FAILED(automation->CreatePropertyCondition(UIA_ControlTypePropertyId, type_value,
+                                                       &condition)) ||
+            !condition) {
+            return Microsoft::WRL::ComPtr<IUIAutomationElementArray>{};
         }
-        if (count > 0) break;
-        Sleep(20);
+        Microsoft::WRL::ComPtr<IUIAutomationElementArray> array;
+        for (int attempt = 0; attempt < 3; ++attempt) {
+            array.Reset();
+            if (SUCCEEDED(root->FindAll(TreeScope_Descendants, condition.Get(), &array)) && array) {
+                int length = 0;
+                array->get_Length(&length);
+                if (length > 0) break;
+            }
+            Sleep(20);
+        }
+        return array;
+    };
+
+    Microsoft::WRL::ComPtr<IUIAutomationElementArray> found = collect(UIA_EditControlTypeId);
+    int count = 0;
+    if (found) found->get_Length(&count);
+    if (count == 0) {
+        found = collect(UIA_DocumentControlTypeId);
+        if (found) found->get_Length(&count);
     }
 
     std::vector<Microsoft::WRL::ComPtr<IUIAutomationElement>> fields;
@@ -275,6 +316,188 @@ InputInjectorWin::Target InputInjectorWin::ForegroundTarget() {
         VariantClear(&text_pattern);
     }
     return GetForegroundWindow() == target.window ? target : Target{};
+}
+
+std::optional<AppConfig::SavedApp> InputInjectorWin::CaptureApp() {
+    /* Deliberately not ForegroundTarget(): that helper requires the window to be
+     * foreground *after* probing UIA and bails out otherwise, which made many apps
+     * (Explorer, terminals, UWP hosts) unrecordable when the tray menu had focus.
+     * Capturing only needs "which exe is in front", so query it directly. */
+    HWND window = GetForegroundWindow();
+    DWORD window_pid = 0;
+    const bool own_window =
+        !window || !GetWindowThreadProcessId(window, &window_pid) ||
+        window_pid == GetCurrentProcessId();
+    if (own_window) {
+        /* The tray menu made VoiceStick foreground, so fall back to the window
+         * that was in front before it opened. No age limit: the snapshot is
+         * refreshed every time the menu opens, and a stale-but-alive window is
+         * still a far better answer than failing outright. */
+        if (last_external_.window && IsWindow(last_external_.window)) {
+            window = last_external_.window;
+        } else if (last_external_ms_ == 0) {
+            return std::nullopt;
+        }
+    }
+    if (!window || window == GetShellWindow() || window == GetDesktopWindow()) {
+        LogApp("capture app: no usable foreground window");
+        return std::nullopt;
+    }
+    auto path = AppPathForWindow(window);
+    if (path.empty()) {
+        LogApp("capture app: path query failed, using title fallback");
+        /* Elevated processes deny PROCESS_QUERY_LIMITED_INFORMATION. Fall back to
+         * a title-derived key so the app can still be listed and matched, even
+         * though it cannot be re-activated reliably. */
+        wchar_t title[512]{};
+        GetWindowTextW(window, title, static_cast<int>(std::size(title)));
+        const auto title_utf8 = Utf8FromWide(title);
+        if (title_utf8.empty()) return std::nullopt;
+        path = "title:" + title_utf8;
+    }
+
+    Target target;
+    target.window = window;
+    if (!GetWindowThreadProcessId(window, &target.process) ||
+        target.process == GetCurrentProcessId()) {
+        LogApp("capture app: window belongs to VoiceStick itself");
+        return std::nullopt;
+    }
+    target.control = FocusedControl(window);
+    /* Record a field id only when the focused element is an actual text input.
+     * Web/Electron apps often report containers such as "RootWebArea" as the
+     * focused element; saving those made a later switch focus a non-editable
+     * container and land in the wrong place. */
+    std::string field_id;
+    if (auto* automation = Automation()) {
+        Microsoft::WRL::ComPtr<IUIAutomationElement> element;
+        int process = 0;
+        CONTROLTYPEID type = 0;
+        if (SUCCEEDED(automation->GetFocusedElement(&element)) && element &&
+            SUCCEEDED(element->get_CurrentProcessId(&process)) &&
+            static_cast<DWORD>(process) == target.process &&
+            SUCCEEDED(element->get_CurrentControlType(&type))) {
+            VARIANT text_pattern{};
+            const bool is_text =
+                type == UIA_EditControlTypeId || type == UIA_DocumentControlTypeId ||
+                (SUCCEEDED(element->GetCurrentPropertyValue(UIA_IsTextPatternAvailablePropertyId,
+                                                            &text_pattern)) &&
+                 text_pattern.vt == VT_BOOL && text_pattern.boolVal == VARIANT_TRUE);
+            VariantClear(&text_pattern);
+            if (is_text) {
+                BSTR id = nullptr;
+                if (SUCCEEDED(element->get_CurrentAutomationId(&id)) && id) field_id = Utf8FromWide(id);
+                SysFreeString(id);
+                target.field = std::move(element);
+            }
+        }
+    }
+    app_targets_[path] = std::move(target);
+    return AppConfig::SavedApp{path, field_id};
+}
+
+void InputInjectorWin::ForgetApp(const std::string& path) {
+    app_targets_.erase(path);
+    if (last_switched_ == path) last_switched_.clear();
+}
+
+std::optional<std::string> InputInjectorWin::SwitchApp(const std::vector<AppConfig::SavedApp>& apps) {
+    if (apps.empty()) return std::nullopt;
+    const auto front = AppPathForWindow(GetForegroundWindow());
+    std::map<std::string, HWND> windows;
+    struct EnumContext {
+        std::map<std::string, HWND>* found;
+    } context{&windows};
+    EnumWindows([](HWND window, LPARAM param) -> BOOL {
+        auto* found = reinterpret_cast<EnumContext*>(param)->found;
+        if (!IsWindowVisible(window) || GetWindow(window, GW_OWNER) ||
+            (GetWindowLongPtrW(window, GWL_EXSTYLE) & WS_EX_TOOLWINDOW) ||
+            window == GetShellWindow()) {
+            return TRUE;
+        }
+        auto path = AppPathForWindow(window);
+        if (path.empty()) return TRUE;
+        /* Multi-window apps (browsers, chat clients) expose several top-level
+         * windows per exe. Prefer the largest one: that is the main window the
+         * user expects to land in, not whichever the enumerator happened to
+         * report first. */
+        auto area = [](HWND handle) -> long long {
+            RECT bounds{};
+            if (!GetWindowRect(handle, &bounds)) return 0;
+            return static_cast<long long>(bounds.right - bounds.left) *
+                   static_cast<long long>(bounds.bottom - bounds.top);
+        };
+        const auto existing = found->find(path);
+        if (existing == found->end() || area(window) > area(existing->second)) {
+            found->insert_or_assign(std::move(path), window);
+        }
+        return TRUE;
+    }, reinterpret_cast<LPARAM>(&context));
+
+    std::vector<std::string> running;
+    for (const auto& app : apps) {
+        const auto it = app_targets_.find(app.path);
+        if (it != app_targets_.end() && IsWindowVisible(it->second.window)) {
+            /* Entries captured with the "title:" fallback cannot be verified by
+             * exe path, so accept the remembered window while it still exists. */
+            const bool title_keyed = app.path.rfind("title:", 0) == 0;
+            if (title_keyed || AppPathForWindow(it->second.window) == app.path) {
+                windows[app.path] = it->second.window;
+            }
+        }
+        if (windows.contains(app.path)) running.push_back(app.path);
+    }
+    const auto next = NextSavedApp(running, front, last_switched_);
+    if (next.empty()) return std::nullopt;
+    auto& target = app_targets_[next];
+    const HWND window = windows.at(next);
+    DWORD pid = 0;
+    if (!GetWindowThreadProcessId(window, &pid)) return std::nullopt;
+    if (target.window != window || target.process != pid) {
+        /* The remembered window is gone or belongs to another process now; keep
+         * the cached field element only when it still belongs to this window. */
+        target = Target{window, nullptr, pid, nullptr};
+    }
+    if (IsIconic(window)) ShowWindowAsync(window, SW_RESTORE);
+    if (!RestoreFocus(target) && GetForegroundWindow() != window) {
+        /* Windows denies foreground activation to a background tray process, so
+         * fall back to a UI Automation focus request. */
+        auto* automation = Automation();
+        Microsoft::WRL::ComPtr<IUIAutomationElement> root;
+        if (!automation || FAILED(automation->ElementFromHandle(window, &root)) || !root ||
+            FAILED(root->SetFocus()) || GetForegroundWindow() != window) {
+            return std::nullopt;
+        }
+        RestoreFocus(target);
+    }
+    if (GetForegroundWindow() != window) return std::nullopt;
+    /* If we remembered a concrete text field for this app, restore the caret to
+     * it; otherwise the window is simply brought forward. */
+    const auto saved = std::find_if(apps.begin(), apps.end(),
+        [&](const AppConfig::SavedApp& item) { return item.path == next; });
+    if (saved != apps.end() && !saved->field_id.empty()) {
+        auto* automation = Automation();
+        Microsoft::WRL::ComPtr<IUIAutomationElement> root;
+        Microsoft::WRL::ComPtr<IUIAutomationElement> field;
+        if (automation && SUCCEEDED(automation->ElementFromHandle(window, &root)) && root) {
+            VARIANT value{};
+            value.vt = VT_BSTR;
+            value.bstrVal = SysAllocString(Utf16FromUtf8(saved->field_id).c_str());
+            Microsoft::WRL::ComPtr<IUIAutomationCondition> condition;
+            const auto created = automation->CreatePropertyCondition(
+                UIA_AutomationIdPropertyId, value, &condition);
+            VariantClear(&value);
+            if (SUCCEEDED(created) && condition) {
+                root->FindFirst(TreeScope_Descendants, condition.Get(), &field);
+            }
+        }
+        if (field) {
+            target.field = field;
+            RestoreFocus(target);
+        }
+    }
+    last_switched_ = next;
+    return next;
 }
 
 void InputInjectorWin::CaptureForegroundTarget() {
@@ -494,6 +717,7 @@ void InputInjectorWin::NoteForeground() {
     last_external_.process = pid;
     last_external_.control = FocusedControl(fg);
     last_external_.field.Reset();
+    last_external_ms_ = GetTickCount64();
 }
 
 bool InputInjectorWin::IsTargetFocused(const Target& target) {

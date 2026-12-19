@@ -56,6 +56,10 @@ public:
     void SetMouseNet(const std::string& device_id, const std::string& ip, int port) override;
     void PlayAudioCue(const std::string& device_id, int kind) override;
     void SetAudioVolume(const std::string& device_id, int volume) override;
+    void SetMouseMode(const std::string& device_id, bool on) override;
+    void SetWheelMode(const std::string& device_id, bool on) override;
+    void SetTiltMode(const std::string& device_id, bool on) override;
+    void ToggleAudioCapture(const std::string& device_id) override;
     std::vector<std::string> ConnectedReadyDeviceIds() const override;
     void UpdateFirmware(ByteVector image,
                         const std::string& device_id,
@@ -149,6 +153,9 @@ private:
         std::function<void(FirmwareUpdateProgress)> progress;
         std::function<void(bool, std::string)> completion;
         std::atomic_bool finished{false};
+        /* Bytes the device confirmed writing; compared against size to tell a
+         * real reboot-into-new-firmware from a transfer that died midway. */
+        std::atomic<std::size_t> confirmed_bytes{0};
     };
 
     struct PendingConnection {

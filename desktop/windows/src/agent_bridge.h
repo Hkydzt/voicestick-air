@@ -16,7 +16,9 @@ public:
     AgentBridge(const AgentBridge&) = delete;
     AgentBridge& operator=(const AgentBridge&) = delete;
 
-    bool Start(uint16_t http_port, const std::vector<std::string>& enabled, std::string* error);
+    bool Start(uint16_t http_port, std::string* error,
+               const std::vector<std::string>& allowed_agents = {},
+               const std::vector<std::string>& target_device_ids = {});
     void Stop();
     bool running() const { return running_; }
 
@@ -24,6 +26,7 @@ private:
     struct Item {
         std::string id;
         std::string agent;
+        std::string agent_id;
         std::string title;
         std::string message;
         std::string open_kind;

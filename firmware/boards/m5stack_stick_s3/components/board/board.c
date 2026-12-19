@@ -86,6 +86,10 @@ const board_imu_t *board_imu(void)
 {
     static const board_imu_t imu = {
         .has_gyro = true,
+        /* Raw BMI270 axes are reported on the BLE stream: +X toward USB,
+         * +Y right, +Z front. Host-side tilt/shake math is written against this
+         * frame, so keep it explicit rather than silently remapping. */
+        .coordinate_frame = "sensor_raw",
         .accel_lsb_per_g = 8192,
         .gyro_lsb_per_dps = 16.384f,
         .max_rate_hz = 200,

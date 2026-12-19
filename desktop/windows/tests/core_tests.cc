@@ -5,6 +5,7 @@
 #include "ble_protocol.h"
 #include "byte_utils.h"
 #include "firmware_manifest.h"
+#include "release_update.h"
 #include "ogg_opus_muxer.h"
 #include "openai_realtime_protocol.h"
 #include "voice_stick_coordinator.h"
@@ -53,7 +54,7 @@ public:
             info.has_audio_in = true;
             info.has_display = true;
             if (with_imu) {
-                info.imu = DeviceImuCapabilities{8192, 16.384, 100, true};
+                info.imu = DeviceImuCapabilities{8192, 16.384, 100, true, "sensor_raw"};
             }
             ready_device_ids.insert(device_id);
             if (on_device_info) on_device_info(device_id, info);
@@ -89,6 +90,15 @@ public:
     void StopAudioIn(const std::string& device_id) override {
         stopped_audio_in.push_back(device_id);
     }
+    void SetMouseMode(const std::string& device_id, bool on) override {
+        mouse_modes.emplace_back(device_id, on);
+    }
+    void SetWheelMode(const std::string& device_id, bool on) override {
+        wheel_modes.emplace_back(device_id, on);
+    }
+    void ToggleAudioCapture(const std::string& device_id) override {
+        capture_toggles.push_back(device_id);
+    }
     void StartImu(const std::string& device_id,
                   const std::string& axes,
                   int rate_hz,
@@ -119,6 +129,9 @@ public:
     std::vector<SentDisplay> sent_displays;
     std::vector<std::pair<std::string, InteractionMode>> started_audio_in;
     std::vector<std::string> stopped_audio_in;
+    std::vector<std::pair<std::string, bool>> mouse_modes;
+    std::vector<std::pair<std::string, bool>> wheel_modes;
+    std::vector<std::string> capture_toggles;
     std::vector<std::string> started_imu;
     std::vector<std::string> stopped_imu;
 };
@@ -197,7 +210,7 @@ public:
     }
     std::optional<std::string> EditedConfirmationText() const override { return edited_confirmation; }
     void ConcealConfirmation() override { ++concealed_confirmations; }
-    void ShowPasteFailure() override { ++paste_failures; }
+    void ShowPasteHere() override { ++paste_here_prompts; }
     void ShowError(const std::string& text,
                    const std::optional<std::string>&,
                    std::function<void()> on_complete) override {
@@ -240,7 +253,7 @@ public:
     bool has_recoverable_input_set = false;
     std::optional<std::string> edited_confirmation;
     int countdown_duration_ms = 0;
-    int paste_failures = 0;
+    int paste_here_prompts = 0;
     int concealed_confirmations = 0;
     int show_listening_count = 0;
     int hide_overlay_count = 0;
@@ -369,7 +382,7 @@ void TestBatteryAndControlEventsV2() {
         R"("device_uuid":"5a8f3b0e-2c71-4e6b-9d12-7f84b06d3ac1","max_message_bytes":1024,)"
         R"("buttons":["primary","secondary"],)"
         R"("streams":{"input":{},"audio_in":{"codecs":["opus"],"sample_rates":[16000],"channels":[1],"frame_ms":[60]},)"
-        R"("imu":{"channels":["accel","gyro"],"rates_hz":[50,100],"accel_lsb_per_g":8192,"gyro_lsb_per_dps":16.384,"max_lease_ms":5000}},)"
+        R"("imu":{"channels":["accel","gyro"],"rates_hz":[50,100],"accel_lsb_per_g":8192,"gyro_lsb_per_dps":16.384,"coordinate_frame":"sensor_raw","max_lease_ms":5000}},)"
         R"("display":{"scenes":["idle","recording","busy","error"]},)"
         R"("battery":{"percent":88,"charging":false,"usb_powered":true}}})");
     assert(rpc && rpc->kind == ControlMessage::Kind::kRpcResponse && !rpc->rpc_response.is_error);
@@ -377,6 +390,7 @@ void TestBatteryAndControlEventsV2() {
     assert(rpc->rpc_response.device_info->device_uuid == "5A8F3B0E-2C71-4E6B-9D12-7F84B06D3AC1");
     assert((rpc->rpc_response.device_info->buttons == std::vector<std::string>{"primary", "secondary"}));
     assert(rpc->rpc_response.device_info->imu && rpc->rpc_response.device_info->imu->has_gyro);
+    assert(rpc->rpc_response.device_info->imu->coordinate_frame == "sensor_raw");
     assert((rpc->rpc_response.device_info->battery == DeviceBatteryStatus{88, false, true}));
 
     auto err = BleProtocol::ParseControlMessage(
@@ -693,6 +707,35 @@ void TestAppConfig() {
     assert(cache.paired_devices.front().firmware_version == "0.1.2");
     assert(OverlayThemeColorFromName("pink") == OverlayThemeColor::kPink);
     assert(OverlayThemeColorName(OverlayThemeColor::kGreen) == "green");
+
+    /* Whitelist app cycling (ButtonAction::kSwitchApp). */
+    const std::vector<std::string> apps{"a.exe", "b.exe", "c.exe"};
+    assert(NextSavedApp(apps, "a.exe", "") == "b.exe");
+    assert(NextSavedApp(apps, "b.exe", "") == "c.exe");
+    assert(NextSavedApp(apps, "c.exe", "") == "a.exe");       /* wraps */
+    assert(NextSavedApp(apps, "other.exe", "c.exe") == "c.exe"); /* not front: keep last */
+    assert(NextSavedApp(apps, "other.exe", "") == "a.exe");      /* no history: first */
+    assert(NextSavedApp({"only.exe"}, "only.exe", "").empty());  /* single app: no-op */
+    assert(NextSavedApp({}, "a.exe", "").empty());
+    assert(ButtonActionFromName("switch_app") == ButtonAction::kSwitchApp);
+    assert(std::string(ButtonActionName(ButtonAction::kSwitchApp)) == "switch_app");
+    assert(ButtonActionFromName("switch_task") == ButtonAction::kSwitchTask);
+
+    /* saved_apps must survive a config save/load round trip. */
+    {
+        AppConfig with_apps = AppConfig::Defaults();
+        with_apps.saved_apps.push_back({"C:\\Apps\\editor.exe", "Edit1"});
+        with_apps.saved_apps.push_back({"C:\\Apps\\chat.exe", ""});
+        std::ostringstream out;
+        with_apps.Write(out);
+        std::istringstream in(out.str());
+        const AppConfig reloaded = AppConfig::Read(in);
+        assert(reloaded.saved_apps.size() == 2);
+        assert(reloaded.saved_apps[0].path == "C:\\Apps\\editor.exe");
+        assert(reloaded.saved_apps[0].field_id == "Edit1");
+        assert(reloaded.saved_apps[1].path == "C:\\Apps\\chat.exe");
+        assert(reloaded.saved_apps[1].field_id.empty());
+    }
     assert(OverlayThemeColorDisplayName(OverlayThemeColor::kYellow) == "黄色");
     assert(OverlayPositionFromName("top_right") == OverlayPosition::kTopRight);
     assert(OverlayPositionName(OverlayPosition::kBottomLeft) == "bottom_left");
@@ -707,10 +750,10 @@ void TestAppConfig() {
     assert(OverlaySizeScalePercent(OverlaySize::kSmall) == 85);
     assert(OverlaySizeScalePercent(OverlaySize::kLarge) == 125);
     assert(OverlaySizeScalePercent(OverlaySize::kExtraLarge) == 150);
-    assert(cloud.button_gestures.secondary_single == ButtonAction::kCancelRestore);
-    assert(cloud.button_gestures.primary_single == ButtonAction::kNone);
+    assert(cloud.button_gestures.secondary_single == ButtonAction::kFocusNextInput);
+    assert(cloud.button_gestures.primary_single == ButtonAction::kRecordToggle);
     assert(ButtonActionForGesture(cloud.button_gestures, ButtonId::kSecondary,
-                                  ButtonGesture::kSingleClick) == ButtonAction::kCancelRestore);
+                                  ButtonGesture::kSingleClick) == ButtonAction::kFocusNextInput);
     cache.default_output_profile.target = OutputTarget::kSubtitle;
     cache.default_output_profile.transform = TextTransform::kOriginal;
     cache.device_output_profiles["5A74"] = OutputProfile{
@@ -747,7 +790,7 @@ void TestFirmwareManifestParsingAndVersionCompare() {
     const auto stick_url = FirmwareManifestClient::ManifestUrlForHardware("stick_s3");
     const auto c3_url = FirmwareManifestClient::ManifestUrlForHardware("voicestick_c3");
     const auto magiclick_url = FirmwareManifestClient::ManifestUrlForHardware("magiclick_2p5");
-    assert(stick_url.ends_with("/m5stack_stick_s3/latest/manifest.json"));
+    assert(stick_url == "https://github.com/Hkydzt/voicestick-air/releases/latest/download/manifest.json");
     assert(c3_url.ends_with("/voicestick_c3/latest/manifest.json"));
     assert(magiclick_url.ends_with("/magiclick_2p5/latest/manifest.json"));
     assert(FirmwareManifestClient::ManifestUrlForHardware("MagiClick 2P5") == magiclick_url);
@@ -759,6 +802,17 @@ void TestFirmwareManifestParsingAndVersionCompare() {
     assert(!IsFirmwareHardwareCompatible("stick_s3", "0.3.7", "voicestick_c3"));
     assert(IsFirmwareHardwareCompatible("magiclick_2p5", "0.4.2", "magiclick_2p5"));
     assert(!IsFirmwareHardwareCompatible("magiclick_2p5", "0.4.2", "stick_s3"));
+}
+
+void TestLatestReleaseInfoParse() {
+    auto info = ParseLatestReleaseInfo(R"({"tag_name":"v0.6.47","html_url":"https://github.com/Hkydzt/voicestick-air/releases/tag/v0.6.47","draft":false,"prerelease":false,"assets":[{"name":"VoiceStick-0.6.47-windows-x64.zip","browser_download_url":"https://example.test/VoiceStick-0.6.47-windows-x64.zip","size":87705314,"digest":"sha256:abcd"}]})");
+    assert(info.has_value());
+    assert(info->version == "0.6.47");
+    assert(info->html_url.ends_with("/v0.6.47"));
+    assert(info->client_zip_url == "https://example.test/VoiceStick-0.6.47-windows-x64.zip");
+    assert(info->client_zip_size == 87705314);
+    assert(info->client_zip_sha256 == "abcd");
+    assert(!ParseLatestReleaseInfo("{}").has_value());
 }
 
 void TestFirmwareWindowsAppVersionRequirement() {
@@ -929,7 +983,7 @@ void TestCoordinatorRecoversWhenAudioEndIsMissing() {
         ble_ptr->on_audio_frame("5A74", AudioDataFrame(1, 1, 1600));
         assert(asr_ptr->started);
         assert(!asr_ptr->last_chunk_was_final);
-        ble_ptr->on_button_event("5A74", "primary", mode == InteractionMode::kClickToTalk, 1700);
+        ble_ptr->on_audio_frame("5A74", EmptyEndFrame(1, 2, 1700));
         assert(ui.statuses.back() == "处理中");
 
         for (int attempt = 0; attempt < 40 && !asr_ptr->last_chunk_was_final; ++attempt) {
@@ -962,20 +1016,22 @@ void TestCoordinatorRecoversWhenAudioEndIsMissing() {
 }
 
 void TestCoordinatorSecondaryCancelsFinalizing() {
+    auto config = AppConfig::Defaults();
+    config.button_gestures.primary_long = ButtonAction::kCancelRestore;
     auto ble = std::make_unique<FakeBleCentral>();
     auto* ble_ptr = ble.get();
     auto asr = std::make_unique<FakeAsrClient>();
     auto* asr_ptr = asr.get();
     FakeUi ui;
     FakeInputInjector input;
-    VoiceStickCoordinator coordinator(AppConfig::Defaults(), std::move(ble), std::move(asr), &ui, &input);
+    VoiceStickCoordinator coordinator(config, std::move(ble), std::move(asr), &ui, &input);
     coordinator.Start();
 
     ble_ptr->on_audio_frame("5A74", AudioStartFrame(1, 0));
     ble_ptr->on_audio_frame("5A74", AudioDataFrame(1, 1));
     ble_ptr->on_audio_frame("5A74", EmptyEndFrame(1, 2, 600));
 
-    // Side button is repurposed; the primary long-press now cancels.
+    // Schema v2: primary long follows the configured action (here cancel).
     ble_ptr->on_button_gesture("5A74", "primary", "long_start");
 
     assert(asr_ptr->cancelled);
@@ -1017,12 +1073,37 @@ void TestCoordinatorPrimaryLongPressOnlyInClickMode() {
         };
         coordinator.Start();
 
-        // Primary long is reserved for push-to-talk in firmware, so it must not
-        // trigger a configurable action regardless of interaction mode.
+        // Schema v2: the configured primary-long action is the single source
+        // of truth in every interaction mode.
         ble_ptr->on_button_gesture("5A74", "primary", "long_start");
-        assert(actions.empty());
+        assert(actions == std::vector<ButtonAction>{ButtonAction::kOpenSettings});
         ble_ptr->on_button_gesture("5A74", "primary", "long_up");
     }
+}
+
+void TestCoordinatorButtonRouterActions() {
+    auto config = AppConfig::Defaults();
+    auto ble = std::make_unique<FakeBleCentral>();
+    auto* ble_ptr = ble.get();
+    FakeUi ui;
+    FakeInputInjector input;
+    VoiceStickCoordinator coordinator(config, std::move(ble), std::make_unique<FakeAsrClient>(), &ui, &input);
+    coordinator.Start();
+
+    ble_ptr->on_button_gesture("5A74", "primary", "single");
+    assert(ble_ptr->capture_toggles.size() == 1);
+    ble_ptr->on_button_gesture("5A74", "primary", "triple");
+    assert(ble_ptr->mouse_modes.size() == 1 && ble_ptr->mouse_modes.back().second);
+    ble_ptr->on_button_gesture("5A74", "primary", "long_start");
+    assert(ble_ptr->wheel_modes.size() == 1 && ble_ptr->wheel_modes.back().second);
+    ble_ptr->on_button_gesture("5A74", "primary", "long_up");
+    assert(ble_ptr->wheel_modes.size() == 2 && !ble_ptr->wheel_modes.back().second);
+
+    config.button_gestures.primary_double = ButtonAction::kNone;
+    std::vector<ButtonAction> actions;
+    coordinator.on_button_gesture_action = [&actions](ButtonAction a, const std::string&) { actions.push_back(a); };
+    ble_ptr->on_button_gesture("5A74", "primary", "double");
+    assert(actions.empty());  // none really means none (no hidden cancel/restore branch)
 }
 
 void TestCoordinatorAcceptsAudioFramesUntilEnd() {
@@ -1068,8 +1149,7 @@ void TestCoordinatorPreservesRecordingAcrossDeviceDisconnect() {
         ble_ptr->on_audio_frame("5A74", AudioStartFrame(1, 0, 1000));
         ble_ptr->on_audio_frame("5A74", AudioDataFrame(1, 1, 1060));
         if (phase == Phase::kWaitingForEnd) {
-            ble_ptr->on_button_event("5A74", "primary", false, 1600);
-            assert(!asr_ptr->started);
+            ble_ptr->on_audio_frame("5A74", EmptyEndFrame(1, 2, 1600));
         } else {
             ble_ptr->on_audio_frame("5A74", AudioDataFrame(1, 2, 1540));
             assert(asr_ptr->started);
@@ -1174,7 +1254,7 @@ void TestCoordinatorPrimaryPausesAndShakeDeletesLastPhrase() {
     // Manual confirm now pastes to the currently selected field and honours auto_enter.
     assert(input.attempted_enter && input.used_current_field);
     assert(ui.concealed_confirmations == 1);
-    assert(ui.paste_failures == 1);
+    assert(ui.paste_here_prompts == 2);
     assert(input.pasted_text.empty());
 
     input.paste_succeeds = true;
@@ -1538,6 +1618,7 @@ int main() {
     TestOpenAIRealtimeProtocol();
     TestAppConfig();
     TestFirmwareManifestParsingAndVersionCompare();
+    TestLatestReleaseInfoParse();
     TestFirmwareWindowsAppVersionRequirement();
     TestFirmwareAvailabilityForDeviceMenuAndReminders();
     TestCoordinatorRequiresInputProtocolOnEachConnection();
@@ -1547,6 +1628,7 @@ int main() {
     TestCoordinatorSecondaryCancelsFinalizing();
     TestCoordinatorSecondaryDoubleClickAction();
     TestCoordinatorPrimaryLongPressOnlyInClickMode();
+    TestCoordinatorButtonRouterActions();
     TestCoordinatorAcceptsAudioFramesUntilEnd();
     TestCoordinatorPreservesRecordingAcrossDeviceDisconnect();
     TestRapidTapControlQueue();

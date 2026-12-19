@@ -2,7 +2,7 @@
 
 Native Win32/C++20 implementation workspace for the Windows desktop client.
 
-## Current implementation highlights (0.6.44)
+## Current implementation highlights (0.6.49)
 
 - BLE-only air mouse: binary 0x11 frames at 200 Hz, 2M PHY, 7.5 ms connection interval,
   client-side One-Euro smoothing. WiFi/UDP mouse transport has been removed.
@@ -37,6 +37,7 @@ Current scope:
 - Settings → **Button Gestures...** maps each physical button's single, double, triple, and long-press gestures to None, Cancel / Restore, Restore Last Input, Open Settings, or Toggle Interaction Mode. The primary button participates only in click-to-talk mode; hold-to-talk keeps its original feel. Mappings are saved in the `[button_gestures]` table in `config.toml`.
 - Settings offers VoiceStick Cloud and OpenAI Realtime. Use **Text Output** in the device menu to choose Original, Refine, or a translation. VoiceStick Cloud uses the Cloud key for text processing. OpenAI Realtime uses the same OpenAI key for transcription and GPT-6 Luna text processing. Older Cloud relays can use the optional LLM fields in `config.toml`. A saved Volcengine provider selection migrates to VoiceStick Cloud and uses the Cloud key. The **Input Box Size** setting scales the whole overlay, including text and buttons, to Tiny (70%), Small (85%), Standard (100%), Large (125%), or Extra Large (150%) and is saved as `overlay_size` in `config.toml`.
 - App self-update checks through WinSparkle, using the same appcast feed as the macOS Sparkle updater.
+- Tray menu **Check for Updates…** reads the GitHub latest release for the latest client version and `releases/latest/download/manifest.json` for the latest firmware version. For a new client it auto-downloads the Windows zip, verifies SHA-256, extracts it, and runs an updater that replaces the install directory after exit; for new firmware it defaults to WiFi OTA: it checks the device WiFi status (prompting for WiFi setup if not connected), downloads and verifies the OTA, serves it from a local HTTP server, and the device downloads/updates over WiFi.
 - To open pairing with current firmware, press the main voice button while the device is disconnected. With 0.4.2 firmware, hold the secondary button for three seconds.
 - StickS3, VoiceStick C3, and MagiClick 2P5 use separate firmware manifests. An optional `minimum_app_versions.windows` entry sets the minimum Windows app version for BLE updates. When it is present, older app versions are prompted to update VoiceStick first.
 - C3 battery and charging status appear in the device menu and in the tray tooltip when a single device is connected.

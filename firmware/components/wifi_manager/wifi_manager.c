@@ -25,6 +25,7 @@ typedef enum {
     WIFI_CMD_CONNECT,
     WIFI_CMD_DISCONNECT,
     WIFI_CMD_AUTOCONNECT,
+    WIFI_CMD_RETRY,
 } wifi_cmd_type_t;
 
 typedef struct {
@@ -41,7 +42,13 @@ static SemaphoreHandle_t s_scan_done;
 static QueueHandle_t s_cmd_queue;
 static TaskHandle_t s_task;
 static esp_timer_handle_t s_connect_timer;
+static esp_timer_handle_t s_retry_timer;
+static bool s_retry_enabled;
+static unsigned s_retry_attempt;
+static char s_last_password[65];
 static esp_netif_t *s_sta_netif;
+
+static void schedule_wifi_retry(void);
 
 /* Static, guarded scan buffers: no large heap allocations. */
 static wifi_ap_record_t s_ap_records[WIFI_MANAGER_MAX_AP_RECORDS];
@@ -129,6 +136,37 @@ static void connect_timeout_cb(void *arg)
     ESP_LOGW(TAG, "connect timeout ssid=%s", ssid);
     (void)esp_wifi_disconnect();
     emit_event("failed", ssid, "", "timeout");
+    schedule_wifi_retry();
+}
+
+static void stop_retry_timer(void)
+{
+    if (s_retry_timer) (void)esp_timer_stop(s_retry_timer);
+}
+
+static void retry_timer_cb(void *arg)
+{
+    (void)arg;
+    wifi_cmd_t cmd = {0};
+    cmd.type = WIFI_CMD_RETRY;
+    if (xQueueSend(s_cmd_queue, &cmd, 0) != pdTRUE) {
+        ESP_LOGW(TAG, "retry queue full");
+    }
+}
+
+/* Auto-reconnect after a drop or a failed/timed-out attempt. Backoff:
+ * 1s -> 2s -> 5s -> 10s (saturates), reset on GOT_IP. Manual disconnect stops it. */
+static void schedule_wifi_retry(void)
+{
+    if (!s_retry_enabled || !s_retry_timer) return;
+    static const unsigned delays_ms[] = {1000, 2000, 5000, 10000};
+    const unsigned idx = s_retry_attempt < 4 ? s_retry_attempt : 3;
+    const unsigned delay_ms = delays_ms[idx];
+    (void)esp_timer_stop(s_retry_timer);
+    if (esp_timer_start_once(s_retry_timer, (uint64_t)delay_ms * 1000ULL) == ESP_OK) {
+        ESP_LOGW(TAG, "wifi retry in %u ms (attempt %u)", delay_ms, s_retry_attempt + 1);
+    }
+    if (s_retry_attempt < 3) ++s_retry_attempt;
 }
 
 static void ip_to_string(const esp_ip4_addr_t *addr, char *out, size_t out_len)
@@ -164,6 +202,7 @@ static void wifi_event_handler(void *arg, esp_event_base_t base, int32_t id, voi
         const char *code = reason_to_code(d ? d->reason : 0);
         ESP_LOGW(TAG, "disconnected reason=%u code=%s", d ? (unsigned)d->reason : 0u, code);
         emit_event("failed", ssid, "", code);
+        schedule_wifi_retry();
         return;
     }
 
@@ -189,6 +228,8 @@ static void wifi_event_handler(void *arg, esp_event_base_t base, int32_t id, voi
         unlock_state();
 
         stop_connect_timer();
+        stop_retry_timer();
+        s_retry_attempt = 0;
         ESP_LOGI(TAG, "connected ssid=%s ip=%s rssi=%d", ssid, ip, (int)rssi);
         emit_event("connected", ssid, ip, NULL);
         return;
@@ -261,6 +302,8 @@ static esp_err_t do_scan_locked(void)
 
 static void start_connect_attempt(const char *ssid, const char *password, bool report_connecting)
 {
+    s_retry_enabled = true;
+    strlcpy(s_last_password, password ? password : "", sizeof(s_last_password));
     wifi_config_t cfg = {0};
     strlcpy((char *)cfg.sta.ssid, ssid, sizeof(cfg.sta.ssid));
     strlcpy((char *)cfg.sta.password, password ? password : "", sizeof(cfg.sta.password));
@@ -288,6 +331,7 @@ static void start_connect_attempt(const char *ssid, const char *password, bool r
         s_state.connecting = false;
         unlock_state();
         emit_event("failed", ssid, "", "failed");
+        schedule_wifi_retry();
         return;
     }
 
@@ -304,6 +348,7 @@ static void start_connect_attempt(const char *ssid, const char *password, bool r
         s_state.connecting = false;
         unlock_state();
         emit_event("failed", ssid, "", "failed");
+        schedule_wifi_retry();
         return;
     }
 
@@ -315,6 +360,9 @@ static void start_connect_attempt(const char *ssid, const char *password, bool r
 
 static void do_user_disconnect(const char *ssid)
 {
+    s_retry_enabled = false;
+    s_retry_attempt = 0;
+    stop_retry_timer();
     lock_state();
     s_user_disconnect = true;
     s_state.connecting = false;
@@ -347,10 +395,18 @@ static void wifi_manager_task(void *arg)
             break;
         }
         case WIFI_CMD_CONNECT:
+            s_retry_attempt = 0;
+            stop_retry_timer();
             start_connect_attempt(cmd.ssid, cmd.password, true);
             break;
         case WIFI_CMD_AUTOCONNECT:
+            s_retry_attempt = 0;
             start_connect_attempt(cmd.ssid, cmd.password, false);
+            break;
+        case WIFI_CMD_RETRY:
+            if (s_retry_enabled && !s_state.connected && !s_state.connecting) {
+                start_connect_attempt(s_state.ssid, s_last_password, false);
+            }
             break;
         case WIFI_CMD_DISCONNECT:
             do_user_disconnect(cmd.ssid);
@@ -379,6 +435,15 @@ esp_err_t wifi_manager_init(void)
         .name = "wifi_conn_to",
     };
     esp_err_t err = esp_timer_create(&timer_args, &s_connect_timer);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    const esp_timer_create_args_t retry_args = {
+        .callback = retry_timer_cb,
+        .name = "wifi_retry",
+    };
+    err = esp_timer_create(&retry_args, &s_retry_timer);
     if (err != ESP_OK) {
         return err;
     }

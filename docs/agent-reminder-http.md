@@ -4,7 +4,7 @@
 
 打开托盘「设置 → Agent 提醒」，启用提醒，点击「扫描本机 Agent…」，逐个确认添加 UMACode 和 ChatGPT（含 Codex），保存并关闭设置。设备与电脑需处于能接收 UDP 广播的同一局域网。按设备主键确认后，客户端尝试唤起对应应用，不定位到具体对话。
 
-客户端每约两秒检查一次已选应用的默认会话目录。首次扫描跳过已有记录，后续仅在本机解析新增记录。通过局域网广播的内容包括应用名、固定完成提示、提醒 ID 和队列信息，不包含会话正文或路径。无需修改应用配置或额外运行 HTTP 脚本。
+客户端每约两秒检查一次已选应用的默认会话目录。首次扫描跳过已有记录，后续仅在本机解析新增记录。已配对设备通过局域网查询，客户端按照 Air 上游协议向对应设备单播。自动提醒包含应用名、固定完成提示、提醒 ID 和队列信息，不包含会话正文或路径。无需修改应用配置或额外运行 HTTP 脚本。
 
 | 应用 | 当前支持的本地事件 |
 | --- | --- |
@@ -150,3 +150,44 @@ curl -X POST http://127.0.0.1:17860/agent/complete \
   -H 'Content-Type: application/json' \
   -d '{"id":"claude:session","agent":"Claude Code","title":"任务完成","message":"已完成","icon_png_path":"C:/icons/claude.png","open":{"kind":"claude_desktop"}}'
 ```
+
+## 7. 与输入模式的 UI 状态冲突（2026-12-15 修复）
+
+设备收到 Agent 通知时，若正处于滚轮（`s_wheel_mode`）、侧键长按（`s_side_active` / `s_tilt_local_active`）、鼠标模式（`s_mouse_mode` / `s_mouse_scroll_mode`）或 IMU 流（`s_imu_stream.active`）中，`agent_notification_blocked()` 会延后展示，等模式结束。客户端桥接每 2.5 秒会重试，通知不会丢。
+
+- 通知占屏期间只允许「主键单击」确认；其他 button.gesture 全部丢弃，不得触发滚轮/鼠标模式导致场景被覆盖。
+- `apply_mode_locked()` 必须按 scene 显隐 `s_tilt_scale_layer`：只有 IDLE/PAIRING/RECORDING 且 `s_tilt_scale_active` 时才显示。否则侧键长按的刻度尺会盖在 Agent 通知页上造成 LVGL 花屏。
+- 涉及文件：`firmware/main/main.c`（agent_notification_blocked、handle_button_gesture）、`firmware/boards/shared/ui_status/ui_status.c`（apply_mode_locked）。
+
+## 8. 主流 Agent 检测与复选框选择（2026-12-16）
+
+- `LocalAgentDetector` 扩成通用 probe：进程路径 + PATH 命令 + 配置/安装目录。除 Claude Desktop / Claude Code / DeepSeek Harness 外，还识别 OpenAI Codex CLI、Gemini CLI、GitHub Copilot CLI、Cursor、Windsurf、OpenCode、Aider、Qwen Code、Cline、Roo Code、Kilo Code、Continue、Trae。
+- 「扫描本机 Agent…」弹出一个带 **CheckBox** 的列表（带全选）并把已配置但本次未检测到的 id 也列出来；用户勾选哪些就写入 `agent_notify_agents`。
+- `agent_notify_agents` 在 `AgentBridge` 入队时用于 allowlist：按 `agent_id` 优先，否则把 `agent` 名称做规范化匹配（大小写、空格/下划线/连字符忽略；DSH=DeepSeek Harness 等别名；**旧版 Claude Code Stop hook 的 `agent:"Claude"` 归类为 `claude_code`**，不是 `claude_desktop`）。**空列表 = 不筛选（全部接收）**，兼容旧配置。
+- HTTP 载荷可带可选 `agent_id`（推荐），如：`"agent_id": "codex_cli"`；没有时用 `agent` 名称匹配。
+
+## 9. DSH 主键打开窗口修复（2026-12-16）
+
+- 问题：DSH 已在后台时，`SetForegroundWindow` 受 Windows 前台锁限制而失败（窗口不前置=“按了没打开”）；`SW_SHOW` 也不保证恢复最大化状态。
+- 修复：`ShowAndForegroundWindow()` 先 `AttachThreadInput` 到当前前台窗口线程再 `BringWindowToTop/SetForegroundWindow`；DSH 路径用 `SW_SHOWMAXIMIZED` 强制最大化（必要时 topmost 兜底）；`ActivateWindowForExecutable` 不再要求 `IsWindowVisible`，可找到隐藏/最小化的 DSH 主窗口。
+- 2026-12-16：修复 allowlist 后 Claude Code 提醒失效。Claude Code Stop hook 的 `voicestick-agent-stop.sh` 原来发 `"agent":"Claude"`，规范化后无法匹配 `claude_code`；`CanonicalAgentKey` 增加 `claude` → `claudecode` 别名，并把 .sh/.ps1 hook 都补上 `"agent_id":"claude_code"`（.sh 的 agent 改为 `Claude Code`）。
+
+## 10. 深睡补收：队列持久化 + pending 主动拉取（2026-12-16）
+
+- 深睡时 ESP32 的 WiFi/BLE 断电无法收通知，只能“醒来补收”。
+- `AgentBridge` 队列持久化到 `%APPDATA%\VoiceStick\agent_queue.json`（启动 LoadQueue，入队/去重/ACK 出队即 PersistQueueLocked；含 icon base64）。客户端重启不丢未确认项。
+- HTTP 监听改为 `0.0.0.0`（原 127.0.0.1）：新增 `GET /agent/pending` 返回队首同一份 agent JSON（`{"pending":false}` 表示无），可重复查询。
+- UDP 17862 新增 `{"type":"agent.pending"}` 询问：AgentBridge 立即 `SendCurrentTo(peer)` 回队首，不等2.5秒广播。
+- 设备 `agent_udp_task`：WiFi 连接（wifi_manager_get_status.connected）后立刻 `agent_send_pending_query()`，主动领队首；之后照常接收广播/图标。
+
+## 11. 多设备隔离：WiFi 提醒按 device_id 定向（2026-12-18）
+
+问题：AgentBridge 原先把通知每 2.5s 广播到 255.255.255.255:17861，设备发 `agent.pending` 时也不带身份。同一局域网有多台同款设备/多个客户端时，A 的通知会弹到 B 的设备上，A 设备也可能收到 B 客户端的队列。
+
+修复后：
+
+- 设备端 `agent_send_pending_query()` 发 `{"type":"agent.pending","device_id":"<voice_ble_device_id() 如 FC30>"}`；每 2.5s 轮询一次（select 超时，不再依赖广播）。
+- 设备端 `agent_send_ack()` 的 ack 也带 `device_id`；收到 `agent` 元数据包时校验 `device_id == voice_ble_device_id()`，不匹配直接丢弃。
+- 客户端 AgentBridge::Start 传入 `target_device_ids`（`config_.paired_device_ids` ∪ `connected_devices_` 的 id）；`agent.pending` 只有目标 device_id 才回应；`ack` 也要匹配目标 device_id 才出队。
+- `SendCurrentTo` 的 JSON 加 `device_id` 字段；对有目标列表的客户端，`BroadcastCurrent` 不再发 255.255.255.255，只 unicast 到该目标最近一次发 `agent.pending` 的源地址（`device_addresses_`）。
+- 兼容：目标列表为空时保持旧广播行为；旧固件不带 device_id 的包会被新固件丢弃，需客户端和固件一起升级。

@@ -43,6 +43,7 @@
                         SelectionChanged="Nav_SelectionChanged">
             <NavigationView.MenuItems>
                 <NavigationViewItem Content="识别与热词" Tag="recognition" />
+                <NavigationViewItem Content="输入历史" Tag="history" />
                 <NavigationViewItem Content="润色设置" Tag="polish" />
                 <NavigationViewItem Content="界面显示" Tag="display" />
                 <NavigationViewItem Content="输入与交互" Tag="input" />
@@ -94,6 +95,17 @@
                                          PlaceholderText="热词之间用空格或逗号分隔" />
                                 <TextBlock Style="{StaticResource Hint}" Text="热词之间用空格或逗号分隔。候选词需要你审核后再保存。" />
                                 <Button x:Name="SuggestHotwordsButton" Content="从历史生成热词…" Click="SuggestHotwords_Click" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <StackPanel x:Name="HistoryPage" Spacing="16" Visibility="Collapsed">
+                        <TextBlock Text="输入历史" FontSize="28" FontWeight="SemiBold" />
+                        <TextBlock Style="{StaticResource Hint}" Text="最近 10 条语音输入，保存在本机 history.tsv；客户端重启或设备重启后仍可查看。" />
+                        <Border Style="{StaticResource SettingsCard}">
+                            <StackPanel Spacing="8">
+                                <TextBlock x:Name="HistorySummaryText" Style="{StaticResource Hint}" />
+                                <ListView x:Name="HistoryList" SelectionMode="None" IsItemClickEnabled="False" />
                             </StackPanel>
                         </Border>
                     </StackPanel>
@@ -294,8 +306,10 @@
                                     <NumberBox Grid.Column="1" x:Name="AgentPortBox" Minimum="1024" Maximum="65535"
                                                SpinButtonPlacementMode="Inline" SmallChange="1" />
                                 </Grid>
-                                <TextBlock x:Name="AgentListText" Style="{StaticResource Hint}" />
+                                <TextBlock x:Name="AgentListText" Style="{StaticResource Hint}" TextWrapping="Wrap" />
                                 <Button x:Name="AgentScanButton" Content="扫描本机 Agent…" Click="AgentScan_Click" />
+                                <TextBlock Style="{StaticResource Hint}" TextWrapping="Wrap"
+                                           Text="点击「扫描本机 Agent…」后用复选框选择允许发送完成提醒的 Agent；不勾选 = 不筛选（全部接收）。" />
                             </StackPanel>
                         </Border>
                     </StackPanel>

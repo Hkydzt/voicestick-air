@@ -7,6 +7,7 @@
 
 #include "log.h"
 #include "version.h"
+#include "../../shared/button_routing.h"
 
 #include <bcrypt.h>
 
@@ -192,7 +193,10 @@ void VoiceStickCoordinator::HeartbeatWatchdogLoop() {
     }
 }
 
+static void TrimHistoryFile(const std::filesystem::path& path, std::size_t max_lines);
+
 void VoiceStickCoordinator::Start() {
+    TrimHistoryFile(AppConfig::ConfigDirectory() / L"history.tsv", 10);
     ble_->on_connection_change = [this](std::vector<ConnectedDevice> devices) {
         if (is_shutdown_) return;
         const auto is_disconnected = [&devices](const std::string& id) {
@@ -847,6 +851,14 @@ void VoiceStickCoordinator::HandleDeviceReady(const DeviceInfoResult&, const std
 }
 
 void VoiceStickCoordinator::RestoreVoiceMode(const std::string& device_id) {
+    /* While an utterance is still being transcribed or polished the microphone
+     * must stay closed, otherwise the device keeps streaming audio that ends up
+     * in the next utterance. */
+    if (session_state_ == SessionState::kFinalizing && active_device_id_ == device_id) {
+        ble_->StopAudioIn(device_id);
+        SendUiStateForActiveDevice("thinking");
+        return;
+    }
     if ((session_state_ == SessionState::kPendingConfirmation ||
          session_state_ == SessionState::kPausedConfirmation) &&
         active_device_id_ == device_id) {
@@ -875,17 +887,13 @@ void VoiceStickCoordinator::HandleButtonEvent(const std::string& device_id,
     if (!CanUseDeviceInput(device_id)) return;
     if (button == "primary") {
         // Press-type is detected in firmware; no client-side gesture timing.
+        // Capture start/stop is the record_toggle action and now goes through
+        // the single ButtonRouter (audio.capture_toggle RPC) on button.gesture.
         if (is_down) {
             if (HandleFrontButtonDuringPendingPaste(device_id)) return;
             if (session_state_ != SessionState::kReady && !active_capture_utterance_.contains(device_id)) {
                 RefreshDeviceUiState(device_id);
             }
-        }
-        const bool stops_capture = config_.interaction_mode == InteractionMode::kHoldToTalk
-                                       ? !is_down : is_down;
-        if (const auto capture = active_capture_utterance_.find(device_id);
-            stops_capture && capture != active_capture_utterance_.end()) {
-            HandleCaptureStop(capture->second, device_id, is_down ? "button_toggle" : "button_up", timestamp_ms);
         }
     } else if (button == "secondary") {
         // Secondary button gestures now arrive from firmware via on_button_gesture.
@@ -904,6 +912,11 @@ void VoiceStickCoordinator::HandleButtonGesture(const std::string& device_id,
         if (task_switch_active_) {
             if (input_injector_) input_injector_->TaskSwitchEnd();
             task_switch_active_ = false;
+            ble_->SetTiltMode(device_id, false);
+        }
+        if (wheel_mode_active_) {
+            ble_->SetWheelMode(device_id, false);
+            wheel_mode_active_ = false;
         }
         return;
     }
@@ -926,41 +939,6 @@ void VoiceStickCoordinator::HandleButtonGesture(const std::string& device_id,
         g = ButtonGesture::kLongPress;
     } else {
         return;  // long_up and unknown gestures are ignored
-    }
-
-    if (*id == ButtonId::kPrimary) {
-        const bool pending = !pending_paste_state_.IsIdle();
-        if (*g == ButtonGesture::kSingleClick) {
-            if (pending) {
-                /* Short press on the confirmation = paste / send. */
-                suppress_reopen_until_ms_ = SteadyNowMs() + 700;
-                ConfirmPendingPaste();
-            }
-            return;  // otherwise the recording toggle is driven by firmware
-        }
-        if (*g == ButtonGesture::kDoubleClick &&
-            config_.button_gestures.primary_double == ButtonAction::kNone) {
-            if (pending) {
-                /* Double click on the confirmation = cancel (never send). */
-                suppress_reopen_until_ms_ = SteadyNowMs() + 700;
-                DismissPendingConfirmation();
-            } else {
-                // Idle: cancel current input / restore last input.
-                HandleSecondaryButtonClick(device_id);
-            }
-            return;
-        }
-        if (*g == ButtonGesture::kLongPress) {
-            if (pending) {
-                /* Long press on the confirmation = cancel (never send). */
-                suppress_reopen_until_ms_ = SteadyNowMs() + 700;
-                DismissPendingConfirmation();
-            } else {
-                // Idle: cancel current input / restore last input.
-                HandleSecondaryButtonClick(device_id);
-            }
-            return;
-        }
     }
 
     ButtonGestureEvent event;
@@ -1002,10 +980,13 @@ void VoiceStickCoordinator::PollButtonGestures(std::uint64_t now_ms) {
 
 void VoiceStickCoordinator::DispatchButtonGesture(const std::string& device_id,
                                                    const ButtonGestureEvent& event) {
-    const auto action = ButtonActionForGesture(config_.button_gestures, event.button, event.gesture);
+    const ButtonContext context = pending_paste_state_.IsIdle()
+                                      ? ButtonContext::kNormal
+                                      : ButtonContext::kConfirmation;
+    const auto action = ResolveButtonGesture(context, config_.button_gestures, event.button, event.gesture);
     if (action == ButtonAction::kNone) return;
-    LogCoordinatorLine("button gesture " + std::string(ButtonGestureName(event.gesture)) + " -> " +
-                       ButtonActionName(action));
+    LogCoordinatorLine("button route " + std::string(ButtonContextName(context)) + " " +
+                       std::string(ButtonGestureName(event.gesture)) + " -> " + ButtonActionName(action));
     ExecuteButtonAction(device_id, action, event.gesture);
 }
 
@@ -1030,11 +1011,33 @@ void VoiceStickCoordinator::ExecuteButtonAction(const std::string& device_id, Bu
             if (gesture == ButtonGesture::kLongPress) {
                 input_injector_->TaskSwitchBegin();  // hold: switcher stays until release
                 task_switch_active_ = true;
+                /* Tilt is only meaningful while cycling the switcher, so the IMU
+                 * stays off the rest of the time. */
+                ble_->SetTiltMode(device_id, true);
             } else {
                 input_injector_->SwitchTask();       // quick switch for click gestures
             }
         }
         break;
+    case ButtonAction::kSaveApp:
+        /* Capture happens here, on a gesture, while the user's real app is
+         * foreground. The tray menu cannot do this: opening it steals focus. */
+        if (on_save_app) on_save_app(device_id);
+        break;
+    case ButtonAction::kSwitchApp: {
+        /* Whitelist cycling: activate the next running app from saved_apps.
+         * Unlike kSwitchTask this never touches the OS Alt+Tab stack. */
+        if (!input_injector_ || config_.saved_apps.empty()) {
+            LogCoordinatorLine("switch_app skipped: no saved apps configured");
+            break;
+        }
+        if (auto switched = input_injector_->SwitchApp(config_.saved_apps)) {
+            LogCoordinatorLine("switch_app -> " + *switched);
+        } else {
+            LogCoordinatorLine("switch_app found no running target");
+        }
+        break;
+    }
     case ButtonAction::kTaskNext:
         /* Always a bare Tab: moves to the next focusable item / tab in the app,
          * or the next entry when an Alt-held task switcher is open. */
@@ -1043,6 +1046,26 @@ void VoiceStickCoordinator::ExecuteButtonAction(const std::string& device_id, Bu
     case ButtonAction::kTaskPrev:
         /* Always a bare Shift+Tab. */
         if (input_injector_) input_injector_->TaskSwitchStep(false);
+        break;
+    case ButtonAction::kRecordToggle:
+        ble_->ToggleAudioCapture(device_id);
+        break;
+    case ButtonAction::kConfirmPaste:
+        suppress_reopen_until_ms_ = SteadyNowMs() + 700;
+        ConfirmPendingPaste();
+        break;
+    case ButtonAction::kDismissConfirmation:
+        suppress_reopen_until_ms_ = SteadyNowMs() + 700;
+        DismissPendingConfirmation();
+        break;
+    case ButtonAction::kToggleMouseMode:
+        ble_->SetMouseMode(device_id, !mouse_mode_);
+        break;
+    case ButtonAction::kWheelMode:
+        if (gesture == ButtonGesture::kLongPress) {
+            wheel_mode_active_ = true;
+            ble_->SetWheelMode(device_id, true);
+        }
         break;
     case ButtonAction::kNone:
         break;
@@ -1686,13 +1709,32 @@ void VoiceStickCoordinator::CancelShortRecording() {
     EnterReady("short_recording");
 }
 
+static void TrimHistoryFile(const std::filesystem::path& path, std::size_t max_lines) {
+    try {
+        std::ifstream in(path, std::ios::binary);
+        if (!in) return;
+        std::vector<std::string> lines;
+        std::string line;
+        while (std::getline(in, line)) {
+            if (!line.empty()) lines.push_back(line);
+        }
+        in.close();
+        if (lines.size() <= max_lines) return;
+        std::ofstream out(path, std::ios::binary | std::ios::trunc);
+        if (!out) return;
+        for (std::size_t i = lines.size() - max_lines; i < lines.size(); ++i) out << lines[i] << '\n';
+    } catch (...) {
+    }
+}
+
 static void AppendHistoryLine(const std::string& device_id, const std::string& text) {
     if (text.empty()) return;
     try {
         std::error_code ec;
         const auto dir = AppConfig::ConfigDirectory();
         std::filesystem::create_directories(dir, ec);
-        std::ofstream out(dir / L"history.tsv", std::ios::app | std::ios::binary);
+        const auto path = dir / L"history.tsv";
+        std::ofstream out(path, std::ios::app | std::ios::binary);
         if (!out) return;
         std::time_t t = std::time(nullptr);
         std::tm tmv{};
@@ -1702,6 +1744,8 @@ static void AppendHistoryLine(const std::string& device_id, const std::string& t
         std::string clean = text;
         for (char& c : clean) { if (c == '\t' || c == '\n' || c == '\r') c = ' '; }
         out << ts << '\t' << device_id << '\t' << clean << '\n';
+        out.close();
+        TrimHistoryFile(path, 10);
     } catch (...) {
     }
 }
@@ -2308,7 +2352,7 @@ void VoiceStickCoordinator::ConfirmPendingPaste() {
         FinishPendingPaste(text);
     } else {
         pending_paste_state_.text = text;
-        ShowConfirmationPasteFailure();
+        UseCurrentFieldForConfirmation();
     }
 }
 
@@ -2330,15 +2374,15 @@ void VoiceStickCoordinator::DismissPendingConfirmation() {
 void VoiceStickCoordinator::CompletePendingPaste(const std::string& text) {
     if (!input_injector_->Paste(text, config_.auto_enter)) {
         EnterPausedConfirmation(text, "paste_failed");
-        ShowConfirmationPasteFailure();
+        UseCurrentFieldForConfirmation();
         return;
     }
     FinishPendingPaste(text);
 }
 
-void VoiceStickCoordinator::ShowConfirmationPasteFailure() {
+void VoiceStickCoordinator::UseCurrentFieldForConfirmation() {
     pending_paste_state_.use_current_field = true;
-    ui_->ShowPasteFailure();
+    ui_->ShowPasteHere();
     if (active_device_id_) RefreshDeviceUiState(*active_device_id_);
 }
 
@@ -2352,7 +2396,6 @@ void VoiceStickCoordinator::FinishPendingPaste(const std::string& text) {
 void VoiceStickCoordinator::RememberInput(const std::string& text) {
     last_recoverable_text_ = text;
     last_recoverable_device_id_ = active_device_id_;
-    input_injector_->RememberTarget();
     ui_->SetHasRecoverableInput(true);
 }
 
@@ -2362,8 +2405,9 @@ bool VoiceStickCoordinator::RestoreLastInputConfirmation(std::optional<std::stri
         return false;
     }
     active_device_id_ = std::move(device_id);
-    input_injector_->RestoreTarget();
+    // Restore only the draft. The user may choose a field after opening it.
     EnterPausedConfirmation(*last_recoverable_text_, "restore_last_input");
+    UseCurrentFieldForConfirmation();
     return true;
 }
 
@@ -2625,6 +2669,12 @@ void VoiceStickCoordinator::EnterReady(std::string_view reason, bool hide_overla
 }
 
 void VoiceStickCoordinator::EnterFinalizing(std::string_view reason) {
+    /* Stop the device microphone as soon as the utterance ends. Transcription and
+     * polishing take seconds, and leaving capture running recorded ambient speech
+     * and the device's own cue sounds into the next utterance. */
+    if (active_device_id_) {
+        ble_->StopAudioIn(*active_device_id_);
+    }
     SetSessionState(SessionState::kFinalizing, reason);
     ui_->SetStatus("处理中");
     SendUiStateForActiveDevice("thinking");

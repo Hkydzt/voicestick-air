@@ -27,6 +27,10 @@ typedef void (*board_power_event_cb_t)(void);
  *   - 12 bytes (ax, ay, az, gx, gy, gz) when include_gyro is true */
 typedef struct {
     bool has_gyro;
+    /* Axis convention of the samples this board reports. Boards that report the
+     * handheld right-handed frame (+X right, +Y up, +Z front) set
+     * "right_up_front"; boards reporting raw sensor axes leave it NULL. */
+    const char *coordinate_frame;
     uint16_t accel_lsb_per_g;
     float gyro_lsb_per_dps;
     uint16_t max_rate_hz;

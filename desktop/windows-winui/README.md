@@ -14,14 +14,14 @@ powershell -ExecutionPolicy Bypass -File tools\build_settings_winui.ps1
 
 ## 已迁移的设置
 
-识别服务 + API 密钥、热词 + 从历史生成、润色模型/语言/档位/方式、界面显示（字体/字号/输入框大小）、输入与交互（灵敏度/音量）、Agent 提醒（开关/端口）、调试与日志（音频缓存/目录/日志/配置文件夹）。
+识别服务 + API 密钥、热词 + 从历史生成、润色模型/语言/档位/方式、界面显示（字体/字号/输入框大小）、输入与交互（灵敏度/音量）、Agent 提醒（开关/端口/扫描检测+复选框选择）、调试与日志（音频缓存/目录/日志/配置文件夹）。
 
 
 
 ## 剩余功能
 
 - 按键手势：ContentDialog 编辑副键单击/双击/长按 + 姿态控制开关与四方向动作（与旧 Win32 对话框一致）
-- 扫描本机 Agent 支持 Claude Desktop、Claude Code、DeepSeek Harness、UMACode 和 ChatGPT（含 Codex）。逐个确认加入 agent_notify_agents，详见[自动提醒说明](../../docs/agent-reminder-http.md)。
+- 扫描本机 Agent：进程/PATH/配置目录识别 Claude Desktop、Claude Code、DeepSeek Harness、Codex CLI、Gemini CLI、Copilot CLI、Cursor、Windsurf、OpenCode、Aider、Qwen Code、Cline、Roo Code、Kilo Code、Continue、Trae；结果以 CheckBox 列表让用户勾选，写入 agent_notify_agents
 - 领取试用 API Key：POST /voicestick/api-key/apply（从 voicestick_cloud_url 推导），成功时回填并隐藏按钮，返回 url 时用默认浏览器打开
 
 至此旧 Win32 设置对话框的功能已全部在 WinUI 3 设置窗口实现；旧窗口仅作为找不到 winui-settings 目录时的 fallback。

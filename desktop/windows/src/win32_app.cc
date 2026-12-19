@@ -9,6 +9,7 @@
 #include "log.h"
 #include "resource.h"
 #include "version.h"
+#include "release_update.h"
 #include "wifi_dialog.h"
 
 #include <CommDlg.h>
@@ -21,8 +22,10 @@
 #include <atomic>
 #include <cctype>
 #include <cstdint>
+#include <cstdlib>
 #include <exception>
 #include <filesystem>
+#include <fstream>
 #include <iterator>
 #include <optional>
 #include <thread>
@@ -43,6 +46,13 @@ constexpr UINT kMenuQuit = 1005;
 constexpr UINT kMenuPairScan = 1006;
 constexpr UINT kMenuCheckAppUpdates = 1008;
 constexpr UINT kMenuAutoEnter = 1011;
+/* Confirmation durations occupy 1014..1021 (kMenuConfirmationBase + 8 options);
+ * anything in that span is swallowed by the confirmation branch, so keep these
+ * well clear of it. */
+constexpr UINT kMenuAddSwitchApp = 1030;
+constexpr UINT kMenuClearSwitchApps = 1031;
+constexpr UINT kMenuRemoveSwitchAppBase = 1032;
+constexpr UINT kMenuRemoveSwitchAppEnd = 1131;
 constexpr UINT kMenuOutputFocusedApp = 1012;
 constexpr UINT kMenuOutputSubtitle = 1013;
 constexpr UINT kMenuConfirmationBase = 1014;
@@ -72,6 +82,27 @@ constexpr UINT kMenuTranslationsPerDevice = 24;
 #endif
 
 constexpr wchar_t kWebFlasherUrl[] = L"https://78.github.io/voicestick/#flash";
+
+/* Friendly label for a whitelist entry: the exe's file name (without .exe),
+ * or the window title for entries captured through the title fallback. */
+std::wstring SwitchAppDisplayName(const std::string& path) {
+    std::wstring wide;
+    if (!path.empty()) {
+        const int need = MultiByteToWideChar(CP_UTF8, 0, path.c_str(),
+                                             static_cast<int>(path.size()), nullptr, 0);
+        if (need > 0) {
+            wide.resize(static_cast<std::size_t>(need));
+            MultiByteToWideChar(CP_UTF8, 0, path.c_str(), static_cast<int>(path.size()),
+                                wide.data(), need);
+        }
+    }
+    constexpr std::wstring_view kTitlePrefix = L"title:";
+    if (wide.rfind(kTitlePrefix, 0) == 0) return wide.substr(kTitlePrefix.size());
+    const auto slash = wide.find_last_of(L"\\/");
+    auto name = (slash == std::wstring::npos) ? wide : wide.substr(slash + 1);
+    if (name.size() > 4 && name.ends_with(L".exe")) name.resize(name.size() - 4);
+    return name;
+}
 
 std::atomic<HWND> updater_window{nullptr};
 
@@ -443,9 +474,22 @@ int Win32App::Run() {
                 case ButtonAction::kNone:
                 case ButtonAction::kCancelRestore:
                 case ButtonAction::kRestoreLastInput:
+                case ButtonAction::kFocusNextInput:
+                case ButtonAction::kSwitchTask:
+                case ButtonAction::kSwitchApp:
+                case ButtonAction::kTaskNext:
+                case ButtonAction::kTaskPrev:
+                case ButtonAction::kRecordToggle:
+                case ButtonAction::kConfirmPaste:
+                case ButtonAction::kDismissConfirmation:
+                case ButtonAction::kToggleMouseMode:
+                case ButtonAction::kWheelMode:
                     break;
                 }
             });
+        };
+        coordinator_->on_save_app = [this](const std::string& device_id) {
+            ToggleSavedApp(device_id);
         };
         LogLine("Starting coordinator");
         coordinator_->Start();
@@ -538,6 +582,7 @@ void Win32App::SetConnectedDevices(const std::vector<ConnectedDevice>& devices) 
         });
         if (pair_device_dialog_) pair_device_dialog_->SetConnectedDevices(devices);
         RebuildTooltip();
+        UpdateAgentBridge();
     });
 }
 
@@ -766,6 +811,151 @@ void Win32App::ShowAppUpdateRequiredForFirmware(const std::string& minimum_versi
     if (result == IDYES && !is_shutting_down_) win_sparkle_check_update_with_ui();
 }
 
+void Win32App::CheckForUpdates() {
+    if (is_shutting_down_ || update_check_in_progress_) return;
+    update_check_in_progress_ = true;
+    SetStatus("正在检查更新…");
+    std::thread([this] {
+        std::string release_error;
+        auto release = FetchLatestReleaseInfo(release_error);
+        std::string manifest_error;
+        auto manifest = FirmwareManifestClient(
+            FirmwareManifestClient::ManifestUrlForHardware("stick_s3")).FetchManifestSync(manifest_error);
+        DispatchToUi([this, release = std::move(release), release_error = std::move(release_error),
+                      manifest = std::move(manifest), manifest_error = std::move(manifest_error)]() mutable {
+            update_check_in_progress_ = false;
+            if (is_shutting_down_) return;
+            if (!release) {
+                SetStatus("检查更新失败");
+                MessageBoxW(hwnd_, (L"检查客户端更新失败：" + Utf16(release_error)).c_str(),
+                            L"检查更新", MB_OK | MB_ICONWARNING | MB_SETFOREGROUND);
+                return;
+            }
+            const bool app_newer = FirmwareVersion::IsOlderThan(VOICESTICK_VERSION_STR, release->version);
+            std::wstring message;
+            message += L"当前客户端：" + Utf16(VOICESTICK_VERSION_STR) + L"\n";
+            message += L"最新客户端：" + Utf16(release->version) +
+                       (app_newer ? L"（可更新）" : L"（已是最新）") + L"\n\n";
+            bool firmware_newer = false;
+            std::string first_firmware_update_device;
+            if (manifest) {
+                message += L"最新固件：" + Utf16(manifest->version) + L"\n";
+                if (connected_devices_.empty()) message += L"当前没有连接设备，无法比较设备固件。\n";
+                for (const auto& device : connected_devices_) {
+                    std::string current;
+                    if (const auto it = device_info_map_.find(device.id); it != device_info_map_.end())
+                        current = it->second.firmware_version;
+                    if (current.empty()) {
+                        if (const auto fi = firmware_info_map_.find(device.id); fi != firmware_info_map_.end())
+                            current = fi->second.current_version;
+                    }
+                    message += L"设备 VS-" + Utf16(device.id) + L"：";
+                    if (current.empty()) {
+                        message += L"固件版本未知\n";
+                    } else if (FirmwareVersion::IsOlderThan(current, manifest->version)) {
+                        firmware_newer = true;
+                        if (first_firmware_update_device.empty()) first_firmware_update_device = device.id;
+                        message += L"固件 " + Utf16(current) + L" → " + Utf16(manifest->version) + L"（可更新）\n";
+                    } else {
+                        message += L"固件 " + Utf16(current) + L"（已是最新）\n";
+                    }
+                }
+            } else {
+                message += L"最新固件：检查失败（" + Utf16(manifest_error) + L"）\n";
+            }
+            const bool has_update = app_newer || firmware_newer;
+            if (app_newer) message += L"\n点击“是”：自动下载并安装新版客户端。";
+            else if (firmware_newer) message += L"\n点击“是”：通过 WiFi 下载并更新设备固件。";
+            const int result = MessageBoxW(hwnd_, message.c_str(), L"检查更新",
+                MB_ICONINFORMATION | MB_SETFOREGROUND | (has_update ? (MB_YESNO | MB_DEFBUTTON1) : MB_OK));
+            if (has_update && result == IDYES) {
+                if (app_newer) { StartClientUpdate(*release); return; }
+                if (!first_firmware_update_device.empty() && manifest) { StartWifiFirmwareUpdateFromManifest(first_firmware_update_device, *manifest); return; }
+            }
+            if (coordinator_) coordinator_->CheckFirmwareUpdates();
+        });
+    }).detach();
+}
+
+void Win32App::StartClientUpdate(const LatestReleaseInfo& release) {
+    if (is_shutting_down_ || client_update_in_progress_) return;
+    if (release.client_zip_url.empty()) {
+        MessageBoxW(hwnd_, L"最新版本信息里没有 Windows 客户端安装包。", L"客户端更新",
+                    MB_OK | MB_ICONWARNING | MB_SETFOREGROUND);
+        return;
+    }
+    client_update_in_progress_ = true;
+    SetStatus("正在下载客户端更新…");
+    std::thread([this, release] {
+        std::string error;
+        wchar_t local[MAX_PATH] = {};
+        GetEnvironmentVariableW(L"LOCALAPPDATA", local, MAX_PATH);
+        const auto root = std::filesystem::path(local) / L"VoiceStick" / L"updates" / Utf16(release.version);
+        std::error_code ec;
+        std::filesystem::create_directories(root, ec);
+        const auto zip = root / (L"VoiceStick-" + Utf16(release.version) + L"-windows-x64.zip");
+        bool ok = DownloadUrlToFile(release.client_zip_url, zip.wstring(), error);
+        if (ok && !release.client_zip_sha256.empty()) ok = VerifyFileSha256(zip.wstring(), release.client_zip_sha256, error);
+        if (ok && release.client_zip_size != 0) {
+            std::error_code size_ec;
+            const auto actual = std::filesystem::file_size(zip, size_ec);
+            if (size_ec || actual != release.client_zip_size) { error = "更新文件大小不符。"; ok = false; }
+        }
+        const auto extract = root / L"extracted";
+        if (ok) {
+            std::filesystem::create_directories(extract, ec);
+            const std::wstring ps = L"powershell.exe -NoProfile -ExecutionPolicy Bypass -Command \"Expand-Archive -LiteralPath '" + zip.wstring() + L"' -DestinationPath '" + extract.wstring() + L"' -Force\"";
+            if (_wsystem(ps.c_str()) != 0) { error = "解压客户端更新包失败。"; ok = false; }
+        }
+        const auto source = extract / (L"VoiceStick-" + Utf16(release.version));
+        if (ok && !std::filesystem::exists(source, ec)) { error = "更新包目录结构不正确。"; ok = false; }
+        if (!ok) {
+            DispatchToUi([this, error] {
+                client_update_in_progress_ = false;
+                SetStatus("客户端更新失败");
+                MessageBoxW(hwnd_, (L"客户端更新失败：" + Utf16(error)).c_str(), L"客户端更新",
+                            MB_OK | MB_ICONWARNING | MB_SETFOREGROUND);
+            });
+            return;
+        }
+        const auto script = root / L"apply_update.ps1";
+        {
+            std::ofstream out(script, std::ios::binary | std::ios::trunc);
+            out << "param([int]$TargetPid, [string]$SourceDir, [string]$TargetDir)\n"
+                   "while ((Get-Process -Id $TargetPid -ErrorAction SilentlyContinue) -and ((Get-Date) -lt (Get-Date).AddSeconds(30))) { Start-Sleep -Milliseconds 500 }\n"
+                   "Start-Sleep -Milliseconds 500\n"
+                   "& robocopy.exe $SourceDir $TargetDir /E /IS /IT /R:3 /W:1 | Out-Null\n"
+                   "if ($LASTEXITCODE -ge 8) { exit 1 }\n"
+                   "Start-Process -FilePath (Join-Path $TargetDir 'VoiceStick.exe')\n";
+        }
+        wchar_t exe_path[MAX_PATH] = {};
+        GetModuleFileNameW(nullptr, exe_path, MAX_PATH);
+        const auto target = std::filesystem::path(exe_path).parent_path();
+        std::wstring cmd = L"powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"" + script.wstring() +
+                           L"\" -TargetPid " + std::to_wstring(GetCurrentProcessId()) +
+                           L" -SourceDir \"" + source.wstring() + L"\" -TargetDir \"" + target.wstring() + L"\"";
+        STARTUPINFOW si{};
+        si.cb = sizeof(si);
+        PROCESS_INFORMATION pi{};
+        if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
+                            nullptr, nullptr, &si, &pi)) {
+            DispatchToUi([this] {
+                client_update_in_progress_ = false;
+                SetStatus("客户端更新失败");
+                MessageBoxW(hwnd_, L"无法启动客户端更新程序。", L"客户端更新", MB_OK | MB_ICONWARNING | MB_SETFOREGROUND);
+            });
+            return;
+        }
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+        DispatchToUi([this] {
+            MessageBoxW(hwnd_, L"最新客户端已下载。点击“确定”后程序将退出，自动完成更新并重新启动。",
+                        L"客户端更新", MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND);
+            ShutdownAndQuit();
+        });
+    }).detach();
+}
+
 void Win32App::SetPairedDeviceIds(const std::vector<std::string>& ids) {
     DispatchToUi([this, ids] {
         paired_device_ids_ = ids;
@@ -832,9 +1022,9 @@ void Win32App::ConcealConfirmation() {
     });
 }
 
-void Win32App::ShowPasteFailure() {
+void Win32App::ShowPasteHere() {
     DispatchToUi([this] {
-        if (overlay_) overlay_->ShowPasteFailure();
+        if (overlay_) overlay_->ShowPasteHere();
     });
 }
 
@@ -958,7 +1148,7 @@ LRESULT Win32App::HandleMessage(UINT message, WPARAM w_param, LPARAM l_param) {
             ShowPairDeviceDialog();
             return 0;
         case kMenuCheckAppUpdates:
-            win_sparkle_check_update_with_ui();
+            CheckForUpdates();
             return 0;
         case kMenuAutoEnter:
             config_.auto_enter = !config_.auto_enter;
@@ -971,6 +1161,46 @@ LRESULT Win32App::HandleMessage(UINT message, WPARAM w_param, LPARAM l_param) {
         case kMenuOutputSubtitle:
             config_.default_output_profile.target = OutputTarget::kSubtitle;
             SaveInputOptions();
+            return 0;
+        case kMenuAddSwitchApp: {
+            /* Capture whatever app is in front right now (VoiceStick itself is a
+             * tray app and never foreground, so this is the user's real app). */
+            auto captured = input_injector_.CaptureApp();
+            if (!captured) {
+                MessageBoxW(hwnd_, L"没有检测到前台应用窗口。请先切换到要添加的应用，再点此菜单。",
+                            L"加入切换列表", MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND);
+                return 0;
+            }
+            const auto duplicate = std::ranges::find_if(config_.saved_apps,
+                [&](const AppConfig::SavedApp& app) { return app.path == captured->path; });
+            if (duplicate != config_.saved_apps.end()) {
+                duplicate->field_id = captured->field_id;
+            } else {
+                config_.saved_apps.push_back(*captured);
+            }
+            try {
+                config_.Save();
+                /* The coordinator keeps its own AppConfig copy; without this the
+                 * button action would keep cycling the old list. */
+                if (coordinator_) coordinator_->UpdateConfig(config_);
+                LogLine("switch app list add " + captured->path);
+                SetStatus("已加入切换列表");
+            } catch (const std::exception& error) {
+                LogLine(std::string("switch app list save failed: ") + error.what());
+                SetStatus("切换列表保存失败");
+            }
+            return 0;
+        }
+        case kMenuClearSwitchApps:
+            config_.saved_apps.clear();
+            try {
+                config_.Save();
+                if (coordinator_) coordinator_->UpdateConfig(config_);
+                SetStatus("已清空切换列表");
+            } catch (const std::exception& error) {
+                LogLine(std::string("switch app list save failed: ") + error.what());
+                SetStatus("切换列表保存失败");
+            }
             return 0;
         case kMenuSettings:
             ShowSettings();
@@ -993,7 +1223,23 @@ LRESULT Win32App::HandleMessage(UINT message, WPARAM w_param, LPARAM l_param) {
                     LogLine(std::string("Confirmation setting save failed: ") + error.what());
                     SetStatus("输入设置保存失败");
                 }
-            } else if (cmd >= kMenuForgetBase && cmd <= kMenuForgetEnd) {
+            } else if (cmd >= kMenuRemoveSwitchAppBase && cmd <= kMenuRemoveSwitchAppEnd) {
+            const std::size_t index = cmd - kMenuRemoveSwitchAppBase;
+            if (index < config_.saved_apps.size()) {
+                const auto removed = config_.saved_apps[index].path;
+                config_.saved_apps.erase(config_.saved_apps.begin() + static_cast<std::ptrdiff_t>(index));
+                try {
+                    config_.Save();
+                    if (coordinator_) coordinator_->UpdateConfig(config_);
+                    LogLine("switch app list remove " + removed);
+                    SetStatus("已从切换列表移除");
+                } catch (const std::exception& error) {
+                    LogLine(std::string("switch app list save failed: ") + error.what());
+                    SetStatus("切换列表保存失败");
+                }
+            }
+            return 0;
+        } else if (cmd >= kMenuForgetBase && cmd <= kMenuForgetEnd) {
                 std::size_t index = cmd - kMenuForgetBase;
                 if (index < paired_device_ids_.size() && coordinator_) {
                     auto device_id = paired_device_ids_[index];
@@ -1199,7 +1445,54 @@ void Win32App::RemoveTrayIcon() {
     Shell_NotifyIconW(NIM_DELETE, &data);
 }
 
+void Win32App::ToggleSavedApp(const std::string& device_id) {
+    /* Mirrors the upstream design: capture the foreground app while a gesture
+     * runs (no menu is open, so nothing steals focus), then toggle membership. */
+    auto app = input_injector_.CaptureApp();
+    if (!app) {
+        /* Report the concrete window so a failure is diagnosable instead of a
+         * generic "no app" message. */
+        HWND foreground = GetForegroundWindow();
+        wchar_t title[256]{};
+        if (foreground) GetWindowTextW(foreground, title, static_cast<int>(std::size(title)));
+        DWORD pid = 0;
+        if (foreground) GetWindowThreadProcessId(foreground, &pid);
+        LogLine("save_app: capture failed hwnd=" + std::to_string(reinterpret_cast<uintptr_t>(foreground)) +
+                " pid=" + std::to_string(pid) +
+                " own=" + std::to_string(pid == GetCurrentProcessId() ? 1 : 0) +
+                " title=" + Utf8FromWide(title));
+        SetStatus("没有检测到前台应用");
+        const std::string title_text = Utf8FromWide(title);
+        ShowNotification("切换应用列表",
+                         title_text.empty() ? std::string("没有检测到前台应用窗口。")
+                                            : "无法读取该窗口所属程序：" + title_text);
+        return;
+    }
+    auto updated = config_;
+    const bool removed = std::erase_if(updated.saved_apps,
+        [&](const AppConfig::SavedApp& item) { return item.path == app->path; }) > 0;
+    if (!removed) updated.saved_apps.push_back(*app);
+    try {
+        updated.Save();
+        config_ = std::move(updated);
+        if (coordinator_) coordinator_->UpdateConfig(config_);
+    } catch (const std::exception& error) {
+        LogLine(std::string("save_app failed: ") + error.what());
+        SetStatus("切换列表保存失败");
+        return;
+    }
+    const auto name = SwitchAppDisplayName(app->path);
+    const std::wstring message = (removed ? L"已移出：" : L"已加入：") + name;
+    SetStatus(std::string(removed ? "已移出切换列表" : "已加入切换列表"));
+    LogLine("save_app " + std::string(removed ? "remove " : "add ") + app->path);
+    ShowNotification("切换应用列表", Utf8FromWide(message));
+    if (device_id.empty()) return;
+}
+
 void Win32App::ShowTrayMenu() {
+    /* Remember the app the user was in before the menu steals the foreground,
+     * so "add current app to switch list" can still capture it. */
+    input_injector_.NoteForeground();
     HMENU menu = CreatePopupMenu();
     if (has_recoverable_input_) AppendMenuW(menu, MF_STRING, kMenuRestore, L"恢复上次输入");
     AppendMenuW(menu, MF_STRING, kMenuPairScan, L"配对设备…");
@@ -1380,8 +1673,35 @@ void Win32App::ShowTrayMenu() {
                 kMenuAutoEnter,
                 L"粘贴后按回车");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    {
+        /* Submenu so the whitelist is visible: every entry is listed with its
+         * file name and can be removed individually, plus add/clear actions. */
+        HMENU switch_menu = CreatePopupMenu();
+        AppendMenuW(switch_menu, MF_STRING, kMenuAddSwitchApp, L"把当前应用加入列表");
+        AppendMenuW(switch_menu, MF_SEPARATOR, 0, nullptr);
+        if (config_.saved_apps.empty()) {
+            AppendMenuW(switch_menu, MF_STRING | MF_DISABLED, 0, L"（列表为空）");
+        } else {
+            const std::size_t limit = std::min<std::size_t>(
+                config_.saved_apps.size(), kMenuRemoveSwitchAppEnd - kMenuRemoveSwitchAppBase + 1);
+            for (std::size_t i = 0; i < limit; ++i) {
+                const auto name = SwitchAppDisplayName(config_.saved_apps[i].path);
+                const auto label = L"删除：" + name;
+                AppendMenuW(switch_menu, MF_STRING,
+                            kMenuRemoveSwitchAppBase + static_cast<UINT>(i), label.c_str());
+            }
+            AppendMenuW(switch_menu, MF_SEPARATOR, 0, nullptr);
+            AppendMenuW(switch_menu, MF_STRING, kMenuClearSwitchApps, L"清空列表");
+        }
+        std::wstring title = L"切换应用列表";
+        if (!config_.saved_apps.empty()) {
+            title += L"（" + std::to_wstring(config_.saved_apps.size()) + L" 个）";
+        }
+        AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(switch_menu), title.c_str());
+        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    }
     AppendMenuW(menu, MF_STRING, kMenuSettings, L"设置…");
-    AppendMenuW(menu, MF_STRING, kMenuCheckAppUpdates, L"检查应用更新…");
+    AppendMenuW(menu, MF_STRING, kMenuCheckAppUpdates, L"检查更新…");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, kMenuQuit, L"退出");
     POINT point{};
@@ -1566,9 +1886,17 @@ void Win32App::UpdateAgentBridge() {
     if (!config_.agent_alerts_enabled) return;
     auto bridge = std::make_unique<AgentBridge>();
     std::string error;
-    if (bridge->Start(static_cast<uint16_t>(config_.agent_alerts_port), config_.agent_notify_agents, &error)) {
+    std::vector<std::string> target_device_ids = config_.paired_device_ids;
+    for (const auto& device : connected_devices_) {
+        if (std::find(target_device_ids.begin(), target_device_ids.end(), device.id) ==
+            target_device_ids.end()) {
+            target_device_ids.push_back(device.id);
+        }
+    }
+    if (bridge->Start(static_cast<uint16_t>(config_.agent_alerts_port), &error,
+                      config_.agent_notify_agents, target_device_ids)) {
         agent_bridge_ = std::move(bridge);
-        LogLine("Agent bridge listening on 127.0.0.1:" +
+        LogLine("Agent bridge listening on 0.0.0.0:" +
                 std::to_string(config_.agent_alerts_port));
     } else {
         LogLine("Agent bridge start failed: " + error);
@@ -1835,6 +2163,110 @@ void Win32App::ShowWifiDialog(const std::string& device_id) {
         });
     };
     dialog->Show();
+}
+
+void Win32App::StartWifiFirmwareUpdateFromManifest(const std::string& device_id,
+                                                       const FirmwareManifest& manifest) {
+    if (!coordinator_ || is_shutting_down_) return;
+    if (firmware_update_dialog_ && IsWindowVisible(firmware_update_dialog_->hwnd())) {
+        firmware_update_dialog_->Show();
+        return;
+    }
+    const auto connected = std::ranges::find(connected_devices_, device_id, &ConnectedDevice::id);
+    if (connected == connected_devices_.end()) {
+        MessageBoxW(hwnd_, L"请先连接此设备，再通过 WiFi 更新固件。", L"无法更新固件",
+                    MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND);
+        return;
+    }
+    if (!connected->supports_firmware_update) {
+        MessageBoxW(hwnd_, L"当前连接不支持固件更新。", L"无法更新固件",
+                    MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND);
+        return;
+    }
+    if (!ble_central_) return;
+    ble_central_->WifiStatus(device_id, [this, device_id, manifest](
+        bool ok, WifiStatusInfo info, std::string status_error) {
+        PostToUi([this, device_id, manifest, ok, info = std::move(info), status_error = std::move(status_error)]() mutable {
+            if (is_shutting_down_) return;
+            if (!ok) {
+                MessageBoxW(hwnd_, (L"无法查询设备 WiFi 状态：" + Utf16(status_error)).c_str(),
+                            L"通过 WiFi 更新固件", MB_OK | MB_ICONWARNING | MB_SETFOREGROUND);
+                return;
+            }
+            if (!info.connected) {
+                MessageBoxW(hwnd_, L"设备尚未连接 WiFi。\n\n请先右键设备 →「WiFi 配网…」连接 WiFi 后，再回来「检查更新…」。",
+                            L"通过 WiFi 更新固件", MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND);
+                return;
+            }
+            std::wstring message = L"将通过 WiFi 向 VS-" + Utf16(device_id) + L" 写入固件 " +
+                                   Utf16(manifest.version) + L"（" +
+                                   std::to_wstring(manifest.ota_size / 1024) + L" KiB）。\n\n"
+                                   L"设备已连接 " + Utf16(info.ssid) + L"。\n\n"
+                                   L"更新期间请保持设备供电，不要关闭 VoiceStick 或本应用。\n\n继续吗？";
+            if (MessageBoxW(hwnd_, message.c_str(), L"通过 WiFi 更新固件",
+                            MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2 | MB_SETFOREGROUND) != IDYES) {
+                return;
+            }
+            firmware_update_dialog_ = std::make_unique<FirmwareUpdateDialog>(
+                instance_, hwnd_, "正在通过 WiFi 准备更新…");
+            firmware_update_dialog_->SetTransportLabel(L"WiFi");
+            firmware_update_dialog_->on_cancel = [this] {
+                if (coordinator_) coordinator_->CancelFirmwareUpdate();
+            };
+            firmware_update_dialog_->on_open_web_flasher = [this] {
+                if (reinterpret_cast<INT_PTR>(ShellExecuteW(hwnd_, L"open", kWebFlasherUrl, nullptr, nullptr, SW_SHOWNORMAL)) <= 32) {
+                    const auto open_error = std::wstring(L"无法打开 VoiceStick 网页烧录器。\n\n") + kWebFlasherUrl;
+                    MessageBoxW(hwnd_, open_error.c_str(), L"固件更新失败", MB_ICONWARNING | MB_OK | MB_SETFOREGROUND);
+                }
+            };
+            firmware_update_dialog_->Show();
+            firmware_update_dialog_->SetCancelEnabled(false);
+            std::thread([this, device_id, manifest] {
+                std::string error;
+                FirmwareManifestClient client(FirmwareManifestClient::ManifestUrlForHardware(manifest.hardware));
+                auto image = client.DownloadOtaSync(manifest, error);
+                if (!image) {
+                    DispatchToUi([this, error] {
+                        if (firmware_update_dialog_) firmware_update_dialog_->Finish(false, error.empty() ? "下载 OTA 固件失败。" : error);
+                    });
+                    return;
+                }
+                DispatchToUi([this, device_id, manifest, image = std::move(*image)]() mutable {
+                    if (is_shutting_down_) return;
+                    std::wstring temp_path;
+                    if (!WriteTempFirmware(image, &temp_path)) {
+                        if (firmware_update_dialog_) firmware_update_dialog_->Finish(false, "无法写入临时固件文件。");
+                        return;
+                    }
+                    if (http_server_) { http_server_->Stop(); http_server_.reset(); }
+                    auto server = std::make_unique<LocalHttpServer>();
+                    std::string url;
+                    std::string start_error;
+                    const bool started = server->Start(temp_path, &url, &start_error);
+                    DeleteFileW(temp_path.c_str());
+                    if (!started) {
+                        if (firmware_update_dialog_) firmware_update_dialog_->Finish(false, start_error.empty() ? "无法启动本地 HTTP 文件服务。" : start_error);
+                        return;
+                    }
+                    http_server_ = std::move(server);
+                    coordinator_->UpdateFirmwareOverWifi(
+                        device_id, url, manifest.ota_sha256, manifest.ota_size,
+                        [this](FirmwareUpdateProgress progress) {
+                            DispatchToUi([this, progress] {
+                                if (firmware_update_dialog_) firmware_update_dialog_->UpdateProgress(progress);
+                            });
+                        },
+                        [this](bool success, std::string message) {
+                            DispatchToUi([this, success, message] {
+                                if (http_server_) { http_server_->Stop(); http_server_.reset(); }
+                                if (firmware_update_dialog_) firmware_update_dialog_->Finish(success, message);
+                                if (success) ShowNotification("VoiceStick 固件已更新", "设备正在重启并进入新固件。");
+                            });
+                        });
+                });
+            }).detach();
+        });
+    });
 }
 
 void Win32App::StartWifiFirmwareUpdate(const std::string& device_id) {

@@ -13,7 +13,7 @@ short UI sound cues.
 
 ## Current status
 
-- Firmware / app version: **0.6.44**
+- Firmware / app version: **0.6.49**
 - Primary target: **M5Stack StickS3**, 135×240 ST7789, BMI270 IMU, ES8311 audio
 - Windows client is the main tested desktop client; macOS/Linux sources are kept in the repo
 - BLE is the only air-mouse transport (the earlier WiFi/UDP mouse path was removed)
@@ -87,14 +87,13 @@ short UI sound cues.
 | Gesture | Default action |
 | --- | --- |
 | primary single | Start / stop recording (click-to-talk) |
-| primary double | Cancel current recognition / restore last input (when `primary_double` is `none`) |
+| primary double | Cancel current recognition / restore last input |
 | primary long hold | Wheel mode (tilt to scroll, release to exit) |
 | primary triple | Toggle mouse mode |
 | secondary single | Focus / cycle to the next editable input field |
 | secondary long hold | Task switch (configurable) + side-held tilt gestures |
 
-Gesture actions can be remapped in **Settings → Button Gestures…** and are stored in
-`[button_gestures]` / `[tilt_gestures]` in `config.toml`.
+All eight normal-mode cells (primary/secondary × single/double/triple/long) can be remapped in **Settings → Button Gestures…** and are stored in `[button_gestures]`; `none` really means no action. Tilt mappings live in `[tilt_gestures]`.
 
 ## Settings (Windows client)
 
@@ -137,6 +136,8 @@ python "$env:IDF_PATH\tools\idf.py" -B build-ui build
 python "$env:IDF_PATH\tools\idf.py" -B build-ui -p COMx flash
 ```
 Other boards: `-B build-voicestick-c3` / `-B build-magiclick-2p5`.
+
+> **First flash for a new M5Stack StickS3** (still on factory firmware): read [docs/flashing-new-sticks3.md](docs/flashing-new-sticks3.md) first. **Recommended: flash the merged `dist/VoiceStick-0.6.49-merged.bin` at `0x0` (one command).** The manual path needs a USB full erase then the four offsets (bootloader, partition table, ota_data_initial, app) — not just the app at `0x10000`.
 
 ### Windows client
 Exit VoiceStick first, then:

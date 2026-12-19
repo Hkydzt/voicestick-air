@@ -10,6 +10,7 @@
 #include "settings_dialog.h"
 #include "http_server.h"
 #include "subtitle_window.h"
+#include "release_update.h"
 #include "voice_stick_coordinator.h"
 #include "wifi_dialog.h"
 
@@ -48,7 +49,7 @@ public:
     void ShowPausedFinal(const std::string& text, const std::optional<std::string>& device_id) override;
     std::optional<std::string> EditedConfirmationText() const override;
     void ConcealConfirmation() override;
-    void ShowPasteFailure() override;
+    void ShowPasteHere() override;
     void ShowError(const std::string& text,
                    const std::optional<std::string>& device_id,
                    std::function<void()> on_complete) override;
@@ -85,6 +86,7 @@ private:
     void StartFirmwareUpdateFromFile(const std::string& device_id);
     void ShowWifiDialog(const std::string& device_id);
     void StartWifiFirmwareUpdate(const std::string& device_id);
+    void StartWifiFirmwareUpdateFromManifest(const std::string& device_id, const FirmwareManifest& manifest);
     void CheckDeviceFirmwareUpdates(std::string device_id);
     void CheckFirmwareReminders();
     bool RecordFirmwareReminder(const std::string& device_key, const std::string& version);
@@ -92,6 +94,10 @@ private:
                                                     const DeviceFirmwareInfo& info) const;
     void ShowFirmwareUpdatePrompt(std::string device_id, DeviceFirmwareInfo info);
     void ShowAppUpdateRequiredForFirmware(const std::string& minimum_version);
+    void CheckForUpdates();
+    /* Toggle the foreground app in/out of the switch whitelist. */
+    void ToggleSavedApp(const std::string& device_id);
+    void StartClientUpdate(const LatestReleaseInfo& release);
     void PairDevice(const std::string& device_id, std::uint64_t bluetooth_address,
                     BluetoothAddressKind address_kind, const std::string& name);
     void HandlePairingCompleted(const std::string& device_id, std::optional<DeviceInfo> info);
@@ -138,6 +144,8 @@ private:
     bool is_shutting_down_ = false;
     bool is_tray_menu_open_ = false;
     bool is_showing_firmware_prompt_ = false;
+    bool update_check_in_progress_ = false;
+    bool client_update_in_progress_ = false;
 };
 
 } // namespace voicestick

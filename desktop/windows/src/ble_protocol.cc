@@ -105,6 +105,7 @@ std::optional<DeviceInfoResult> ParseDeviceInfoResult(const cJSON* result) {
             DeviceImuCapabilities imu_caps;
             imu_caps.accel_lsb_per_g = ble_json::Unsigned<std::uint32_t>(imu, "accel_lsb_per_g").value_or(0);
             imu_caps.gyro_lsb_per_dps = ble_json::Double(imu, "gyro_lsb_per_dps").value_or(0.0);
+            imu_caps.coordinate_frame = ble_json::String(imu, "coordinate_frame");
             if (const auto* rates = ble_json::ChildArray(imu, "rates_hz")) {
                 for (const cJSON* item = rates->child; item; item = item->next) {
                     if (cJSON_IsNumber(item) && item->valuedouble > 0 &&
@@ -519,6 +520,26 @@ std::string BleProtocol::RpcAudioVolume(std::uint32_t id, int volume) {
 std::string BleProtocol::RpcAudioCue(std::uint32_t id, int kind) {
     return "{\"id\":" + std::to_string(id) +
            ",\"method\":\"audio.cue\",\"params\":{\"kind\":" + std::to_string(kind) + "}}";
+}
+
+std::string BleProtocol::RpcMouseMode(std::uint32_t id, bool on) {
+    return "{\"id\":" + std::to_string(id) +
+           ",\"method\":\"mouse.mode\",\"params\":{\"on\":" + (on ? "true" : "false") + "}}";
+}
+
+std::string BleProtocol::RpcWheelMode(std::uint32_t id, bool on) {
+    return "{\"id\":" + std::to_string(id) +
+           ",\"method\":\"wheel.mode\",\"params\":{\"on\":" + (on ? "true" : "false") + "}}";
+}
+
+std::string BleProtocol::RpcTiltMode(std::uint32_t id, bool on) {
+    return "{\"id\":" + std::to_string(id) +
+           ",\"method\":\"tilt.mode\",\"params\":{\"on\":" + (on ? "true" : "false") + "}}";
+}
+
+std::string BleProtocol::RpcAudioCaptureToggle(std::uint32_t id) {
+    return "{\"id\":" + std::to_string(id) +
+           ",\"method\":\"audio.capture_toggle\",\"params\":{}}";
 }
 
 std::string BleProtocol::RpcMouseNet(std::uint32_t id, std::string_view ip, int port) {

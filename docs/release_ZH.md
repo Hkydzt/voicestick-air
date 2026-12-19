@@ -1,5 +1,7 @@
 # VoiceStick 发布流程
 
+> **Fork 发布目标（2026-12-18）**：本 fork 的 `.github/workflows/release.yml` 已移除 macOS 构建 job 和 VoiceStick C3 固件板。workflow 只通过 `workflow_dispatch` 手动运行，不再由 tag push 自动触发；固件目标为 M5Stack StickS3、MagiClick 2P5、VoiceStick SF32。Windows 客户端为手动 GitHub Release。
+
 VoiceStick 发布由三部分组成：
 - macOS 应用：由 GitHub Actions 构建、签名、公证并上传；
 - StickS3 / C3 / Magiclick 2P5 / SF32 固件：由 Actions 构建并上传阿里云 OSS 与 GitHub Releases；

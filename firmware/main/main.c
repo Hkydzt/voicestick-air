@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/select.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
 
@@ -206,6 +207,7 @@ static float s_att_filt_ay;
 static bool s_att_filt_init;
 static bool s_tilt_reset_req;
 static bool s_side_active;          /* side button currently held (tilt on) */
+static int64_t s_button_fast_until_us;
 static bool s_mouse_mode;           /* mouse-like focus mode (toggled by primary triple-click) */
 static bool s_mouse_ui_cal_done;
 static bool s_mouse_scroll_mode;   /* side held -> tilt = wheel scroll */
@@ -237,6 +239,8 @@ static float s_am_filt_yaw, s_am_filt_pitch;
 static float s_am_pend_x, s_am_pend_y;
 static float s_att_base_ax;         /* accel at the press instant (baseline) */
 static bool s_tilt_local_active;    /* side button held -> local accel sampling for tilt */
+static bool s_tilt_long_armed;      /* set by the button long-press event; gates tilt actions */
+static bool s_tilt_enabled;         /* host opt-in: tilt runs only while task switching */
 static int64_t s_tilt_local_next_us;
 static bool s_tilt_baselining;      /* collecting still samples before tilt is enabled */
 static int s_tilt_base_n;
@@ -576,6 +580,10 @@ static void update_ble_link_speed(void)
         (void)voice_ble_request_fast_interval();
     } else if (s_imu_stream.active && s_imu_stream.rate_hz >= 100) {
         (void)voice_ble_request_game_interval();
+    } else if (s_audio_stream.capturing || esp_timer_get_time() < s_button_fast_until_us) {
+        /* A record_toggle action now goes host round-trip; keep the link fast
+         * so audio.capture_toggle is not stuck behind slow conn latency. */
+        (void)voice_ble_request_fast_interval();
     } else if (!s_handshake_window_open) {
         (void)voice_ble_request_slow_interval();
     }
@@ -682,13 +690,6 @@ static bool start_audio_capture(void)
         ESP_LOGE(TAG, "acquire recording pm lock failed: %s", esp_err_to_name(err));
         return false;
     }
-    {
-        const esp_err_t cue_err = board_speaker_play_record_start();
-        if (cue_err != ESP_OK) {
-            ESP_LOGW(TAG, "record start cue failed: %s", esp_err_to_name(cue_err));
-            (void)board_speaker_play_cue(3);
-        }
-    }
     err = audio_pipeline_start(s_audio_stream.stream_id, s_audio_stream.seq);
     if (err != ESP_OK) {
         release_recording_pm_locks();
@@ -700,6 +701,17 @@ static bool start_audio_capture(void)
     note_activity();
     if (s_audio_stream.local_display_feedback) {
         ui_status_set_recording(s_audio_stream.stream_id);
+    }
+    /* Recording is already running here, so the cue no longer delays the
+     * state transition. Its DAC setup resets the shared ES8311 ADC path, so
+     * re-open the input side afterwards before returning. */
+    const esp_err_t cue_err = board_speaker_play_record_start();
+    if (cue_err != ESP_OK) {
+        ESP_LOGW(TAG, "record start cue failed: %s", esp_err_to_name(cue_err));
+    }
+    const esp_err_t reopen_err = audio_pipeline_reopen_input();
+    if (reopen_err != ESP_OK) {
+        ESP_LOGW(TAG, "reopen audio input after cue failed: %s", esp_err_to_name(reopen_err));
     }
     return true;
 }
@@ -903,6 +915,9 @@ static void handle_rpc_device_get_info(bool has_id, double id_num)
         cJSON_AddItemToArray(imu_rates, cJSON_CreateNumber(50));
         if (s_imu->max_rate_hz >= 100) {
             cJSON_AddItemToArray(imu_rates, cJSON_CreateNumber(100));
+        }
+        if (s_imu->coordinate_frame) {
+            cJSON_AddStringToObject(imu, "coordinate_frame", s_imu->coordinate_frame);
         }
         cJSON_AddNumberToObject(imu, "accel_lsb_per_g", s_imu->accel_lsb_per_g);
         if (s_imu->has_gyro) {
@@ -1653,6 +1668,22 @@ static void handle_control_rpc(const char *json)
         (void)board_speaker_play_cue(on ? 1 : 2);
         send_rpc_result(has_id, id_num, cJSON_CreateObject());
         return;
+    } else if (strcmp(method, "tilt.mode") == 0 && has_id) {
+        /* Tilt is opt-in: the host enables it only while Alt+Tab task switching is
+         * active, so the IMU stays off the rest of the time. */
+        const cJSON *onj = cJSON_GetObjectItemCaseSensitive(params, "on");
+        const bool on = cJSON_IsTrue(onj) || (cJSON_IsNumber(onj) && onj->valueint != 0);
+        s_tilt_enabled = on;
+        if (!on) {
+            s_tilt_long_armed = false;
+            s_tilt_reset_req = true;
+            /* No tilt work outside task switching, so hide the on-screen scale
+             * and level dot rather than leaving stale marks. */
+            ui_status_set_attitude(0.0f, 0.0f);
+            ui_status_clear_tilt_scale();
+        }
+        send_rpc_result(has_id, id_num, cJSON_CreateObject());
+        return;
     } else if (strcmp(method, "wheel.mode") == 0 && has_id) {
         const cJSON *onj = cJSON_GetObjectItemCaseSensitive(params, "on");
         const bool on = cJSON_IsTrue(onj) || (cJSON_IsNumber(onj) && onj->valueint != 0);
@@ -1681,6 +1712,20 @@ static void handle_control_rpc(const char *json)
         }
         ESP_LOGI(TAG, "wheel mode RPC %s", on ? "ON" : "OFF");
         send_rpc_result(has_id, id_num, cJSON_CreateObject());
+        return;
+    } else if (strcmp(method, "audio.capture_toggle") == 0 && has_id) {
+        if (!s_audio_stream.active) {
+            send_rpc_error(has_id, id_num, "not_ready", "audio_in stream not active");
+        } else if (s_ota_updating) {
+            send_rpc_error(has_id, id_num, "busy", "ota is updating");
+        } else if (s_audio_stream.capturing) {
+            stop_audio_capture(false);
+            send_rpc_result(has_id, id_num, cJSON_CreateObject());
+        } else if (start_audio_capture()) {
+            send_rpc_result(has_id, id_num, cJSON_CreateObject());
+        } else {
+            send_rpc_error(has_id, id_num, "internal", "failed to start audio capture");
+        }
         return;
     } else if (strcmp(method, "audio.volume") == 0 && has_id) {
         const cJSON *volj = cJSON_GetObjectItemCaseSensitive(params, "volume");
@@ -1773,6 +1818,10 @@ static void handle_button_event(const app_event_t *event)
     const uint32_t bit = 1u << idx;
     if (down) {
         s_buttons_mask |= bit;
+        /* Start the fast-link boost at press-down (not only after gesture
+         * detection) so the L2CAP interval update can finish before the host
+         * answers the record_toggle RPC. */
+        s_button_fast_until_us = esp_timer_get_time() + 2000000;
     } else {
         s_buttons_mask &= ~bit;
     }
@@ -1806,6 +1855,7 @@ static void handle_button_event(const app_event_t *event)
             }
         } else if (s_tilt_local_active) {
             s_tilt_local_active = false;
+            s_tilt_long_armed = false;
             if (!s_imu_stream.active && s_imu) {
                 (void)s_imu->set_enabled(false, false, 0);
             }
@@ -2239,14 +2289,14 @@ static void handle_tilt_sample(float h, float v, int64_t now_us)
     const float mv = v < 0.0f ? -v : v;
     const float angle = tilt_angle_deg(h, v);
     const int new_dir = (mh >= mv) ? (h >= 0.0f ? 1 : 0) : (v >= 0.0f ? 2 : 3);
-    static const float kBounds[3] = {30.0f, 60.0f, 90.0f};
+    static const float kBounds[3] = {20.0f, 40.0f, 60.0f}; /* three equal steps within +/-60 degrees */
     while (stage < 3 && angle >= kBounds[stage]) {
         if (stage == 0) dir = new_dir;
         ++stage;
         tilt_emit_direction(dir);
     }
-    /* On the way back: 90->60 returns to stage 2, 60->30 to stage 1,
-     * 30->0 to neutral. 2 degrees of hysteresis on the first two boundaries. */
+    /* On the way back: 60->40 returns to stage 2, 40->20 to stage 1,
+     * 20->0 to neutral. 2 degrees of hysteresis on the first two boundaries. */
     while (stage > 0) {
         const float lower = (stage >= 2) ? kBounds[stage - 2] : 5.0f;
         const float hysteresis = (stage >= 2) ? 2.0f : 0.0f;
@@ -2311,7 +2361,7 @@ static void agent_send_ack(void)
 {
     if (s_agent_udp_sock < 0 || !s_agent_peer_valid) return;
     char json[128];
-    snprintf(json, sizeof(json), "{\"type\":\"ack\",\"id\":\"%s\"}", s_agent_id);
+    snprintf(json, sizeof(json), "{\"type\":\"ack\",\"id\":\"%s\",\"device_id\":\"%s\"}", s_agent_id, voice_ble_device_id());
     (void)sendto(s_agent_udp_sock, json, strlen(json), 0,
                  (struct sockaddr *)&s_agent_peer, sizeof(s_agent_peer));
 }
@@ -2364,6 +2414,14 @@ static bool agent_notification_blocked(void)
         audio_pipeline_is_running()) {
         return true;
     }
+    /* Do not switch scenes out from under an active input mode: wheel holds the
+     * IMU loop, side-hold drives the tilt ruler/task switcher, and mouse mode
+     * has its own screen. The device polls every 2.5 s, so deferring here
+     * delivers the notification after the mode ends. */
+    if (s_wheel_mode || s_side_active || s_tilt_local_active || s_mouse_mode ||
+        s_mouse_scroll_mode || s_imu_stream.active) {
+        return true;
+    }
     if (s_display_scene == DISPLAY_SCENE_RECORDING || s_display_scene == DISPLAY_SCENE_BUSY) {
         return true;
     }
@@ -2373,6 +2431,20 @@ static bool agent_notification_blocked(void)
         return true;
     }
     return s_agent_alert_active;
+}
+
+static void agent_send_pending_query(void)
+{
+    if (s_agent_udp_sock < 0) return;
+    struct sockaddr_in addr = {0};
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(17862);
+    addr.sin_addr.s_addr = htonl(INADDR_BROADCAST);
+    char msg[96];
+    snprintf(msg, sizeof(msg), "{\"type\":\"agent.pending\",\"device_id\":\"%s\"}", voice_ble_device_id());
+    (void)sendto(s_agent_udp_sock, msg, strlen(msg), 0,
+                 (struct sockaddr *)&addr, sizeof(addr));
+    ESP_LOGI(TAG, "agent pending query sent (wifi connected)");
 }
 
 static void agent_udp_task(void *arg)
@@ -2409,13 +2481,38 @@ static void agent_udp_task(void *arg)
         vTaskDelete(NULL);
         return;
     }
+    /* WiFi came up after sleep: ask the bridge for the head of its persisted
+     * queue immediately, instead of waiting for the 2.5 s rebroadcast tick. */
+    while (true) {
+        wifi_manager_status_t st;
+        wifi_manager_get_status(&st);
+        if (st.connected) break;
+        vTaskDelay(pdMS_TO_TICKS(500));
+    }
+    agent_send_pending_query();
+    int64_t last_pending_query_us = esp_timer_get_time();
+
     uint8_t buf[1400];
     while (true) {
+        /* Poll our paired bridge with our device_id every 2.5 s. The bridge
+         * answers only the matching device and unicasts to its address. */
+        fd_set readfds;
+        FD_ZERO(&readfds);
+        FD_SET(s_agent_udp_sock, &readfds);
+        struct timeval tv = {0, 250000};
+        if (select(s_agent_udp_sock + 1, &readfds, NULL, NULL, &tv) <= 0) {
+            if (esp_timer_get_time() - last_pending_query_us >= 2500000) {
+                agent_send_pending_query();
+                last_pending_query_us = esp_timer_get_time();
+            }
+            continue;
+        }
         struct sockaddr_in peer;
         socklen_t plen = sizeof(peer);
         int n = recvfrom(s_agent_udp_sock, buf, sizeof(buf), 0,
                          (struct sockaddr *)&peer, &plen);
         if (n <= 0) continue;
+        last_pending_query_us = esp_timer_get_time();
         if (n >= 4 && memcmp(buf, "AIVS", 4) == 0 && buf[4] == 2) {
             if (n < 8 || !s_agent_alert_active) continue;
             const int chunk = buf[5];
@@ -2440,6 +2537,12 @@ static void agent_udp_task(void *arg)
         if (!root) continue;
         const cJSON *type = cJSON_GetObjectItemCaseSensitive(root, "type");
         if (cJSON_IsString(type) && strcmp(type->valuestring, "agent") == 0) {
+            const char *device_id = cJSON_GetStringValue(
+                cJSON_GetObjectItemCaseSensitive(root, "device_id"));
+            if (device_id == NULL || strcmp(device_id, voice_ble_device_id()) != 0) {
+                cJSON_Delete(root);
+                continue;
+            }
             if (agent_notification_blocked()) {
                 ESP_LOGI(TAG, "agent notification deferred: device busy");
                 cJSON_Delete(root);
@@ -2485,39 +2588,39 @@ static void handle_button_gesture(const app_event_t *event)
     const char *gname = button_gesture_name(event->gesture);
     const bool is_primary = strcmp(s_buttons[idx].name, "primary") == 0;
     const bool is_secondary = strcmp(s_buttons[idx].name, "secondary") == 0;
-    if (s_agent_alert_active && is_primary && event->gesture == BUTTON_GESTURE_SINGLE) {
-        agent_dismiss();
+    /* The button.gesture went to the host; pre-emptively switch to a fast BLE
+     * connection event schedule so the host's record_toggle RPC is quick
+     * rather than waiting out slave latency (was ~2.4s at slow interval). */
+    s_button_fast_until_us = esp_timer_get_time() + 1500000;
+    update_ble_link_speed();
+    if (s_agent_alert_active) {
+        /* While the alert owns the screen only the primary single click may
+         * dismiss it; all other button gestures must not reach wheel/mouse/etc. */
+        if (is_primary && event->gesture == BUTTON_GESTURE_SINGLE) agent_dismiss();
         return;
     }
 
-    /* Double-click the PRIMARY button to toggle the mouse-like focus mode.
-     * This is reserved (not user-configurable). */
-    if (event->gesture == BUTTON_GESTURE_TRIPLE && is_primary) {
-        s_mouse_mode = !s_mouse_mode;
-        if (s_mouse_mode) {
-            (void)voice_ble_request_game_interval();   /* 15 ms, latency 0 for mouse */
-        } else {
-            (void)voice_ble_request_slow_interval();    /* back to power-saving */
-        }
-        (void)voice_ble_send_event(s_mouse_mode ? "mouse.mode.on" : "mouse.mode.off",
-                                    now_timestamp_ms(), "{}");
-        ESP_LOGI(TAG, "mouse mode %s", s_mouse_mode ? "ON" : "OFF");
-        s_mouse_ui_cal_done = false;
-        s_mouse_last_active_us = esp_timer_get_time();
-        s_mouse_scroll_mode = false;
-        s_wheel_mode = false;
-        s_am_fast_cal = false;
-        s_am_wheel_accum = 0.0f;
-        ui_status_set_mouse_mode(s_mouse_mode);
-        ui_status_set_mouse_calibrating(s_mouse_mode);
-        (void)board_speaker_play_cue(s_mouse_mode ? 1 : 2);
-        note_activity();
-        return;
-    }
-
-    /* In mouse (focus-navigation) mode, remap buttons and suppress the normal
-     * recording/gesture behaviour. */
+    /* In mouse (focus-navigation) mode the buttons are a fixed system table.
+     * The only way out is primary triple; it stays firmware-owned because the
+     * mouse screen owns that context (the client sees no button.gesture in it). */
     if (s_mouse_mode) {
+        if (event->gesture == BUTTON_GESTURE_TRIPLE && is_primary) {
+            s_mouse_mode = false;
+            (void)voice_ble_request_slow_interval();
+            (void)voice_ble_send_event("mouse.mode.off", now_timestamp_ms(), "{}");
+            ESP_LOGI(TAG, "mouse mode OFF (triple)");
+            s_mouse_ui_cal_done = false;
+            s_mouse_last_active_us = esp_timer_get_time();
+            s_mouse_scroll_mode = false;
+            s_wheel_mode = false;
+            s_am_fast_cal = false;
+            s_am_wheel_accum = 0.0f;
+            ui_status_set_mouse_mode(false);
+            ui_status_set_mouse_calibrating(false);
+            (void)board_speaker_play_cue(2);
+            note_activity();
+            return;
+        }
         if (event->gesture == BUTTON_GESTURE_SINGLE && is_primary) {
             (void)voice_ble_send_event("mouse.confirm", now_timestamp_ms(), "{}");
         } else if (event->gesture == BUTTON_GESTURE_DOUBLE && is_primary) {
@@ -2545,49 +2648,30 @@ static void handle_button_gesture(const app_event_t *event)
         return;
     }
 
-    /* Normal mode: HOLD primary to enter wheel mode; release exits. Primary
-     * double-click is passed through to the host (cancel / restore last input). */
-    if (!s_mouse_mode && is_primary && event->gesture == BUTTON_GESTURE_LONG_START) {
-        if (!s_wheel_mode) {
-            s_wheel_mode = true;
-            s_wheel_next_us = 0;
-            s_am_wheel_accum = 0.0f;
-            s_am_pend_x = 0.0f;
-            s_am_pend_y = 0.0f;
-            am_reset();
-            s_am_fast_cal = true;
-            s_wheel_calibrated_logged = false;
-            s_wheel_tilt_zero_valid = false;
-            (void)s_imu->set_enabled(true, true, 100);
-            (void)board_speaker_play_cue(1);
-            ui_status_set_wheel_mode(true);
-            ui_status_set_wheel_tilt(0.0f);
-            ui_status_set_wheel_calibrating(true);
-            ESP_LOGI(TAG, "wheel mode ON (hold)");
-        }
-        note_activity();
-        return;
-    }
-    if (!s_mouse_mode && is_primary && event->gesture == BUTTON_GESTURE_LONG_UP) {
-        if (s_wheel_mode) {
-            s_wheel_mode = false;
-            s_am_fast_cal = false;
-            if (!s_imu_stream.active) (void)s_imu->set_enabled(false, false, 0);
-            (void)board_speaker_play_cue(2);
-            ui_status_set_wheel_calibrating(false);
-            ui_status_set_wheel_tilt(0.0f);
-            ui_status_set_wheel_mode(false);
-            ESP_LOGI(TAG, "wheel mode OFF (release)");
-        }
-        note_activity();
-        return;
-    }
-    if (s_wheel_mode) {
-        /* While wheel mode is held, ignore unrelated gestures. */
+    /* Wheel mode is entered/exited by the client ButtonRouter via wheel.mode
+     * RPC. While it is on, ignore unrelated gestures but let the long_up that
+     * ends the hold reach the host. */
+    if (s_wheel_mode && !(is_primary && event->gesture == BUTTON_GESTURE_LONG_UP)) {
         note_activity();
         return;
     }
 
+    /* The button's own long-press event arms tilt actions; sampling itself starts
+     * on press so the baseline is taken at that instant. */
+    if (is_secondary) {
+        if (event->gesture == BUTTON_GESTURE_LONG_START) {
+            s_tilt_long_armed = true;
+            s_tilt_reset_req = true;
+        } else if (event->gesture == BUTTON_GESTURE_LONG_UP ||
+                   event->gesture == BUTTON_GESTURE_SINGLE ||
+                   event->gesture == BUTTON_GESTURE_DOUBLE) {
+            s_tilt_long_armed = false;
+        }
+    }
+
+    /* Normal context: the firmware only reports the raw button.gesture.
+     * The client ButtonRouter is the single owner for normal actions
+     * (record_toggle, mouse mode, wheel mode, task switch, etc.). */
     cJSON *obj = cJSON_CreateObject();
     if (obj) {
         cJSON_AddStringToObject(obj, "button", s_buttons[idx].name);
@@ -2601,28 +2685,7 @@ static void handle_button_gesture(const app_event_t *event)
     }
     ESP_LOGI(TAG, "button gesture %s %s", s_buttons[idx].name, gname);
     note_activity();
-
-    const bool is_trigger = s_audio_stream.active && !s_ota_updating &&
-                            s_audio_stream.trigger_button_idx == (int)idx;
-    if (!is_trigger) {
-        return;
-    }
-    switch (event->gesture) {
-    case BUTTON_GESTURE_SINGLE:
-        /* Primary button only toggles recording on a single click: tap to start,
-         * tap again to stop. */
-        if (s_audio_stream.capturing) {
-            stop_audio_capture(false);
-        } else {
-            (void)start_audio_capture();
-        }
-        break;
-    default:
-        /* Long-press no longer drives the microphone (push-to-talk removed). */
-        break;
-    }
 }
-
 static void ble_connection_cb(bool connected)
 {
     if (!connected) {
@@ -2681,8 +2744,14 @@ static void ble_ota_cb(voice_ble_ota_event_t event, uint32_t written, uint32_t s
 static void process_conditional_tilt(float gx, float gy, int64_t now)
 {
     const int side_gpio = side_button_gpio();
-    const bool tilt_on = (!s_mouse_mode && !s_audio_stream.capturing && side_gpio >= 0 &&
-                          gpio_get_level((gpio_num_t)side_gpio) == 0);
+    /* Sampling runs as soon as the button is down (the baseline is captured then),
+     * but tilt actions only fire after the button's own long-press event. A quick
+     * tap therefore never produces a tilt action. */
+    const bool tilt_down = (s_tilt_enabled && !s_mouse_mode && !s_audio_stream.capturing &&
+                            side_gpio >= 0 &&
+                            gpio_get_level((gpio_num_t)side_gpio) == 0);
+    if (!tilt_down) s_tilt_long_armed = false;
+    const bool tilt_on = tilt_down;
     if (tilt_on) {
         if (!s_side_active) {
             s_side_active = true;
@@ -2704,7 +2773,7 @@ static void process_conditional_tilt(float gx, float gy, int64_t now)
         const bool tilt_horiz = fabsf(dh) >= fabsf(dv);
         const float tilt_deg = tilt_horiz ? (dh >= 0.0f ? tilt_mag_deg : -tilt_mag_deg) : 0.0f;
         ui_status_set_tilt_scale(tilt_deg);
-        handle_tilt_sample(dh, dv, now);
+        if (s_tilt_long_armed) handle_tilt_sample(dh, dv, now);
     } else {
         if (s_side_active) {
             s_side_active = false;
