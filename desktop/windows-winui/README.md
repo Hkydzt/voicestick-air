@@ -21,7 +21,7 @@ powershell -ExecutionPolicy Bypass -File tools\build_settings_winui.ps1
 ## 剩余功能
 
 - 按键手势：ContentDialog 编辑副键单击/双击/长按 + 姿态控制开关与四方向动作（与旧 Win32 对话框一致）
-- 扫描本机 Agent：按运行进程路径识别 Claude Desktop / Claude Code / DeepSeek Harness，逐个确认加入 agent_notify_agents
+- 扫描本机 Agent 支持 Claude Desktop、Claude Code、DeepSeek Harness、UMACode 和 ChatGPT（含 Codex）。逐个确认加入 agent_notify_agents，详见[自动提醒说明](../../docs/agent-reminder-http.md)。
 - 领取试用 API Key：POST /voicestick/api-key/apply（从 voicestick_cloud_url 推导），成功时回填并隐藏按钮，返回 url 时用默认浏览器打开
 
 至此旧 Win32 设置对话框的功能已全部在 WinUI 3 设置窗口实现；旧窗口仅作为找不到 winui-settings 目录时的 fallback。

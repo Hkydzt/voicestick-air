@@ -42,7 +42,7 @@ jobs:
           cmake -G Ninja -S desktop\windows -B build-win -DCMAKE_BUILD_TYPE=RelWithDebInfo || exit /b 1
           cmake --build build-win --target VoiceStickApp || exit /b 1
           cmake -G Ninja -S desktop\windows -B build-tests -DCMAKE_BUILD_TYPE=Debug "-DFETCHCONTENT_SOURCE_DIR_WINSPARKLE=%CD%\build-win\_deps\winsparkle-src" "-DFETCHCONTENT_SOURCE_DIR_OPUS=%CD%\build-win\_deps\opus-src" || exit /b 1
-          cmake --build build-tests --target voicestick_windows_tests || exit /b 1
+          cmake --build build-tests --target voicestick_windows_tests agent_sessions_tests || exit /b 1
           ctest --test-dir build-tests --output-on-failure || exit /b 1
       - uses: actions/upload-artifact@v4
         if: ${{ !inputs.package }}
@@ -52,6 +52,7 @@ jobs:
             build-win/VoiceStick.exe
             build-win/WinSparkle.dll
             build-win/Opus-License.txt
+            build-win/Zstd-License.txt
           if-no-files-found: error
       - name: Verify signed payload and build MSI
         if: inputs.package
@@ -77,7 +78,7 @@ jobs:
           $extract = "$env:RUNNER_TEMP\installed"
           $process = Start-Process msiexec.exe -ArgumentList @('/a', "`"$msi`"", '/qn', "TARGETDIR=`"$extract`"") -Wait -PassThru
           if ($process.ExitCode) { exit $process.ExitCode }
-          foreach ($file in 'VoiceStick.exe','WinSparkle.dll','Opus-License.txt') {
+          foreach ($file in 'VoiceStick.exe','WinSparkle.dll','Opus-License.txt','Zstd-License.txt') {
             $installed = @(Get-ChildItem $extract -Recurse -Filter $file)
             if ($installed.Count -ne 1 -or (Get-FileHash $installed[0].FullName).Hash -ne (Get-FileHash "signed/$file").Hash) { throw "$file payload mismatch" }
           }

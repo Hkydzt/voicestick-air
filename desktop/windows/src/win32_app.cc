@@ -1566,7 +1566,7 @@ void Win32App::UpdateAgentBridge() {
     if (!config_.agent_alerts_enabled) return;
     auto bridge = std::make_unique<AgentBridge>();
     std::string error;
-    if (bridge->Start(static_cast<uint16_t>(config_.agent_alerts_port), &error)) {
+    if (bridge->Start(static_cast<uint16_t>(config_.agent_alerts_port), config_.agent_notify_agents, &error)) {
         agent_bridge_ = std::move(bridge);
         LogLine("Agent bridge listening on 127.0.0.1:" +
                 std::to_string(config_.agent_alerts_port));

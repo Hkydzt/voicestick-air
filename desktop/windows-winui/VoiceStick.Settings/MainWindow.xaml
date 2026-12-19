@@ -280,11 +280,11 @@
 
                     <StackPanel x:Name="AgentPage" Spacing="16" Visibility="Collapsed">
                         <TextBlock Text="Agent 提醒" FontSize="28" FontWeight="SemiBold" />
-                        <TextBlock Style="{StaticResource Hint}" Text="本机 Agent 完成任务时，通过本地 HTTP 接口向设备发送提醒。" />
+                        <TextBlock Style="{StaticResource Hint}" Text="扫描并添加 UMACode 或 ChatGPT（含 Codex）后，可自动提醒本机任务完成。其他 Agent 可通过本地 HTTP 接口发送提醒。" />
                         <Border Style="{StaticResource SettingsCard}">
                             <StackPanel Spacing="12">
                                 <TextBlock Style="{StaticResource CardHeading}" Text="本地 HTTP 提醒" />
-                                <ToggleSwitch x:Name="AgentAlertsToggle" Header="启用本地 HTTP 提醒" OnContent="已启用" OffContent="已关闭" />
+                                <ToggleSwitch x:Name="AgentAlertsToggle" Header="启用 Agent 提醒" OnContent="已启用" OffContent="已关闭" />
                                 <Grid ColumnSpacing="16">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="200" />

@@ -804,7 +804,7 @@ void SettingsDialog::BuildControls() {
 
     section = begin_section(L"Agent 提醒");
     remember_label(CreateLabel(hwnd_, L"Agent 提醒：", Dp(10), y + Dp(3), label_w, Dp(20), instance_));
-    agent_alerts_check_ = remember(CreateButton(hwnd_, L"启用本地 HTTP 提醒", ctrl_x, y,
+    agent_alerts_check_ = remember(CreateButton(hwnd_, L"启用 Agent 提醒", ctrl_x, y,
                                                 Dp(180), Dp(22), kIdAgentAlertsCheck,
                                                 instance_, BS_AUTOCHECKBOX));
     agent_alerts_port_edit_ = remember(CreateEdit(hwnd_, ctrl_x + Dp(190), y,
@@ -995,7 +995,7 @@ void SettingsDialog::SaveSettings() {
 void SettingsDialog::ScanLocalAgents() {
     const auto agents = DetectLocalAgents();
     if (agents.empty()) {
-        MessageBoxW(hwnd_, L"未在本机发现 Claude Desktop、Claude Code 或 DeepSeek Harness。",
+        MessageBoxW(hwnd_, L"未在本机发现 Claude Desktop、Claude Code、DeepSeek Harness、UMACode 或 ChatGPT（含 Codex）。",
                     L"扫描 Agent", MB_OK | MB_ICONINFORMATION);
         return;
     }
@@ -1006,7 +1006,7 @@ void SettingsDialog::ScanLocalAgents() {
             continue;
         }
         std::wstring message = L"发现 " + agent.name + L"\n\n" + agent.path +
-                               L"\n\n是否为它添加完成通知？";
+                               L"\n\n是否为它添加完成通知？\nUMACode 和 ChatGPT（含 Codex）会在本机读取新增会话事件，仅发送应用名和完成提示。";
         if (MessageBoxW(hwnd_, message.c_str(), L"扫描 Agent",
                         MB_YESNO | MB_ICONQUESTION) == IDYES) {
             config_.agent_notify_agents.push_back(agent.id);

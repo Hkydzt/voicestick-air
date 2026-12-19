@@ -46,6 +46,9 @@
         <Component Id="VoiceStickExe" Guid="*" Bitness="always64">
           <File Id="VoiceStickExeFile" Source="$(var.BuildDir)\VoiceStick.exe" KeyPath="yes" />
         </Component>
+        <Component Id="ZstdLicense" Guid="*" Bitness="always64">
+          <File Id="ZstdLicenseFile" Source="$(var.BuildDir)\Zstd-License.txt" KeyPath="yes" />
+        </Component>
         <Component Id="OpusLicense" Guid="*" Bitness="always64">
           <File Id="OpusLicenseFile" Source="$(var.BuildDir)\Opus-License.txt" KeyPath="yes" />
         </Component>
@@ -88,6 +91,7 @@
       <ComponentRef Id="VoiceStickExe" />
       <ComponentRef Id="WinSparkleDll" />
       <ComponentRef Id="OpusLicense" />
+      <ComponentRef Id="ZstdLicense" />
       <ComponentRef Id="StartMenuShortcut" />
       <ComponentRef Id="DesktopShortcut" />
     </Feature>

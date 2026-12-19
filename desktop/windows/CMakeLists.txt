@@ -43,7 +43,21 @@ set_target_properties(winsparkle_lib PROPERTIES
 
 configure_file(src/version.h.in ${CMAKE_CURRENT_BINARY_DIR}/version.h)
 
+FetchContent_Declare(zstd
+    URL https://github.com/facebook/zstd/releases/download/v1.5.7/zstd-1.5.7.tar.gz
+    URL_HASH SHA256=eb33e51f49a15e023950cd7825ca74a4a2b43db8354825ac24fc1b7ee09e6fa3
+    SOURCE_SUBDIR build/cmake
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+)
+set(ZSTD_BUILD_PROGRAMS OFF CACHE BOOL "" FORCE)
+set(ZSTD_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(ZSTD_BUILD_SHARED OFF CACHE BOOL "" FORCE)
+set(ZSTD_USE_STATIC_RUNTIME ON CACHE BOOL "" FORCE)
+FetchContent_MakeAvailable(zstd)
+configure_file("${zstd_SOURCE_DIR}/LICENSE" "${CMAKE_CURRENT_BINARY_DIR}/Zstd-License.txt" COPYONLY)
+
 add_library(voicestick_core
+    src/agent_sessions.cc
     src/app_config.cc
     src/asr_protocol.cc
     src/ble_protocol.cc
@@ -66,7 +80,7 @@ target_include_directories(voicestick_core
 )
 target_compile_definitions(voicestick_core PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN)
 target_link_libraries(voicestick_core PUBLIC winhttp ws2_32 iphlpapi winmm)
-target_link_libraries(voicestick_core PUBLIC bcrypt PRIVATE Opus::opus crypt32)
+target_link_libraries(voicestick_core PUBLIC bcrypt PRIVATE libzstd_static Opus::opus crypt32)
 
 add_executable(VoiceStickApp WIN32
     src/main.cc
@@ -131,3 +145,8 @@ target_compile_options(voicestick_windows_tests PRIVATE /UNDEBUG)
 
 enable_testing()
 add_test(NAME voicestick_windows_tests COMMAND voicestick_windows_tests)
+
+add_executable(agent_sessions_tests tests/agent_sessions_tests.cc)
+target_link_libraries(agent_sessions_tests PRIVATE voicestick_core libzstd_static)
+target_compile_options(agent_sessions_tests PRIVATE /UNDEBUG)
+add_test(NAME agent_sessions_tests COMMAND agent_sessions_tests)

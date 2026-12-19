@@ -1,4 +1,6 @@
 #include "agent_bridge.h"
+#include "agent_sessions.h"
+#include <cstdlib>
 
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -99,6 +101,16 @@ bool ActivateWindowForExecutable(const wchar_t* exe_suffix) {
 }
 
 void OpenTarget(const std::string& kind, const std::string& url) {
+    if (kind == "umacode" || kind == "chatgpt") {
+        const bool uma = kind == "umacode";
+        if (uma ? ActivateWindowForExecutable(L"\\UMACode.exe") :
+                  (ActivateWindowForExecutable(L"\\ChatGPT.exe") ||
+                   ActivateWindowForExecutable(L"\\Codex.exe"))) return;
+        const auto target = uma ? L"shell:AppsFolder\\studio.uma.desktop" :
+                                  L"shell:AppsFolder\\OpenAI.Codex_2p2nqsd0c76g0!App";
+        ShellExecuteW(nullptr, L"open", target, nullptr, nullptr, SW_SHOWNORMAL);
+        return;
+    }
     if (kind == "claude_desktop") {
         if (ActivateWindowForExecutable(L"claude.exe")) return;
         ShellExecuteW(nullptr, L"open", L"claude://", nullptr, nullptr, SW_SHOWNORMAL);
@@ -128,7 +140,7 @@ class AgentBridge::Impl {
 public:
     ~Impl() { Stop(); }
 
-    bool Start(uint16_t http_port, std::string* error) {
+    bool Start(uint16_t http_port, const std::vector<std::string>& enabled, std::string* error) {
         WSADATA data{};
         if (WSAStartup(MAKEWORD(2, 2), &data) != 0) {
             if (error) *error = "WSAStartup failed";
@@ -167,6 +179,27 @@ public:
             return false;
         }
         running_ = true;
+        const auto* home = _wgetenv(L"USERPROFILE");
+        if (home && (std::find(enabled.begin(), enabled.end(), "umacode") != enabled.end() ||
+                     std::find(enabled.begin(), enabled.end(), "chatgpt") != enabled.end())) {
+            session_thread_ = std::thread([this, sessions = AgentSessions(home, enabled)]() mutable {
+                unsigned sequence = 0;
+                while (running_) {
+                    for (const auto& id : sessions.Poll()) {
+                        Item item;
+                        item.id = id + "-" + std::to_string(GetTickCount64()) + "-" + std::to_string(++sequence);
+                        item.agent = id == "umacode" ? "UMACode" : "ChatGPT";
+                        item.title = "任务完成";
+                        item.message = item.agent + " 已完成任务";
+                        item.open_kind = id;
+                        std::lock_guard lock(mutex_);
+                        queue_.push_back(std::move(item));
+                    }
+                    for (int i = 0; running_ && i < 20; ++i)
+                        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                }
+            });
+        }
         http_thread_ = std::thread([this] { HttpLoop(); });
         udp_thread_ = std::thread([this] { UdpLoop(); });
         return true;
@@ -184,6 +217,7 @@ public:
             closesocket(udp_socket_);
             udp_socket_ = INVALID_SOCKET;
         }
+        if (session_thread_.joinable()) session_thread_.join();
         if (http_thread_.joinable()) http_thread_.join();
         if (udp_thread_.joinable()) udp_thread_.join();
         WSACleanup();
@@ -348,6 +382,7 @@ private:
     SOCKET http_socket_ = INVALID_SOCKET;
     SOCKET udp_socket_ = INVALID_SOCKET;
     std::thread http_thread_;
+    std::thread session_thread_;
     std::thread udp_thread_;
     std::mutex mutex_;
     std::vector<Item> queue_;
@@ -355,8 +390,8 @@ private:
 
 AgentBridge::AgentBridge() : impl_(std::make_unique<Impl>()) {}
 AgentBridge::~AgentBridge() = default;
-bool AgentBridge::Start(uint16_t http_port, std::string* error) {
-    running_ = impl_->Start(http_port, error);
+bool AgentBridge::Start(uint16_t http_port, const std::vector<std::string>& enabled, std::string* error) {
+    running_ = impl_->Start(http_port, enabled, error);
     return running_;
 }
 void AgentBridge::Stop() {

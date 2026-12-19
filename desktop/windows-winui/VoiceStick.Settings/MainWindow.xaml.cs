@@ -253,7 +253,7 @@ public sealed partial class MainWindow : Window
         var agents = LocalAgentDetector.Detect();
         if (agents.Count == 0)
         {
-            await ShowMessage("扫描 Agent", "未在本机发现 Claude Desktop、Claude Code 或 DeepSeek Harness。");
+            await ShowMessage("扫描 Agent", "未在本机发现 Claude Desktop、Claude Code、DeepSeek Harness、UMACode 或 ChatGPT（含 Codex）。");
             return;
         }
         var added = 0;
@@ -263,7 +263,7 @@ public sealed partial class MainWindow : Window
             var dialog = new ContentDialog
             {
                 Title = "扫描 Agent",
-                Content = "发现 " + agent.Name + "\n\n" + agent.Path + "\n\n是否为它添加完成通知？",
+                Content = "发现 " + agent.Name + "\n\n" + agent.Path + "\n\n是否为它添加完成通知？\nUMACode 和 ChatGPT（含 Codex）会在本机读取新增会话事件，仅发送应用名和完成提示。",
                 PrimaryButtonText = "添加",
                 CloseButtonText = "不添加",
                 DefaultButton = ContentDialogButton.Primary,
