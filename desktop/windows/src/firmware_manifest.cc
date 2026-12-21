@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cstdlib>
 #include <cctype>
 #include <cstdint>
 #include <string>
@@ -213,6 +214,13 @@ FirmwareManifestClient::FirmwareManifestClient(std::string_view manifest_url)
 std::string_view FirmwareManifestClient::ManifestUrlForHardware(std::string_view hardware) {
     const auto normalized = NormalizedHardwareName(hardware);
     if (normalized == "sticks3") {
+        /* Diagnostic override: lets a developer point the StickS3 feed at a
+         * local manifest to reproduce OTA failures without publishing. */
+        if (const char* override_url = std::getenv("VOICESTICK_MANIFEST_URL");
+            override_url && override_url[0] != '\0') {
+            static const std::string override_value(override_url);
+            return override_value;
+        }
         /* Fork releases publish manifest.json as a release asset; "latest" always
          * points at the newest published VoiceStick release. */
         return "https://github.com/Hkydzt/voicestick-air/releases/latest/download/manifest.json";

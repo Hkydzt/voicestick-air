@@ -578,6 +578,12 @@ static void update_ble_link_speed(void)
     }
     if (s_ota_updating || voice_ble_ota_is_active()) {
         (void)voice_ble_request_fast_interval();
+    } else if (s_wifi_ota_active) {
+        /* WiFi OTA downloads over the radio itself. Requesting a 15 ms BLE
+         * interval here starves the WiFi station (Coexist: "would only keep
+         * waked when available") and the TCP connect never completes, so keep
+         * BLE on the slow interval and let WiFi own the airtime. */
+        (void)voice_ble_request_slow_interval();
     } else if (s_imu_stream.active && s_imu_stream.rate_hz >= 100) {
         (void)voice_ble_request_game_interval();
     } else if (s_audio_stream.capturing || esp_timer_get_time() < s_button_fast_until_us) {
@@ -1516,20 +1522,35 @@ static void handle_rpc_wifi_ota_start(bool has_id, double id_num, const cJSON *p
         return;
     }
     if (!wait_wifi_connected(15000)) {
+        ESP_LOGW(TAG, "wifi ota rpc: wifi not connected after 15s");
         send_rpc_error(has_id, id_num, "wifi_unavailable", "wifi connecting");
         return;
+    }
+    {
+        wifi_manager_status_t st;
+        wifi_manager_get_status(&st);
+        ESP_LOGI(TAG, "wifi ota rpc: wifi connected=%d ssid=%s ip=%s rssi=%d",
+                 (int)st.connected, st.ssid, st.ip, (int)st.rssi);
     }
     if (s_ota_updating || voice_ble_ota_is_active() || wifi_ota_is_active()) {
         send_rpc_error(has_id, id_num, "busy", "ota already active");
         return;
     }
 
+    ESP_LOGI(TAG, "wifi ota rpc: size=%u free_int=%u largest_int=%u largest_spiram=%u",
+             (unsigned)size,
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
     /* Free the two agent task stacks before creating the 8 KB OTA task. */
     agent_tasks_stop_for_ota();
+    ESP_LOGI(TAG, "wifi ota rpc: agent tasks stopped");
     s_wifi_ota_active = true;
     set_wifi_low_latency(true);  /* full-speed radio for the download */
+    ESP_LOGI(TAG, "wifi ota rpc: low latency on, starting download");
     esp_err_t err = wifi_ota_start(url, sha, (uint32_t)size, wifi_ota_progress_cb,
                                    wifi_ota_done_cb, wifi_ota_error_cb);
+    ESP_LOGI(TAG, "wifi ota rpc: wifi_ota_start -> %s", esp_err_to_name(err));
     if (err != ESP_OK) {
         s_wifi_ota_active = false;
         set_wifi_low_latency(false);
