@@ -821,7 +821,7 @@ void OverlayWindow::OnTimer(UINT_PTR timer_id) {
             auto now = GetTickCount64();
             double dt = std::min(0.05, (now - wave_tick_) / 1000.0);
             wave_tick_ = now;
-            if (countdown_morph_ < 1.0) countdown_morph_ = std::min(1.0, countdown_morph_ + dt / 0.22);
+            if (countdown_morph_ < 1.0) countdown_morph_ = std::min(1.0, countdown_morph_ + dt / 0.10);
             if (level_ > 0.001) wave_phase_ += dt * (2.6 + level_ * 4.4);
         }
         if (alpha_animating_) {
@@ -1263,18 +1263,54 @@ void OverlayWindow::PaintWave(Gdiplus::Graphics& graphics, int width, int height
         return;
     }
     if (mode_ == Mode::kCountdown) {
-        const float stroke = DpF(1) * 2.4f;
-        Gdiplus::Pen track(Gdiplus::Color(36, 36, 138, 242), stroke);
-        track.SetStartCap(Gdiplus::LineCapRound);
-        track.SetEndCap(Gdiplus::LineCapRound);
-        graphics.DrawLine(&track, left_x, mid_y, right_x, mid_y);
-        const ULONGLONG elapsed_ms = countdown_started_at_ms_ == 0 ? 0 : GetTickCount64() - countdown_started_at_ms_;
-        const float remaining = countdown_duration_ms_ > 0 ? std::clamp(1.0f - static_cast<float>(elapsed_ms) / static_cast<float>(countdown_duration_ms_), 0.0f, 1.0f) : 0.0f;
-        if (remaining > 0.0f) {
-            Gdiplus::Pen fill(Gdiplus::Color(230, 36, 138, 242), stroke);
-            fill.SetStartCap(Gdiplus::LineCapRound);
-            fill.SetEndCap(Gdiplus::LineCapRound);
-            graphics.DrawLine(&fill, left_x, mid_y, left_x + span * remaining, mid_y);
+        const double morph = std::clamp(countdown_morph_, 0.0, 1.0);
+        const float stroke = DpF(1) * static_cast<float>(2.2 + 0.3 * morph);
+        const double track_alpha = 0.08 + 0.08 * morph;
+        const double fill_alpha = 0.62 + 0.18 * morph;
+
+        if (track_alpha > 0.005) {
+            Gdiplus::Pen track_pen(
+                Gdiplus::Color(static_cast<BYTE>(std::lround(track_alpha * 255.0)), 36, 138, 242),
+                stroke);
+            track_pen.SetStartCap(Gdiplus::LineCapRound);
+            track_pen.SetEndCap(Gdiplus::LineCapRound);
+            graphics.DrawLine(&track_pen, left_x, mid_y, right_x, mid_y);
+        }
+
+        const ULONGLONG elapsed_ms = countdown_started_at_ms_ == 0
+            ? 0
+            : GetTickCount64() - countdown_started_at_ms_;
+        const float duration_ms = static_cast<float>(countdown_duration_ms_);
+        const float hold_ms = std::min(80.0f, duration_ms * 0.12f);
+        const float sweep_ms = std::max(50.0f, duration_ms - hold_ms);
+        const float sweep_elapsed_ms = std::max(0.0f, static_cast<float>(elapsed_ms) - hold_ms);
+        const float remaining = countdown_duration_ms_ > 0
+            ? std::clamp(1.0f - sweep_elapsed_ms / sweep_ms, 0.0f, 1.0f)
+            : 0.0f;
+        const float active_span = span * remaining;
+        if (active_span > 0.5f) {
+            const double residual_amp = level_ * 1.65 * (1.0 - 0.68 * dock) * (1.0 - morph) * 10.5;
+            Gdiplus::Pen fill_pen(
+                Gdiplus::Color(static_cast<BYTE>(std::lround(fill_alpha * 255.0)), 36, 138, 242),
+                stroke);
+            fill_pen.SetStartCap(Gdiplus::LineCapRound);
+            fill_pen.SetEndCap(Gdiplus::LineCapRound);
+            fill_pen.SetLineJoin(Gdiplus::LineJoinRound);
+            if (residual_amp <= 0.15) {
+                graphics.DrawLine(&fill_pen, left_x, mid_y, left_x + active_span, mid_y);
+            } else {
+                Gdiplus::PointF points[121];
+                const float inv_dp = 1.0f / std::max(0.5f, DpF(1));
+                for (int i = 0; i <= 120; ++i) {
+                    const double t = i / 120.0;
+                    const double env = std::sin(t * 3.14159265);
+                    const float px = left_x + active_span * static_cast<float>(t);
+                    const double local_dp = (px - left_x) * inv_dp + 10.0;
+                    const double y = std::sin(local_dp * 0.055 - wave_phase_) * residual_amp * env * env;
+                    points[i] = {px, mid_y + DpF(1) * static_cast<float>(y)};
+                }
+                graphics.DrawLines(&fill_pen, points, 121);
+            }
         }
         return;
     }
