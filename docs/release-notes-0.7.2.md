@@ -19,4 +19,5 @@ Windows 客户端 + M5Stack StickS3 固件发布（版本号统一为 0.7.2）�
 - Alt+Tab 后台任务切换改用手势菜单同款陀螺仪积分转角检测。
 - 蓝牙飞鼠：移植游戏网页 shared/air-mouse.js 算法（OneEuro、1.1dps 死区、34/25 px/deg、精度/甩动曲线）与 SixAxisTracker gEst（Mahony 四元数）；首帧快速校准（免 0.5s 静止等待）。
 - 合并 PR #1：UMACode / ChatGPT（Codex）任务完成自动提醒。
+- 新增「更新源」设置（update_source）：可选更新仓库（owner/repo，如 Hkydzt/voicestick-air 或 官方 78/voicestick）或自定义 manifest 地址。
 - 客户端与固件版本号统一为 0.7.2。
