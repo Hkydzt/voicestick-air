@@ -292,6 +292,8 @@ OverlayWindow::~OverlayWindow() {
 
 void OverlayWindow::ShowListening(std::string output_mode) {
     wave_phase_ = target_level_ = level_ = 0;
+    dock_progress_ = target_dock_progress_ = 0;
+    countdown_morph_ = 0;
     wave_tick_ = GetTickCount64();
     Show(Mode::kListening, "", output_mode);
 }
@@ -312,6 +314,12 @@ void OverlayWindow::ShowFinalCountdown(const std::string& text, int duration_ms,
                                        std::function<void()> on_complete) {
     countdown_duration_ms_ = duration_ms;
     countdown_started_at_ms_ = GetTickCount64();
+    const bool from_listening = mode_ == Mode::kListening;
+    target_dock_progress_ = 1.0;
+    if (!from_listening) { dock_progress_ = 1.0; level_ = target_level_ = 0; }
+    else { target_level_ = 0; }
+    countdown_morph_ = 0.0;
+    wave_tick_ = GetTickCount64();
     Show(Mode::kCountdown, text);
     pending_callback_ = std::move(on_complete);
     SetTimer(hwnd_, kAutoHideTimerId, countdown_duration_ms_, nullptr);
@@ -712,6 +720,9 @@ void OverlayWindow::PaintConfirmationButton(const DRAWITEMSTRUCT& item) {
 }
 
 void OverlayWindow::ShowError(const std::string& text, std::function<void()> on_complete) {
+    dock_progress_ = target_dock_progress_ = 1.0;
+    level_ = target_level_ = 0;
+    countdown_morph_ = 0;
     Show(Mode::kError, text.empty() ? "ASR Error" : text);
     pending_callback_ = std::move(on_complete);
     SetTimer(hwnd_, kAutoHideTimerId, 2000, nullptr);
@@ -771,6 +782,9 @@ void OverlayWindow::Hide(std::function<void()> on_hidden) {
     if (shadow_window_) ShowWindow(shadow_window_, SW_HIDE);
     SetConfirmationMode(false);
     mode_ = Mode::kHidden;
+    level_ = target_level_ = 0;
+    dock_progress_ = target_dock_progress_ = 0;
+    countdown_morph_ = 0;
     largest_visible_height_ = 0;
     target_window_width_ = 0;
     target_window_height_ = 0;
@@ -790,6 +804,11 @@ void OverlayWindow::OnTimer(UINT_PTR timer_id) {
         }
         Hide(std::move(pending_callback_));
     } else if (timer_id == kAnimationTimerId) {
+        {
+            const double dock_diff = target_dock_progress_ - dock_progress_;
+            if (std::abs(dock_diff) > 0.001) dock_progress_ += dock_diff * 0.22;
+            else dock_progress_ = target_dock_progress_;
+        }
         if (mode_ == Mode::kListening) {
             auto now = GetTickCount64();
             double dt = std::min(0.05, (now - wave_tick_) / 1000.0);
@@ -798,6 +817,12 @@ void OverlayWindow::OnTimer(UINT_PTR timer_id) {
             target_level_ *= 0.88;
             if (level_ < 0.008 && target_level_ < 0.008) level_ = target_level_ = 0;
             wave_phase_ += dt * (2.6 + level_ * 4.4);
+        } else if (mode_ == Mode::kCountdown) {
+            auto now = GetTickCount64();
+            double dt = std::min(0.05, (now - wave_tick_) / 1000.0);
+            wave_tick_ = now;
+            if (countdown_morph_ < 1.0) countdown_morph_ = std::min(1.0, countdown_morph_ + dt / 0.22);
+            if (level_ > 0.001) wave_phase_ += dt * (2.6 + level_ * 4.4);
         }
         if (alpha_animating_) {
             const int target = kBackgroundAlpha;
@@ -848,6 +873,13 @@ void OverlayWindow::Show(Mode mode, const std::string& text, const std::string& 
     working_ = false;
     text_ = Utf16FromUtf8(text);
     output_mode_ = Utf16FromUtf8(output_mode);
+    if (mode_ == Mode::kListening) {
+        target_dock_progress_ = text_.empty() ? 0.0 : 1.0;
+    } else if (mode_ == Mode::kCountdown) {
+        target_dock_progress_ = 1.0;
+    } else if (mode_ == Mode::kError) {
+        dock_progress_ = target_dock_progress_ = 1.0;
+    }
     InvalidateStaticLayer();
     Reposition();
 
@@ -1213,7 +1245,7 @@ void OverlayWindow::PaintText(void* bits, int width, int height) {
 }
 
 void OverlayWindow::PaintWave(Gdiplus::Graphics& graphics, int width, int height) {
-    const double dock = text_.empty() ? 0.0 : 1.0;
+    const double dock = std::clamp(dock_progress_, 0.0, 1.0);
     const float centered_span = DpF(164);
     const float docked_span = std::max(centered_span, static_cast<float>(width) - DpF(56));
     const float span = centered_span + (docked_span - centered_span) * static_cast<float>(dock);
@@ -1222,6 +1254,30 @@ void OverlayWindow::PaintWave(Gdiplus::Graphics& graphics, int width, int height
     const float centered_y = static_cast<float>(height) * 0.5f;
     const float docked_y = static_cast<float>(height) - DpF(22);
     const float mid_y = centered_y + (docked_y - centered_y) * static_cast<float>(dock);
+
+    if (mode_ == Mode::kError) {
+        Gdiplus::Pen pen(Gdiplus::Color(173, 224, 71, 71), DpF(1) * 2.4f);
+        pen.SetStartCap(Gdiplus::LineCapRound);
+        pen.SetEndCap(Gdiplus::LineCapRound);
+        graphics.DrawLine(&pen, left_x, docked_y, right_x, docked_y);
+        return;
+    }
+    if (mode_ == Mode::kCountdown) {
+        const float stroke = DpF(1) * 2.4f;
+        Gdiplus::Pen track(Gdiplus::Color(36, 36, 138, 242), stroke);
+        track.SetStartCap(Gdiplus::LineCapRound);
+        track.SetEndCap(Gdiplus::LineCapRound);
+        graphics.DrawLine(&track, left_x, mid_y, right_x, mid_y);
+        const ULONGLONG elapsed_ms = countdown_started_at_ms_ == 0 ? 0 : GetTickCount64() - countdown_started_at_ms_;
+        const float remaining = countdown_duration_ms_ > 0 ? std::clamp(1.0f - static_cast<float>(elapsed_ms) / static_cast<float>(countdown_duration_ms_), 0.0f, 1.0f) : 0.0f;
+        if (remaining > 0.0f) {
+            Gdiplus::Pen fill(Gdiplus::Color(230, 36, 138, 242), stroke);
+            fill.SetStartCap(Gdiplus::LineCapRound);
+            fill.SetEndCap(Gdiplus::LineCapRound);
+            graphics.DrawLine(&fill, left_x, mid_y, left_x + span * remaining, mid_y);
+        }
+        return;
+    }
 
     const double idle_alpha = 0.45 * (1.0 - 0.36 * dock);
     const double base_stroke = 2.4 * (1.0 - 0.30 * dock);
