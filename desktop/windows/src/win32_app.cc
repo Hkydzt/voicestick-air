@@ -12,6 +12,7 @@
 #include "release_update.h"
 #include "wifi_dialog.h"
 
+#include <commctrl.h>
 #include <CommDlg.h>
 #include <Shellapi.h>
 #include <bcrypt.h>
@@ -36,10 +37,12 @@ namespace {
 
 constexpr UINT kTrayCallbackMessage = WM_APP + 1;
 constexpr UINT kUiDispatchMessage = WM_APP + 2;
+constexpr UINT kGamesSocketMessage = WM_APP + 3;
 constexpr UINT kTrayIconId = 1;
 constexpr UINT_PTR kFirmwareReminderTimer = 1;
 constexpr UINT_PTR kFirmwareCheckTimer = 2;
 constexpr UINT_PTR kButtonGestureTimer = 3;
+constexpr UINT_PTR kGamesTimer = 4;
 constexpr UINT kMenuRestore = 1001;
 constexpr UINT kMenuSettings = 1002;
 constexpr UINT kMenuQuit = 1005;
@@ -507,6 +510,12 @@ int Win32App::Run() {
                     ShowNotification("手势菜单", "未能启动 Chrome");
                 }
             }
+            if (action == GestureAction::Games) OpenGames();
+        };
+        coordinator_->on_lobby_back = [this] {
+            if (!game_window_ || !game_window_->InLobby()) return false;
+            PostMessageW(game_window_->Window(), WM_CLOSE, 0, 0);
+            return true;
         };
         LogLine("Starting coordinator");
         coordinator_->Start();
@@ -1138,6 +1147,10 @@ LRESULT Win32App::HandleMessage(UINT message, WPARAM w_param, LPARAM l_param) {
             return 0;
         }
     }
+    if (message == kGamesSocketMessage) {
+        if (motion_bridge_) motion_bridge_->HandleSocketMessage(w_param, l_param);
+        return 0;
+    }
     switch (message) {
     case WM_TIMER:
         if (w_param == kFirmwareReminderTimer) {
@@ -1153,6 +1166,10 @@ LRESULT Win32App::HandleMessage(UINT message, WPARAM w_param, LPARAM l_param) {
                 coordinator_->PollButtonGestures();
                 coordinator_->PollForeground();
             }
+            return 0;
+        }
+        if (w_param == kGamesTimer) {
+            if (motion_bridge_) motion_bridge_->Tick();
             return 0;
         }
         break;
@@ -1367,7 +1384,84 @@ LRESULT Win32App::HandleMessage(UINT message, WPARAM w_param, LPARAM l_param) {
     return DefWindowProcW(hwnd_, message, w_param, l_param);
 }
 
+
+bool Win32App::StartGamesBridge(std::string& error) {
+    if (!coordinator_ || !ble_central_) return false;
+    if (!motion_bridge_) {
+        motion_bridge_ = std::make_unique<MotionWebBridgeWin>(
+            *ble_central_, config_, [this] { return coordinator_->ConnectedMotionDevices(); },
+            [this] { return false; });
+        motion_bridge_->on_request_authorization = [this](auto id, std::string origin) {
+            PostToUi([this, id, origin = std::move(origin)] { PromptGamesAuthorization(id, origin); });
+        };
+        motion_bridge_->on_close_game = [this] {
+            if (game_window_ && game_window_->Window()) PostMessageW(game_window_->Window(), WM_CLOSE, 0, 0);
+        };
+        coordinator_->SetMotionBridge(motion_bridge_.get());
+    }
+    if (!motion_bridge_->Start(hwnd_, kGamesSocketMessage, error)) return false;
+    if (SetTimer(hwnd_, kGamesTimer, 100, nullptr)) return true;
+    error = "Could not start the Games bridge timer.";
+    motion_bridge_->Stop();
+    return false;
+}
+
+void Win32App::StopGamesBridge() {
+    if (!motion_bridge_) return;
+    KillTimer(hwnd_, kGamesTimer);
+    motion_bridge_->Stop();
+    if (coordinator_) coordinator_->SetMotionBridge(nullptr);
+    motion_bridge_.reset();
+}
+
+void Win32App::OpenGames() {
+    std::string error;
+    if (!StartGamesBridge(error)) {
+        MessageBoxW(hwnd_, Utf16(error).c_str(), L"Unable to Start Games", MB_OK | MB_ICONERROR);
+        return;
+    }
+    if (!game_window_) {
+        game_window_ = std::make_shared<GameWindow>();
+        game_window_->on_close = [this] {
+            if (motion_bridge_) motion_bridge_->CloseGameClient();
+        };
+    }
+    game_window_->Open();
+}
+
+void Win32App::PromptGamesAuthorization(MotionWebBridgeWin::ClientId id, const std::string& origin) {
+    if (!motion_bridge_) return;
+    using Authorization = MotionWebBridgeWin::Authorization;
+    auto decision = Authorization::kDeny;
+    if (motion_bridge_->IsAwaitingAuthorization(id)) {
+        constexpr int kAllowOnce = 101;
+        constexpr int kAllowAlways = 102;
+        const TASKDIALOG_BUTTON buttons[] = {
+            {kAllowAlways, L"Allow Always"}, {kAllowOnce, L"Allow Once"}, {IDCANCEL, L"Deny"},
+        };
+        const auto heading = L"Allow " + Utf16(origin) + L" to use VoiceStick?";
+        TASKDIALOGCONFIG dialog{};
+        dialog.cbSize = sizeof(dialog);
+        dialog.hwndParent = game_window_ && game_window_->Window() ? game_window_->Window() : hwnd_;
+        dialog.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION | TDF_SIZE_TO_CONTENT;
+        dialog.pszWindowTitle = L"VoiceStick Games";
+        dialog.pszMainInstruction = heading.c_str();
+        dialog.pszContent = L"This website wants to use your VoiceStick's motion and buttons for games.";
+        dialog.cButtons = static_cast<UINT>(std::size(buttons));
+        dialog.pButtons = buttons;
+        dialog.nDefaultButton = IDCANCEL;
+        int picked = IDCANCEL;
+        if (SUCCEEDED(TaskDialogIndirect(&dialog, &picked, nullptr, nullptr))) {
+            if (picked == kAllowOnce) decision = Authorization::kAllowOnce;
+            if (picked == kAllowAlways) decision = Authorization::kAllowAlways;
+        }
+    }
+    if (motion_bridge_) motion_bridge_->CompleteAuthorization(id, decision);
+}
+
 void Win32App::ShutdownAndQuit() {
+    StopGamesBridge();
+    if (game_window_) { game_window_->Close(); game_window_.reset(); }
     if (is_shutting_down_) return;
     is_shutting_down_ = true;
     if (agent_bridge_) {

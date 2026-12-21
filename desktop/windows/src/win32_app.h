@@ -7,6 +7,8 @@
 #include "onboarding_dialog.h"
 #include "overlay_window.h"
 #include "gesture_menu.h"
+#include "game_window.h"
+#include "motion_web_bridge_win.h"
 #include "pair_device_dialog.h"
 #include "settings_dialog.h"
 #include "http_server.h"
@@ -107,6 +109,10 @@ private:
     void DispatchToUi(std::function<void()> action);
     void PostToUi(std::function<void()> action);
     void ShutdownAndQuit();
+    bool StartGamesBridge(std::string& error);
+    void StopGamesBridge();
+    void OpenGames();
+    void PromptGamesAuthorization(MotionWebBridgeWin::ClientId id, const std::string& origin);
 
     HINSTANCE instance_;
     HWND hwnd_ = nullptr;
@@ -123,6 +129,8 @@ private:
     std::unique_ptr<LocalHttpServer> http_server_;
     std::unique_ptr<OverlayWindow> overlay_;
     GestureMenu gesture_menu_;
+    std::unique_ptr<MotionWebBridgeWin> motion_bridge_;
+    std::shared_ptr<GameWindow> game_window_;
     std::unique_ptr<SubtitleWindow> subtitles_;
     class BleCentralWin* ble_central_ = nullptr;
     std::string status_ = "Ready";
