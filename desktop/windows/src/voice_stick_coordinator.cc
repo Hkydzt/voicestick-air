@@ -1320,6 +1320,22 @@ void VoiceStickCoordinator::EndGesture(bool execute) {
     switch (action) {
     case GestureAction::Cancel: break;
     case GestureAction::Restore: RestoreLastInputConfirmation(id); break;
+    case GestureAction::Switch: {
+        if (!input_injector_ || config_.saved_apps.empty()) {
+            LogCoordinatorLine("gesture switch: no saved apps configured");
+            break;
+        }
+        if (auto switched = input_injector_->SwitchApp(config_.saved_apps)) {
+            LogCoordinatorLine("gesture switch -> " + *switched);
+        }
+        break;
+    }
+    case GestureAction::Pin:
+        if (on_save_app) on_save_app(id);
+        break;
+    case GestureAction::Chrome:
+        if (on_gesture_action) on_gesture_action(action, id);
+        break;
     default: if (on_gesture_action) on_gesture_action(action, id); break;
     }
 }

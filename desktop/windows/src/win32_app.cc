@@ -496,6 +496,15 @@ int Win32App::Run() {
             gesture_menu_.Show(action, pointer, false);
         };
         coordinator_->on_hide_gesture_menu = [this] { gesture_menu_.Hide(); };
+        coordinator_->on_gesture_action = [this](GestureAction action, const std::string& device_id) {
+            if (action == GestureAction::Chrome) {
+                if (reinterpret_cast<INT_PTR>(ShellExecuteW(hwnd_, L"open", L"chrome.exe", nullptr, nullptr,
+                                                            SW_SHOWNORMAL)) <= 32) {
+                    LogLine("gesture menu: Chrome unavailable");
+                    ShowNotification("手势菜单", "未能启动 Chrome");
+                }
+            }
+        };
         LogLine("Starting coordinator");
         coordinator_->Start();
         LogLine("Coordinator started");
