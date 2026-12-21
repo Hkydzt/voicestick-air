@@ -22,6 +22,7 @@ public:
     ~OverlayWindow();
 
     void ShowListening(std::string output_mode);
+    void SetAudioLevel(double level) { target_level_ = level; }
     void ShowPartial(const std::string& text, std::string output_mode);
     void ShowWorking();  /* keep current text, show a spinning ring indicator */
     void ShowFinalCountdown(const std::string& text, int duration_ms, std::function<void()> on_complete);
@@ -106,6 +107,9 @@ private:
     bool retrying_paste_ = false;
     bool show_shake_hint_ = false;
     Mode mode_ = Mode::kHidden;
+    double target_level_ = 0, level_ = 0, wave_phase_ = 0;
+    ULONGLONG wave_tick_ = 0;
+    void PaintWave(Gdiplus::Graphics& graphics, int width, int height);
     std::wstring text_;
     std::wstring output_mode_;
     int body_text_height_ = 0;

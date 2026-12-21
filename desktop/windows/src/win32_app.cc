@@ -492,6 +492,9 @@ int Win32App::Run() {
         coordinator_->on_save_app = [this](const std::string& device_id) {
             ToggleSavedApp(device_id);
         };
+        coordinator_->on_audio_level = [this](double level) {
+            if (overlay_) overlay_->SetAudioLevel(level);
+        };
         coordinator_->on_gesture_menu = [this](GestureAction action, double pointer) {
             gesture_menu_.Show(action, pointer, false);
         };

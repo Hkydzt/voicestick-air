@@ -290,7 +290,9 @@ OverlayWindow::~OverlayWindow() {
 }
 
 void OverlayWindow::ShowListening(std::string output_mode) {
-    Show(Mode::kListening, "正在聆听…", output_mode);
+    wave_phase_ = target_level_ = level_ = 0;
+    wave_tick_ = GetTickCount64();
+    Show(Mode::kListening, "", output_mode);
 }
 
 void OverlayWindow::ShowPartial(const std::string& text, std::string output_mode) {
@@ -787,6 +789,15 @@ void OverlayWindow::OnTimer(UINT_PTR timer_id) {
         }
         Hide(std::move(pending_callback_));
     } else if (timer_id == kAnimationTimerId) {
+        if (mode_ == Mode::kListening) {
+            auto now = GetTickCount64();
+            double dt = std::min(0.05, (now - wave_tick_) / 1000.0);
+            wave_tick_ = now;
+            level_ += (target_level_ - level_) * (target_level_ > level_ ? 0.36 : 0.16);
+            target_level_ *= 0.88;
+            if (level_ < 0.008 && target_level_ < 0.008) level_ = target_level_ = 0;
+            wave_phase_ += dt * (2.6 + level_ * 4.4);
+        }
         if (alpha_animating_) {
             const int target = kBackgroundAlpha;
             layered_alpha_ += (target - layered_alpha_) / 3 + 1;
@@ -1014,7 +1025,8 @@ void OverlayWindow::PaintPreview(HDC dc) {
         graphics.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
         graphics.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHighQuality);
         const int indicator = Dp(kIndicatorSize);
-        PaintIndicator(graphics, Dp(kHorizontalPadding), (height - indicator) / 2, indicator);
+        if (mode_ == Mode::kListening && text_.empty()) PaintWave(graphics, width, height);
+        else PaintIndicator(graphics, Dp(kHorizontalPadding), (height - indicator) / 2, indicator);
     }
     BitBlt(dc, 0, 0, width, height, frame_dc_, 0, 0, SRCCOPY);
 }
@@ -1196,6 +1208,29 @@ void OverlayWindow::PaintText(void* bits, int width, int height) {
     }
 }
 
+void OverlayWindow::PaintWave(Gdiplus::Graphics& graphics, int width, int height) {
+    struct Wave { double amp, freq, speed, phase, stroke; Gdiplus::Color color; };
+    const double reveal = std::min(1., level_ * 3.5);
+    const Wave waves[] = {
+        {5.2,.095,.78,3.1,1.6,Gdiplus::Color(BYTE(107 * reveal),41,194,217)},
+        {7.5,.078,1.28,1.7,2.2,Gdiplus::Color(BYTE(140 * reveal),97,117,245)},
+        {10.5,.055,1.,0.,2.4 + .6 * reveal,Gdiplus::Color(BYTE(115 + 120 * reveal),36,138,242)}
+    };
+    for (auto& wave : waves) {
+        Gdiplus::PointF points[161];
+        for (int i = 0; i <= 160; ++i) {
+            double t = i / 160., envelope = std::sin(t * 3.14159265);
+            double y = std::sin((10 + 240 * t) * wave.freq - wave_phase_ * wave.speed + wave.phase) *
+                       wave.amp * level_ * 1.65 * envelope * envelope;
+            points[i] = {width * .5f + DpF(240) * float(t - .5), height * .5f + DpF(1) * float(y)};
+        }
+        Gdiplus::Pen pen(wave.color, DpF(1) * float(wave.stroke));
+        pen.SetStartCap(Gdiplus::LineCapRound);
+        pen.SetEndCap(Gdiplus::LineCapRound);
+        graphics.DrawLines(&pen, points, 161);
+    }
+}
+
 void OverlayWindow::PaintIndicator(Gdiplus::Graphics& graphics, int x, int y, int size) {
     const int cx = x + size / 2;
     const int cy = y + size / 2;
@@ -1234,7 +1269,7 @@ void OverlayWindow::PaintIndicator(Gdiplus::Graphics& graphics, int x, int y, in
         Gdiplus::SolidBrush bar_brush(Gdiplus::Color(main_a, ar, ag, ab));
         for (int i = 0; i < num_bars; ++i) {
             const double phase = elapsed * 5.5 + i * 0.85;
-            const int bar_h = Dp(9) + static_cast<int>(Dp(10) * (0.5 + 0.5 * std::sin(phase)));
+            const int bar_h = Dp(9) + static_cast<int>(Dp(17) * level_ * (0.5 + 0.5 * std::sin(phase)));
             int bx = start_x + i * (bar_width + spacing);
             int by = cy - bar_h / 2;
             graphics.FillRectangle(&bar_brush, bx, by, bar_width, bar_h);
