@@ -1371,7 +1371,18 @@ void VoiceStickCoordinator::SetMotionBridge(MotionBridge* bridge) {
 }
 
 std::vector<MotionDevice> VoiceStickCoordinator::ConnectedMotionDevices() {
-    return {};
+    std::vector<MotionDevice> devices;
+    const auto ready = ble_->ConnectedReadyDeviceIds();
+    std::lock_guard lock(firmware_mutex_);
+    for (const auto& id : ready) {
+        const auto cap = device_imu_caps_.find(id);
+        const auto info = firmware_info_by_device_id_.find(id);
+        if (cap == device_imu_caps_.end() || !cap->second.has_gyro || cap->second.gyro_lsb_per_dps <= 0 ||
+            info == firmware_info_by_device_id_.end() || info->second.requires_input_firmware ||
+            !info->second.reported_on_connection) continue;
+        devices.push_back({id, MotionUuidForDevice(id), "VS-" + id, cap->second.gyro_lsb_per_dps, true});
+    }
+    return devices;
 }
 
 void VoiceStickCoordinator::HandleImuFrame(const ImuStreamFrame& frame, const std::string& device_id) {
