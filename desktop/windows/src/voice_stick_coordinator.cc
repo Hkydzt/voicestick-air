@@ -919,9 +919,7 @@ void VoiceStickCoordinator::HandleButtonEvent(const std::string& device_id,
             if (session_state_ != SessionState::kReady && !active_capture_utterance_.contains(device_id)) {
                 RefreshDeviceUiState(device_id);
             }
-            if (session_state_ == SessionState::kReady) ArmGesture(device_id);
         }
-        if (!is_down && gesture_device_ == device_id) EndGesture();
     } else if (button == "secondary") {
         // Secondary button gestures now arrive from firmware via on_button_gesture.
     }
@@ -1093,6 +1091,9 @@ void VoiceStickCoordinator::ExecuteButtonAction(const std::string& device_id, Bu
             wheel_mode_active_ = true;
             ble_->SetWheelMode(device_id, true);
         }
+        break;
+    case ButtonAction::kGestureMenu:
+        ArmGesture(device_id);
         break;
     case ButtonAction::kNone:
         break;
@@ -1280,7 +1281,6 @@ void VoiceStickCoordinator::HandleAudioFrame(const AudioStreamFrame& frame, cons
 bool VoiceStickCoordinator::CanArmGesture(const std::string& id) const {
     const auto it = device_imu_caps_.find(id);
     return config_.voice_gesture_menu && on_gesture_menu &&
-           config_.interaction_mode == InteractionMode::kHoldToTalk &&
            config_.default_output_profile.target != OutputTarget::kSubtitle &&
            it != device_imu_caps_.end() && it->second.has_gyro &&
            it->second.gyro_lsb_per_dps > 0 && it->second.accel_lsb_per_g;

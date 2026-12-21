@@ -484,6 +484,7 @@ int Win32App::Run() {
                 case ButtonAction::kDismissConfirmation:
                 case ButtonAction::kToggleMouseMode:
                 case ButtonAction::kWheelMode:
+                case ButtonAction::kGestureMenu:
                     break;
                 }
             });

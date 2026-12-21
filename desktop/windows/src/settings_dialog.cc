@@ -388,6 +388,7 @@ constexpr ButtonAction kButtonActions[] = {
     ButtonAction::kRecordToggle,
     ButtonAction::kToggleMouseMode,
     ButtonAction::kWheelMode,
+    ButtonAction::kGestureMenu,
 };
 
 int ComboIndexForAction(ButtonAction action) {
@@ -419,6 +420,7 @@ std::wstring ButtonActionLabel(ButtonAction action) {
     case ButtonAction::kRecordToggle: return L"开始 / 停止录音";
     case ButtonAction::kToggleMouseMode: return L"鼠标模式切换";
     case ButtonAction::kWheelMode: return L"滚轮模式（长按）";
+    case ButtonAction::kGestureMenu: return L"手势菜单";
     case ButtonAction::kNone:
     default: return L"无";
     }

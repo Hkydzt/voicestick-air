@@ -44,6 +44,8 @@ enum class ButtonAction {
     kDismissConfirmation,
     kToggleMouseMode,
     kWheelMode,
+    /* 进入手势菜单（摇一摇打开、倾斜选择、松开确认）。由按键设置在任意手势上绑定。 */
+    kGestureMenu,
 };
 
 struct ButtonGestureConfig {
@@ -102,6 +104,7 @@ inline const char* ButtonActionName(ButtonAction action) {
     case ButtonAction::kDismissConfirmation: return "dismiss_confirmation";
     case ButtonAction::kToggleMouseMode: return "toggle_mouse_mode";
     case ButtonAction::kWheelMode: return "wheel_mode";
+    case ButtonAction::kGestureMenu: return "gesture_menu";
     case ButtonAction::kNone:
     default: return "none";
     }
@@ -123,6 +126,7 @@ inline ButtonAction ButtonActionFromName(std::string_view name) {
     if (name == "dismiss_confirmation") return ButtonAction::kDismissConfirmation;
     if (name == "toggle_mouse_mode") return ButtonAction::kToggleMouseMode;
     if (name == "wheel_mode") return ButtonAction::kWheelMode;
+    if (name == "gesture_menu") return ButtonAction::kGestureMenu;
     return ButtonAction::kNone;
 }
 
@@ -143,6 +147,7 @@ inline const char* ButtonActionDisplayName(ButtonAction action) {
     case ButtonAction::kDismissConfirmation: return "Dismiss Confirmation";
     case ButtonAction::kToggleMouseMode: return "Toggle Mouse Mode";
     case ButtonAction::kWheelMode: return "Wheel Mode (hold)";
+    case ButtonAction::kGestureMenu: return "Gesture Menu";
     case ButtonAction::kNone:
     default: return "None";
     }
