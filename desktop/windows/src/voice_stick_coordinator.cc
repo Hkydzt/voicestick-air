@@ -358,7 +358,7 @@ void VoiceStickCoordinator::Start() {
         mouse_mode_ = on;
         if (on) {
             StopShakeConfirmation();  /* drop any accel-only stream, force gyro */
-            StartShakeConfirmation(device_id, "accel_gyro", 200);
+            StartShakeConfirmation(device_id, "accel_gyro", 100);
             /* BLE transport only. */
             if (mouse_udp_) mouse_udp_->Stop();
             ble_->SetMouseNet(device_id, "", 0);
