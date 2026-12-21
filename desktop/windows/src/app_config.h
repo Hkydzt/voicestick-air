@@ -123,6 +123,7 @@ struct AppConfig {
     std::map<std::string, OutputProfile> device_output_profiles;
     static constexpr int send_confirmation_options_ms[] = {0, 1000, 2000, 3000, 5000, 10000, 15000, -1};
     int send_confirmation_ms = 1000;
+    bool voice_gesture_menu = true;
     /* Applications the "Switch App (whitelist)" button action cycles through.
      * Order defines the cycle order; only running ones participate. */
     struct SavedApp {

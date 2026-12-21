@@ -102,7 +102,7 @@ public:
     void StartImu(const std::string& device_id,
                   const std::string& axes,
                   int rate_hz,
-                  int lease_ms) override {
+                  int lease_ms, bool hold = false) override {
         started_imu.push_back(device_id + ":" + axes + ":" + std::to_string(rate_hz) + ":" + std::to_string(lease_ms));
     }
     void RenewImu(const std::string&, int) override {}

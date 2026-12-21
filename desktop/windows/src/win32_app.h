@@ -6,6 +6,7 @@
 #include "input_injector_win.h"
 #include "onboarding_dialog.h"
 #include "overlay_window.h"
+#include "gesture_menu.h"
 #include "pair_device_dialog.h"
 #include "settings_dialog.h"
 #include "http_server.h"
@@ -121,6 +122,7 @@ private:
     std::shared_ptr<WifiDialog> wifi_dialog_;
     std::unique_ptr<LocalHttpServer> http_server_;
     std::unique_ptr<OverlayWindow> overlay_;
+    GestureMenu gesture_menu_;
     std::unique_ptr<SubtitleWindow> subtitles_;
     class BleCentralWin* ble_central_ = nullptr;
     std::string status_ = "Ready";

@@ -59,6 +59,7 @@ struct DeviceImuCapabilities {
     /* Axis convention of the samples on the wire. Firmware that reports raw
      * sensor axes sends "sensor_raw"; empty means the field was not reported. */
     std::string coordinate_frame;
+    bool button_hold = false;
 };
 
 struct DeviceInfoResult {
@@ -215,7 +216,7 @@ public:
     static std::string RpcStreamStartAudioIn(std::uint32_t id, std::string_view trigger,
                                              std::string_view button = "primary", bool local_feedback = true);
     static std::string RpcStreamStartImu(std::uint32_t id, std::string_view axes,
-                                         int rate_hz, int lease_ms);
+                                         int rate_hz, int lease_ms, bool hold = false);
     static std::string RpcStreamRenew(std::uint32_t id, std::uint16_t stream_id, int lease_ms);
     static std::string RpcStreamStop(std::uint32_t id, std::uint16_t stream_id);
     static std::string RpcMouseNet(std::uint32_t id, std::string_view ip, int port);

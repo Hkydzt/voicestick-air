@@ -4,6 +4,8 @@
 
 #include <ctime>
 #include <fstream>
+#include <opus.h>
+#include <cmath>
 
 #include "log.h"
 #include "version.h"
@@ -218,6 +220,9 @@ void VoiceStickCoordinator::Start() {
             std::erase_if(button_gesture_detectors_, [&](const auto& entry) { return is_disconnected(entry.first); });
         }
         std::erase_if(active_capture_utterance_, [&](const auto& entry) { return is_disconnected(entry.first); });
+        if (gesture_device_ && is_disconnected(*gesture_device_)) EndGesture();
+        std::erase_if(armed_hold_, is_disconnected);
+        std::erase_if(game_primary_down_, is_disconnected);
         std::erase_if(device_imu_caps_, [&](const auto& entry) { return is_disconnected(entry.first); });
         if (shake_device_id_ && is_disconnected(*shake_device_id_)) {
             StopShakeConfirmation();
@@ -367,6 +372,8 @@ void VoiceStickCoordinator::Start() {
     };
     ble_->on_input_gap = [this](std::string device_id) {
         if (is_shutdown_) return;
+        if (gesture_device_ == device_id) EndGesture();
+        if (game_primary_down_.erase(device_id)) RestoreVoiceMode(device_id);
         std::lock_guard lock(button_gesture_mutex_);
         button_gesture_detectors_.erase(device_id);
     };
@@ -377,6 +384,11 @@ void VoiceStickCoordinator::Start() {
     ble_->on_imu_frame = [this](std::string device_id, ImuStreamFrame frame) {
         if (is_shutdown_) return;
         HandleImuFrame(frame, device_id);
+    };
+    ble_->on_imu_closed = [this](const std::string& id) {
+        if (gesture_device_ == id) EndGesture();
+        if (shake_device_id_ == id) StopShakeConfirmation();
+        if (!is_shutdown_ && armed_hold_.erase(id) && ble_->IsConnected(id)) SyncGesture(id);
     };
     ble_->on_stream_closed = [this](std::string device_id, std::uint16_t stream_id, std::string reason) {
         if (is_shutdown_) return;
@@ -390,6 +402,7 @@ void VoiceStickCoordinator::Start() {
 void VoiceStickCoordinator::Shutdown() {
     if (is_shutdown_) return;
     is_shutdown_ = true;
+    EndGesture();
     StopShakeConfirmation();
     ble_->on_connection_change = nullptr;
     ble_->on_connection_error = nullptr;
@@ -404,6 +417,7 @@ void VoiceStickCoordinator::Shutdown() {
     ble_->on_audio_frame = nullptr;
     ble_->on_imu_frame = nullptr;
     ble_->on_stream_closed = nullptr;
+    ble_->on_imu_closed = nullptr;
     asr_->Cancel();
     for (auto& [_, cycle] : subtitle_cycles_) {
         if (cycle->asr) cycle->asr->Cancel();
@@ -422,6 +436,7 @@ void VoiceStickCoordinator::Shutdown() {
 }
 
 void VoiceStickCoordinator::UpdateConfig(AppConfig config) {
+    EndGesture();
     const bool was_recognizing = asr_started_ || active_session_id_.has_value() ||
                                  !pending_paste_state_.IsIdle() || !subtitle_cycles_.empty();
     if (was_recognizing) {
@@ -442,7 +457,8 @@ void VoiceStickCoordinator::UpdateConfig(AppConfig config) {
         EnterReady("config_update_cancel");
     }
 
-    const bool interaction_changed = config_.interaction_mode != config.interaction_mode;
+    const bool interaction_changed = config_.interaction_mode != config.interaction_mode ||
+        config_.voice_gesture_menu != config.voice_gesture_menu;
     config_ = std::move(config);
     {
         std::lock_guard lock(button_gesture_mutex_);
@@ -555,7 +571,7 @@ bool VoiceStickCoordinator::RestoreLastInputConfirmation() {
 }
 
 bool VoiceStickCoordinator::IsIdleForFirmwareReminder() const {
-    return !is_shutdown_ && session_state_ == SessionState::kReady && !active_device_id_ &&
+    return !is_shutdown_ && !gesture_.Visible() && session_state_ == SessionState::kReady && !active_device_id_ &&
            pending_paste_state_.IsIdle() && subtitle_cycles_.empty();
 }
 
@@ -730,6 +746,7 @@ void VoiceStickCoordinator::CancelFirmwareUpdate() {
 void VoiceStickCoordinator::ConfigureAsrCallbacks() {
     asr_->on_partial = [this](std::string text) {
         if (session_state_ != SessionState::kRecording && !IsWaitingForFinalText()) return;
+        if (!text.empty() && gesture_device_) EndGesture();
         const std::string display = UpdateLivePartial(text);
         ui_->ShowPartial(display, active_device_id_);
         if (ShouldSendPartialToDevice()) {
@@ -740,6 +757,7 @@ void VoiceStickCoordinator::ConfigureAsrCallbacks() {
         HandleDefiniteSegment(segment);
     };
     asr_->on_final = [this](AsrFinalResult result) {
+        if (gesture_.Visible()) return;
         FinishWithFinalText(result);
     };
     asr_->on_error = [this](std::string message, std::string partial_text) {
@@ -870,6 +888,7 @@ void VoiceStickCoordinator::RestoreVoiceMode(const std::string& device_id) {
         return;
     }
     ble_->StartAudioIn(device_id, config_.interaction_mode);
+    SyncGesture(device_id);
     SendDisplayState("ready", "", device_id);
 }
 
@@ -885,6 +904,12 @@ void VoiceStickCoordinator::HandleButtonEvent(const std::string& device_id,
                                               bool is_down,
                                               std::uint32_t timestamp_ms) {
     if (!CanUseDeviceInput(device_id)) return;
+    if (gesture_.Visible() && gesture_device_ != device_id) return;
+    if (gesture_device_ == device_id && gesture_.Visible()) {
+        if (button == "primary" && !is_down) EndGesture(true);
+        else if (button == "secondary" && is_down) EndGesture();
+        return;
+    }
     if (button == "primary") {
         // Press-type is detected in firmware; no client-side gesture timing.
         // Capture start/stop is the record_toggle action and now goes through
@@ -894,7 +919,9 @@ void VoiceStickCoordinator::HandleButtonEvent(const std::string& device_id,
             if (session_state_ != SessionState::kReady && !active_capture_utterance_.contains(device_id)) {
                 RefreshDeviceUiState(device_id);
             }
+            if (session_state_ == SessionState::kReady) ArmGesture(device_id);
         }
+        if (!is_down && gesture_device_ == device_id) EndGesture();
     } else if (button == "secondary") {
         // Secondary button gestures now arrive from firmware via on_button_gesture.
     }
@@ -1149,6 +1176,8 @@ void VoiceStickCoordinator::HandlePrimaryButtonDown(std::uint32_t session_id, co
         debug_audio_recorder_.Start(device_id, session_id);
         SetSessionState(SessionState::kRecording, "primary_down");
     }
+    ArmGesture(device_id);
+    meter_.reset(opus_decoder_create(16000, 1, nullptr), opus_decoder_destroy);
     ui_->ShowListening(OutputProfileForDevice(active_device_id_), active_device_id_);
     SendUiStateForActiveDevice("recording");
     // Keep the IMU stream alive while the user is speaking so a shake can
@@ -1176,6 +1205,8 @@ void VoiceStickCoordinator::HandleCaptureStop(std::uint32_t session_id, const st
 
 void VoiceStickCoordinator::HandleAudioFrame(const AudioStreamFrame& frame, const std::string& device_id) {
     if (!CanUseDeviceInput(device_id)) return;
+    if (gesture_.Visible() || game_primary_down_.contains(device_id)) return;
+    if (frame.IsEnd() && gesture_device_ == device_id) EndGesture();
     const auto t0 = std::chrono::steady_clock::now();
 
     if (frame.IsStart()) {
@@ -1217,6 +1248,7 @@ void VoiceStickCoordinator::HandleAudioFrame(const AudioStreamFrame& frame, cons
     }
     last_audio_seq_ = frame.seq;
     ++received_audio_frames_;
+    MeterAudio(frame);
     auto ogg_chunk = ogg_muxer_.Append(frame.payload, frame.IsEnd());
     debug_audio_recorder_.Append(ogg_chunk);
     SendOrBufferOggChunk(
@@ -1245,7 +1277,96 @@ void VoiceStickCoordinator::HandleAudioFrame(const AudioStreamFrame& frame, cons
     }
 }
 
+bool VoiceStickCoordinator::CanArmGesture(const std::string& id) const {
+    const auto it = device_imu_caps_.find(id);
+    return config_.voice_gesture_menu && on_gesture_menu &&
+           config_.interaction_mode == InteractionMode::kHoldToTalk &&
+           config_.default_output_profile.target != OutputTarget::kSubtitle &&
+           it != device_imu_caps_.end() && it->second.has_gyro &&
+           it->second.gyro_lsb_per_dps > 0 && it->second.accel_lsb_per_g;
+}
+
+void VoiceStickCoordinator::SyncGesture(const std::string& id) {
+    if (CanArmGesture(id) && device_imu_caps_.at(id).button_hold) {
+        ble_->StartImu(id, "6axis", 50, 0, true);
+        armed_hold_.insert(id);
+    } else if (armed_hold_.erase(id)) {
+        ble_->StopImu(id);
+    }
+}
+
+void VoiceStickCoordinator::ArmGesture(const std::string& id) {
+    if (gesture_device_ || !CanArmGesture(id)) return;
+    gesture_device_ = id;
+    gesture_ = {};
+    gesture_renew_ms_ = 0;
+    if (!device_imu_caps_.at(id).button_hold) ble_->StartImu(id, "6axis", 50, 5000);
+}
+
+void VoiceStickCoordinator::EndGesture(bool execute) {
+    if (!gesture_device_) return;
+    auto id = *gesture_device_;
+    gesture_device_.reset();
+    auto action = gesture_.Selected();
+    bool visible = gesture_.Visible();
+    gesture_ = {};
+    if (!armed_hold_.contains(id)) ble_->StopImu(id);
+    if (!visible) return;
+    if (on_hide_gesture_menu) on_hide_gesture_menu();
+    if (is_shutdown_ || !ble_->IsConnected(id)) return;
+    ui_->SetStatus("就绪");
+    SendDisplayState("ready", "", id);
+    if (!execute) return;
+    switch (action) {
+    case GestureAction::Cancel: break;
+    case GestureAction::Restore: RestoreLastInputConfirmation(id); break;
+    default: if (on_gesture_action) on_gesture_action(action, id); break;
+    }
+}
+
+void VoiceStickCoordinator::MeterAudio(const AudioStreamFrame& frame) {
+    if (!meter_) return;
+    opus_int16 pcm[1920];
+    const int count = opus_decode(meter_.get(), frame.payload.data(), static_cast<opus_int32>(frame.payload.size()),
+                                  pcm, 1920, 0);
+    if (count <= 0 || received_audio_frames_ <= 3) return;
+    double energy = 0;
+    for (int i = 0; i < count; ++i) energy += double(pcm[i]) * pcm[i];
+    const double rms = std::sqrt(energy / count);
+    if (on_audio_level) on_audio_level(std::clamp((rms - 620.) / 2600., 0., 1.));
+}
+
 void VoiceStickCoordinator::HandleImuFrame(const ImuStreamFrame& frame, const std::string& device_id) {
+    if (gesture_device_ == device_id && !CanArmGesture(device_id)) EndGesture();
+    if (gesture_device_ == device_id && frame.gx && frame.gy && frame.gz) {
+        const auto& cap = device_imu_caps_.at(device_id);
+        double a = cap.accel_lsb_per_g, g = cap.gyro_lsb_per_dps;
+        if (!cap.button_hold && frame.timestamp_ms - gesture_renew_ms_ >= 2000) {
+            ble_->RenewImu(device_id, 5000);
+            gesture_renew_ms_ = frame.timestamp_ms;
+        }
+        const auto previous = gesture_.Selected();
+        const bool visible = gesture_.Visible();
+        gesture_.Push(frame.timestamp_ms, frame.ax / a, frame.ay / a, frame.az / a,
+                      *frame.gx / g, *frame.gy / g, *frame.gz / g);
+        if (gesture_.Visible()) {
+            if (!visible) {
+                active_capture_utterance_.erase(device_id);
+                if (active_device_id_ == device_id) {
+                    active_session_id_.reset();
+                    asr_->Cancel();
+                    debug_audio_recorder_.Discard();
+                    FinishRecognitionCycle();
+                    pasted_final_text_ = true;
+                    SetSessionState(SessionState::kReady, "gesture_menu");
+                    active_device_id_.reset();
+                    ui_->HideOverlay();
+                }
+            }
+            on_gesture_menu(gesture_.Selected(), gesture_.Pointer());
+        }
+        return;
+    }
     if (mouse_mode_) {
         return;  /* IMU drives the air-mouse on the device, not shake */
     }
@@ -1350,6 +1471,7 @@ void VoiceStickCoordinator::HandleStreamClosed(const std::string& device_id,
         active_capture_utterance_.erase(it);
         HandleCaptureStop(utterance_id, device_id, "stream_closed");
     }
+    if (gesture_device_ == device_id) EndGesture();
     if (shake_device_id_ == device_id && reason != "ota") {
         StopShakeConfirmation();
     }

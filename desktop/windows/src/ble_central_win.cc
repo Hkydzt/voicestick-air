@@ -673,7 +673,7 @@ void BleCentralWin::SetMouseNet(const std::string& device_id, const std::string&
 void BleCentralWin::StartImu(const std::string& device_id,
                              const std::string& axes,
                              int rate_hz,
-                             int lease_ms) {
+                             int lease_ms, bool hold) {
     std::shared_ptr<DeviceSession> session;
     std::uint16_t previous_stream_id = 0;
     {
@@ -684,9 +684,9 @@ void BleCentralWin::StartImu(const std::string& device_id,
         previous_stream_id = session->imu_stream_id;
         session->imu_stream_id = 0;
     }
-    auto start_new = [this, device_id, session, axes, rate_hz, lease_ms] {
-        SendRpc(device_id, session, [axes, rate_hz, lease_ms](std::uint32_t rpc_id) {
-            return BleProtocol::RpcStreamStartImu(rpc_id, axes, rate_hz, lease_ms);
+    auto start_new = [this, device_id, session, axes, rate_hz, lease_ms, hold] {
+        SendRpc(device_id, session, [axes, rate_hz, lease_ms, hold](std::uint32_t rpc_id) {
+            return BleProtocol::RpcStreamStartImu(rpc_id, axes, rate_hz, lease_ms, hold);
         }, [this, device_id, session](std::optional<ControlRpcResponse> resp) {
             if (!resp || resp->is_error || !resp->stream_id) {
                 LogBleLine("stream.start(imu) failed VS-" + device_id +
@@ -1915,13 +1915,15 @@ void BleCentralWin::HandleControlMessage(const std::string& device_id,
     if (ev.event == "battery.changed" && ev.battery) {
         if (on_battery_changed) on_battery_changed(device_id, *ev.battery);
     } else if (ev.event == "stream.closed" && ev.stream_id) {
+        bool imu_closed = false;
         {
             std::lock_guard lock(mutex_);
             session->audio_input.Closed(*ev.stream_id);
-            if (session->imu_stream_id == *ev.stream_id) session->imu_stream_id = 0;
+            if (session->imu_stream_id == *ev.stream_id) { session->imu_stream_id = 0; imu_closed = true; }
             if (session->input_stream_id == *ev.stream_id) session->input_stream_id = 0;
         }
         if (on_stream_closed) on_stream_closed(device_id, *ev.stream_id, ev.reason);
+        if (imu_closed && on_imu_closed) on_imu_closed(device_id);
     } else if (ev.event == "wifi.changed") {
         WifiEvent wifi_event;
         wifi_event.state = ev.state;

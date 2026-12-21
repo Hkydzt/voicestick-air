@@ -491,6 +491,10 @@ int Win32App::Run() {
         coordinator_->on_save_app = [this](const std::string& device_id) {
             ToggleSavedApp(device_id);
         };
+        coordinator_->on_gesture_menu = [this](GestureAction action, double pointer) {
+            gesture_menu_.Show(action, pointer, false);
+        };
+        coordinator_->on_hide_gesture_menu = [this] { gesture_menu_.Hide(); };
         LogLine("Starting coordinator");
         coordinator_->Start();
         LogLine("Coordinator started");

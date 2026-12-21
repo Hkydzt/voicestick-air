@@ -106,6 +106,13 @@ std::optional<DeviceInfoResult> ParseDeviceInfoResult(const cJSON* result) {
             imu_caps.accel_lsb_per_g = ble_json::Unsigned<std::uint32_t>(imu, "accel_lsb_per_g").value_or(0);
             imu_caps.gyro_lsb_per_dps = ble_json::Double(imu, "gyro_lsb_per_dps").value_or(0.0);
             imu_caps.coordinate_frame = ble_json::String(imu, "coordinate_frame");
+            if (const auto* triggers = ble_json::ChildArray(imu, "triggers")) {
+                for (const cJSON* item = triggers->child; item; item = item->next) {
+                    if (const char* name = cJSON_GetStringValue(item); name && std::string_view(name) == "button_hold") {
+                        imu_caps.button_hold = true;
+                    }
+                }
+            }
             if (const auto* rates = ble_json::ChildArray(imu, "rates_hz")) {
                 for (const cJSON* item = rates->child; item; item = item->next) {
                     if (cJSON_IsNumber(item) && item->valuedouble > 0 &&
@@ -490,14 +497,15 @@ std::string BleProtocol::RpcStreamStartAudioIn(std::uint32_t id, std::string_vie
 }
 
 std::string BleProtocol::RpcStreamStartImu(std::uint32_t id, std::string_view axes,
-                                           int rate_hz, int lease_ms) {
+                                           int rate_hz, int lease_ms, bool hold) {
     const bool include_gyro = (axes == "6axis" || axes == "accel_gyro");
     const std::string_view channels = include_gyro ? "[\"accel\",\"gyro\"]" : "[\"accel\"]";
     return "{\"id\":" + std::to_string(id) +
            ",\"method\":\"stream.start\",\"params\":{\"kind\":\"imu\","
            "\"format\":{\"channels\":" + std::string(channels) +
            ",\"rate_hz\":" + std::to_string(rate_hz) +
-           "},\"lease_ms\":" + std::to_string(lease_ms) + "}}";
+           (hold ? "},\"trigger\":{\"mode\":\"button_hold\",\"button\":\"primary\"},\"reuse_matching\":true}}"
+                 : "},\"lease_ms\":" + std::to_string(lease_ms) + "}}");
 }
 
 std::string BleProtocol::RpcStreamRenew(std::uint32_t id, std::uint16_t stream_id, int /*lease_ms*/) {

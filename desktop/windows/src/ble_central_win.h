@@ -50,7 +50,7 @@ public:
     void StartImu(const std::string& device_id,
                   const std::string& axes,
                   int rate_hz,
-                  int lease_ms) override;
+                  int lease_ms, bool hold = false) override;
     void RenewImu(const std::string& device_id, int lease_ms) override;
     void StopImu(const std::string& device_id) override;
     void SetMouseNet(const std::string& device_id, const std::string& ip, int port) override;

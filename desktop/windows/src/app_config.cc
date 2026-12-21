@@ -427,6 +427,7 @@ AppConfig AppConfig::Read(std::istream& input) {
                          std::end(send_confirmation_options_ms)) {
             config.send_confirmation_ms = *value;
         }
+        config.voice_gesture_menu = TomlBool(table, "voice_gesture_menu").value_or(true);
         if (auto apps = table["saved_apps"].as_array()) {
             for (const auto& node : *apps) {
                 const auto* app = node.as_table();
@@ -531,6 +532,7 @@ void AppConfig::Write(std::ostream& output) const {
         device_overlay_positions, paired_device_ids, OverlayPosition::kCenter, OverlayPositionName)) << "\"\n";
     output << "overlay_size = \"" << OverlaySizeName(overlay_size) << "\"\n";
     output << "send_confirmation_ms = " << send_confirmation_ms << "\n";
+    output << "voice_gesture_menu = " << (voice_gesture_menu ? "true" : "false") << "\n";
     toml::array saved_apps_array;
     for (const auto& app : saved_apps) {
         toml::table entry{{"path", app.path}, {"field_id", app.field_id}};

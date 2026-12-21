@@ -70,6 +70,7 @@ target_link_libraries(voicestick_core PUBLIC winhttp ws2_32 iphlpapi winmm)
 target_link_libraries(voicestick_core PUBLIC bcrypt PRIVATE Opus::opus crypt32)
 
 add_executable(VoiceStickApp WIN32
+    src/gesture_menu.cc
     src/main.cc
     src/win32_app.cc
     src/asr_client_win.cc
