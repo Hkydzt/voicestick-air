@@ -869,6 +869,7 @@ void VoiceStickCoordinator::HandleDeviceReady(const DeviceInfoResult&, const std
 }
 
 void VoiceStickCoordinator::RestoreVoiceMode(const std::string& device_id) {
+    if (motion_bridge_ && motion_bridge_->OwnsDevice(device_id)) return;
     /* While an utterance is still being transcribed or polished the microphone
      * must stay closed, otherwise the device keeps streaming audio that ends up
      * in the next utterance. */
@@ -929,6 +930,7 @@ void VoiceStickCoordinator::HandleButtonEvent(const std::string& device_id,
 void VoiceStickCoordinator::HandleButtonGesture(const std::string& device_id,
                                                 const std::string& button,
                                                 const std::string& gesture) {
+    if (motion_bridge_ && motion_bridge_->OwnsDevice(device_id)) return;
     if (is_shutdown_) return;
     // Pressing/handling the device tilts it; ignore tilt for a short window and
     // re-arm the tilt detector so button actions are not disturbed.
@@ -1206,6 +1208,7 @@ void VoiceStickCoordinator::HandleCaptureStop(std::uint32_t session_id, const st
 
 void VoiceStickCoordinator::HandleAudioFrame(const AudioStreamFrame& frame, const std::string& device_id) {
     if (!CanUseDeviceInput(device_id)) return;
+    if (motion_bridge_ && motion_bridge_->OwnsDevice(device_id)) return;
     if (gesture_.Visible() || game_primary_down_.contains(device_id)) return;
     if (frame.IsEnd() && gesture_device_ == device_id) EndGesture();
     const auto t0 = std::chrono::steady_clock::now();
@@ -1280,6 +1283,7 @@ void VoiceStickCoordinator::HandleAudioFrame(const AudioStreamFrame& frame, cons
 
 bool VoiceStickCoordinator::CanArmGesture(const std::string& id) const {
     const auto it = device_imu_caps_.find(id);
+    if (motion_bridge_ && motion_bridge_->OwnsDevice(id)) return false;
     return config_.voice_gesture_menu && on_gesture_menu &&
            config_.default_output_profile.target != OutputTarget::kSubtitle &&
            it != device_imu_caps_.end() && it->second.has_gyro &&
