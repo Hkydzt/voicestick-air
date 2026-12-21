@@ -983,7 +983,10 @@ int OverlayWindow::Dp(int px) const {
 }
 
 float OverlayWindow::DpF(int px) const {
-    return ScaleF(px * OverlaySizeScalePercent(overlay_size_) / 100.0f, dpi_);
+    /* ScaleF takes an int: 1 * tiny% (e.g. 0.7) would truncate to 0 and zero out
+     * every one-pixel offset (the waveform amplitude dies here). Scale in float. */
+    const float size_scale = OverlaySizeScalePercent(overlay_size_) / 100.0f;
+    return static_cast<float>(px) * size_scale * (static_cast<float>(dpi_) / 96.0f);
 }
 
 void OverlayWindow::SetSurfaceBounds(int x, int y, int width, int height) {
@@ -1241,6 +1244,10 @@ void OverlayWindow::PaintWave(Gdiplus::Graphics& graphics, int width, int height
     const double dock_alpha_mul = 1.0 - 0.20 * dock;
     const double amp_scale = level_ * 4.0 * dock_amp_mul;
     const double reveal = std::min(1.0, level_ * 3.5);
+    if ((g_wave_dbg % 40) == 1) {
+        LogCoordinator("wave amp: level=" + std::to_string(level_) + " amp3=" + std::to_string(10.5 * amp_scale) +
+                       " mid=" + std::to_string(mid_y) + " span=" + std::to_string(span));
+    }
     struct Wave { double amp, freq, speed, phase, stroke; Gdiplus::Color color; };
     const Wave waves[] = {
         {5.2 * amp_scale, 0.095, 0.78, 3.1, 1.6 * (1.0 - 0.30 * dock),
@@ -1251,7 +1258,9 @@ void OverlayWindow::PaintWave(Gdiplus::Graphics& graphics, int width, int height
          Gdiplus::Color(static_cast<BYTE>(std::lround((0.45 + 0.47 * reveal) * 255.0 * dock_alpha_mul)), 36, 138, 242)}
     };
     const float inv_dp = 1.0f / std::max(0.5f, DpF(1));
-    for (const auto& wave : waves) {
+    double ydev = 0;
+    for (int wi = 0; wi < 3; ++wi) {
+        const auto& wave = waves[wi];
         Gdiplus::PointF points[161];
         for (int i = 0; i <= 160; ++i) {
             const double t = i / 160.0;
@@ -1261,12 +1270,28 @@ void OverlayWindow::PaintWave(Gdiplus::Graphics& graphics, int width, int height
             const double y = std::sin(local_dp * wave.freq - wave_phase_ * wave.speed + wave.phase) *
                              wave.amp * env * env;
             points[i] = {px, mid_y + DpF(1) * static_cast<float>(y)};
+            ydev = std::max(ydev, std::abs(static_cast<double>(points[i].Y) - static_cast<double>(mid_y)));
+            if (wi == 2 && i == 80 && (g_wave_dbg % 40) == 0)
+                LogCoordinator("wave dbg: amp=" + std::to_string(wave.amp) + " freq=" + std::to_string(wave.freq) + " phase=" + std::to_string(wave_phase_) + " sin=" + std::to_string(std::sin(local_dp * wave.freq - wave_phase_ * wave.speed + wave.phase)) + " env=" + std::to_string(env) + " y=" + std::to_string(y));
         }
         Gdiplus::Pen pen(wave.color, DpF(1) * static_cast<float>(wave.stroke));
         pen.SetStartCap(Gdiplus::LineCapRound);
         pen.SetEndCap(Gdiplus::LineCapRound);
         pen.SetLineJoin(Gdiplus::LineJoinRound);
         graphics.DrawLines(&pen, points, 161);
+    }
+    if ((g_wave_dbg % 40) == 0 && frame_bits_) {
+        const auto* px = static_cast<const std::uint32_t*>(frame_bits_);
+        int lo = 100000, hi = -1;
+        const int y0 = std::max(0, static_cast<int>(mid_y) - 6);
+        for (int y = y0; y < height; ++y) {
+            for (int x = static_cast<int>(left_x); x < static_cast<int>(right_x); x += 4) {
+                const std::uint32_t v = px[y * frame_width_ + x];
+                const int b = v & 255, g2 = (v >> 8) & 255, r = (v >> 16) & 255;
+                if (b > 90 && b > r + 20) { lo = std::min(lo, y); hi = std::max(hi, y); }
+            }
+        }
+        LogCoordinator("wave scan: y=" + std::to_string(lo) + ".." + std::to_string(hi) + " h=" + std::to_string(height) + " ydev=" + std::to_string(ydev));
     }
 }
 
