@@ -511,6 +511,12 @@ int Win32App::Run() {
                 }
             }
             if (action == GestureAction::Games) OpenGames();
+            if (action == GestureAction::Translate) {
+                const bool on = config_.default_output_profile.transform == TextTransform::kTranslate;
+                config_.default_output_profile.transform = on ? TextTransform::kOriginal : TextTransform::kTranslate;
+                SaveInputOptions();
+                ShowNotification("翻译模式", on ? "已关闭翻译" : "已开启翻译");
+            }
         };
         coordinator_->on_lobby_back = [this] {
             if (!game_window_ || !game_window_->InLobby()) return false;
