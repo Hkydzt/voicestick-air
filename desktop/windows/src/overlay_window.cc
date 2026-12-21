@@ -1,5 +1,6 @@
 #include "overlay_window.h"
 #include "dpi_util.h"
+#include "log.h"
 #include "ui_theme.h"
 
 #include <algorithm>
@@ -1209,6 +1210,11 @@ void OverlayWindow::PaintText(void* bits, int width, int height) {
 }
 
 void OverlayWindow::PaintWave(Gdiplus::Graphics& graphics, int width, int height) {
+    static int g_wave_dbg = 0;
+    if ((g_wave_dbg++ % 40) == 0) {
+        LogCoordinator("wave: level=" + std::to_string(level_) + " dock=" + std::to_string(text_.empty() ? 0 : 1) +
+                       " h=" + std::to_string(height) + " w=" + std::to_string(width));
+    }
     const double dock = text_.empty() ? 0.0 : 1.0;
     const float centered_span = DpF(164);
     const float docked_span = std::max(centered_span, static_cast<float>(width) - DpF(56));
@@ -1216,7 +1222,7 @@ void OverlayWindow::PaintWave(Gdiplus::Graphics& graphics, int width, int height
     const float left_x = (static_cast<float>(width) - span) * 0.5f;
     const float right_x = left_x + span;
     const float centered_y = static_cast<float>(height) * 0.5f;
-    const float docked_y = static_cast<float>(height) - DpF(13);
+    const float docked_y = static_cast<float>(height) - DpF(22);
     const float mid_y = centered_y + (docked_y - centered_y) * static_cast<float>(dock);
 
     const double idle_alpha = 0.45 * (1.0 - 0.36 * dock);
