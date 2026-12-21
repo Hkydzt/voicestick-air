@@ -1231,7 +1231,7 @@ void OverlayWindow::PaintWave(Gdiplus::Graphics& graphics, int width, int height
         return;
     }
 
-    const double dock_amp_mul = 1.0 - 0.68 * dock;
+    const double dock_amp_mul = 1.0 - 0.20 * dock;
     const double dock_alpha_mul = 1.0 - 0.42 * dock;
     const double amp_scale = level_ * 1.65 * dock_amp_mul;
     const double reveal = std::min(1.0, level_ * 3.5);
