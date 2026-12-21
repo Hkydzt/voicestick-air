@@ -62,6 +62,15 @@ struct DeviceImuCapabilities {
     bool button_hold = false;
 };
 
+struct HapticPulse {
+    double intensity = 0.8;
+    int duration_ms = 12;
+    int frequency_hz = 170;
+    int brake = 1;
+
+    bool operator==(const HapticPulse&) const = default;
+};
+
 struct DeviceInfoResult {
     std::vector<std::uint32_t> protocol_versions;
     std::string hardware;

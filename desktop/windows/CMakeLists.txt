@@ -32,6 +32,13 @@ set(OPUS_STATIC_RUNTIME ON)
 set(OPUS_INSTALL_PKG_CONFIG_MODULE OFF)
 set(OPUS_INSTALL_CMAKE_CONFIG_MODULE OFF)
 FetchContent_MakeAvailable(opus)
+
+FetchContent_Declare(webview2
+    URL https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.3537.50/microsoft.web.webview2.1.0.3537.50.nupkg
+    URL_HASH SHA256=5ea526bbd728adda0da4d31219267e96460494a427e4894c4e09d9f320f4b9aa
+    DOWNLOAD_NAME webview2.zip
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+FetchContent_MakeAvailable(webview2)
 configure_file("${opus_SOURCE_DIR}/COPYING" "${CMAKE_CURRENT_BINARY_DIR}/Opus-License.txt" COPYONLY)
 
 add_library(winsparkle_lib SHARED IMPORTED GLOBAL)
@@ -53,6 +60,7 @@ add_library(voicestick_core
     src/llm_translation_client.cc
     third_party/cjson/cJSON.c
     src/log.cc
+    ../shared/motion_input.cc
     src/ogg_crc.cc
     src/ogg_opus_muxer.cc
     src/openai_realtime_protocol.cc
@@ -62,7 +70,7 @@ add_library(voicestick_core
 )
 
 target_include_directories(voicestick_core
-    PUBLIC src third_party/cjson third_party/tomlplusplus
+    PUBLIC src ../shared third_party/cjson third_party/tomlplusplus
     PRIVATE ${CMAKE_CURRENT_BINARY_DIR}
 )
 target_compile_definitions(voicestick_core PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN)
@@ -70,6 +78,7 @@ target_link_libraries(voicestick_core PUBLIC winhttp ws2_32 iphlpapi winmm)
 target_link_libraries(voicestick_core PUBLIC bcrypt PRIVATE Opus::opus crypt32)
 
 add_executable(VoiceStickApp WIN32
+    src/game_window.cc
     src/gesture_menu.cc
     src/main.cc
     src/win32_app.cc
@@ -87,10 +96,12 @@ add_executable(VoiceStickApp WIN32
     src/pair_device_dialog.cc
     src/onboarding_dialog.cc
     src/settings_dialog.cc
+    src/motion_web_bridge_win.cc
+    src/websocket_server_win.cc
     resources/VoiceStick.rc
 )
 
-target_include_directories(VoiceStickApp PRIVATE resources ${CMAKE_CURRENT_BINARY_DIR})
+target_include_directories(VoiceStickApp PRIVATE resources ../shared ${webview2_SOURCE_DIR}/build/native/include ${CMAKE_CURRENT_BINARY_DIR})
 target_compile_definitions(VoiceStickApp PRIVATE
     VOICESTICK_APPCAST_URL="https://78.github.io/voicestick/appcast.xml"
 )
@@ -108,6 +119,10 @@ target_link_libraries(VoiceStickApp PRIVATE
     dwrite
     gdi32
     gdiplus
+    "${webview2_SOURCE_DIR}/build/native/x64/WebView2LoaderStatic.lib"
+    shlwapi
+    version
+    websocket
     windowscodecs
     comctl32
     ole32
@@ -125,9 +140,11 @@ add_custom_command(TARGET VoiceStickApp POST_BUILD
 
 add_executable(voicestick_windows_tests
     tests/core_tests.cc
+    src/motion_web_bridge_win.cc
+    src/websocket_server_win.cc
 )
 
-target_link_libraries(voicestick_windows_tests PRIVATE voicestick_core)
+target_link_libraries(voicestick_windows_tests PRIVATE voicestick_core websocket)
 # Keep assert() active even in Release builds.
 target_compile_options(voicestick_windows_tests PRIVATE /UNDEBUG)
 
