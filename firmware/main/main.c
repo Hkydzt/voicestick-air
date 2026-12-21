@@ -152,6 +152,11 @@ static char s_output_title[32], s_output_icon[12];
 
 /* ---- Agent completion notifications over WiFi/UDP ---- */
 static int s_agent_udp_sock = -1;
+/* Set by agent_tasks_stop_for_ota(). The UDP task is parked in select() with a
+ * 250 ms timeout, and vTaskDelete()ing it from there leaves its (stack-bound)
+ * lwip_select_cb on lwip's global select_cb_list -> later TCP events walk a
+ * dangling node and panic in select_check_waiters. Ask it to leave instead. */
+static volatile bool s_agent_udp_stop;
 static TaskHandle_t s_agent_udp_task_handle;
 static TaskHandle_t s_agent_alarm_task_handle;
 static void agent_tasks_stop_for_ota(void);
@@ -1542,9 +1547,32 @@ static void handle_rpc_wifi_ota_start(bool has_id, double id_num, const cJSON *p
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
              (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
              (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-    /* Free the two agent task stacks before creating the 8 KB OTA task. */
+    /* OTA takes the device exclusively: every other radio and task competes for
+     * the same airtime, heap and flash bus, and in practice that is what makes
+     * the download stall. Shut them all down before touching the network. */
+    ESP_LOGI(TAG, "wifi ota rpc: entering exclusive OTA mode");
     agent_tasks_stop_for_ota();
-    ESP_LOGI(TAG, "wifi ota rpc: agent tasks stopped");
+    /* Audio capture holds I2S DMA + a large PSRAM stack and its own task. */
+    if (audio_pipeline_is_running() || s_audio_stream.capturing) {
+        (void)audio_pipeline_stop(true);
+        s_audio_stream.capturing = false;
+        s_audio_stream.stream_id = 0;
+        s_audio_stream.active = false;
+        ESP_LOGI(TAG, "wifi ota rpc: audio capture stopped");
+    }
+    /* IMU streams keep the gyro powered and wake the CPU at 50-100 Hz. */
+    if (s_imu_stream.active) {
+        close_imu_stream(voice_ble_is_connected(), "ota");
+    }
+    s_tilt_local_active = false;
+    s_tilt_long_armed = false;
+    s_wheel_mode = false;
+    s_mouse_mode = false;
+    s_mouse_scroll_mode = false;
+    /* Screen work steals flash time from esp_ota_write; go dark. */
+    s_screen_off = true;
+    ui_status_set_ota_progress(0, (uint32_t)size);
+    ESP_LOGI(TAG, "wifi ota rpc: peripherals released (audio/imu/display)");
     s_wifi_ota_active = true;
     set_wifi_low_latency(true);  /* full-speed radio for the download */
     ESP_LOGI(TAG, "wifi ota rpc: low latency on, starting download");
@@ -2415,13 +2443,20 @@ static void agent_tasks_stop_for_ota(void)
 {
     s_agent_peer_valid = false;
     s_agent_alert_active = false;
+    /* Ask the UDP task to leave its select() loop on its own. Killing it while
+     * it is blocked in select() leaves a dangling lwip_select_cb behind. */
+    s_agent_udp_stop = true;
+    for (int i = 0; i < 40 && s_agent_udp_task_handle != NULL; ++i) {
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+    if (s_agent_udp_task_handle) {
+        ESP_LOGW(TAG, "agent_udp did not exit in 400ms, deleting anyway");
+        vTaskDelete(s_agent_udp_task_handle);
+        s_agent_udp_task_handle = NULL;
+    }
     if (s_agent_udp_sock >= 0) {
         close(s_agent_udp_sock);
         s_agent_udp_sock = -1;
-    }
-    if (s_agent_udp_task_handle) {
-        vTaskDelete(s_agent_udp_task_handle);
-        s_agent_udp_task_handle = NULL;
     }
     if (s_agent_alarm_task_handle) {
         vTaskDelete(s_agent_alarm_task_handle);
@@ -2515,6 +2550,7 @@ static void agent_udp_task(void *arg)
 
     uint8_t buf[1400];
     while (true) {
+        if (s_agent_udp_stop) break;
         /* Poll our paired bridge with our device_id every 2.5 s. The bridge
          * answers only the matching device and unicasts to its address. */
         fd_set readfds;
@@ -2598,6 +2634,8 @@ static void agent_udp_task(void *arg)
         }
         cJSON_Delete(root);
     }
+    s_agent_udp_task_handle = NULL;
+    vTaskDelete(NULL);
 }
 
 static void handle_button_gesture(const app_event_t *event)
