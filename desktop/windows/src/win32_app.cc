@@ -403,6 +403,7 @@ std::string OverlayOutputMode(const OutputProfile& profile) {
 } // namespace
 
 Win32App::Win32App(HINSTANCE instance) : instance_(instance), config_(AppConfig::Load()) {
+    SetUpdateSourceRuntime(config_.update_source);
     SetUiFont(Utf16(config_.ui_font_family), config_.ui_font_scale_percent);
     paired_device_ids_ = config_.paired_device_ids;
     for (const auto& entry : config_.paired_devices) {

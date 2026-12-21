@@ -63,6 +63,7 @@ public sealed partial class MainWindow : Window
         HotwordsBox.Text = _store.GetString("asr_hotwords");
 
         LlmBaseBox.Text = _store.GetString("llm_base_url", "https://api.openai.com/v1");
+        UpdateSourceBox.Text = _store.GetString("update_source", "Hkydzt/voicestick-air");
         LlmModelBox.Text = _store.GetString("llm_model", "gpt-5.5");
         LlmKeyBox.Password = _store.GetString("llm_api_key");
         SelectByTag(RefineLangCombo, _store.GetString("refine_language", "auto"));
@@ -193,6 +194,8 @@ public sealed partial class MainWindow : Window
                 if (port >= 1024 && port <= 65535) _store.SetInt("agent_alerts_port", port);
             }
             _store.SetBool("debug_audio_cache", DebugAudioToggle.IsOn);
+            var updateSource = UpdateSourceBox.Text.Trim();
+            if (updateSource.Length > 0) _store.SetString("update_source", updateSource);
             var debugDir = DebugDirBox.Text.Trim();
             if (debugDir.Length > 0) _store.SetString("debug_audio_dir", debugDir);
 

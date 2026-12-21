@@ -107,6 +107,8 @@ struct AppConfig {
     std::string volcengine_api_key;
     std::string openai_api_key;
     std::string llm_base_url = "https://api.openai.com/v1";
+    /* 更新源: owner/repo (如 Hkydzt/voicestick-air) 或完整 URL (https://github.com/... 或直接 manifest.json 地址) */
+    std::string update_source = "Hkydzt/voicestick-air";
     std::string llm_api_key;
     std::string llm_model = "gpt-5.5";
     InteractionMode interaction_mode = InteractionMode::kHoldToTalk;
@@ -190,6 +192,9 @@ int OverlaySizeScalePercent(OverlaySize size);
 std::string OutputTargetName(OutputTarget target);
 OutputTarget OutputTargetFromName(std::string_view name);
 std::string OutputTargetDisplayName(OutputTarget target);
+void SetUpdateSourceRuntime(const std::string& source);
+std::string UpdateSourceRepo();
+std::string UpdateSourceManifestUrl();
 std::string TextTransformName(TextTransform transform);
 TextTransform TextTransformFromName(std::string_view name);
 std::string TextTransformDisplayName(TextTransform transform);

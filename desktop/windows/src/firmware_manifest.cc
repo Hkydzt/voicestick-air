@@ -223,7 +223,9 @@ std::string_view FirmwareManifestClient::ManifestUrlForHardware(std::string_view
         }
         /* Fork releases publish manifest.json as a release asset; "latest" always
          * points at the newest published VoiceStick release. */
-        return "https://github.com/Hkydzt/voicestick-air/releases/latest/download/manifest.json";
+        static std::string source_url;
+        source_url = UpdateSourceManifestUrl();
+        return source_url;
     }
     if (normalized == "voicestickc3") {
         return "https://78.github.io/voicestick/firmwares/voicestick_c3/latest/manifest.json";

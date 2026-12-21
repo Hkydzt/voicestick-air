@@ -233,6 +233,7 @@ void ApplyConfigValue(AppConfig& config, const std::string& key, const std::stri
     if (key == "openai_api_key") config.openai_api_key = value;
     if (key == "volcengine_api_key" || key == "api_key") config.volcengine_api_key = value;
     if (key == "llm_base_url") config.llm_base_url = value;
+    if (key == "update_source") config.update_source = value;
     if (key == "llm_api_key") config.llm_api_key = value;
     if (key == "llm_model") config.llm_model = value;
     if (key == "interaction_mode") config.interaction_mode = InteractionModeFromName(value);
@@ -377,6 +378,7 @@ AppConfig AppConfig::Read(std::istream& input) {
         if (auto value = TomlString(table, "volcengine_api_key")) config.volcengine_api_key = *value;
         if (auto value = TomlString(table, "api_key")) config.volcengine_api_key = *value;
         if (auto value = TomlString(table, "llm_base_url")) config.llm_base_url = *value;
+        if (auto value = TomlString(table, "update_source")) config.update_source = *value;
         if (auto value = TomlString(table, "llm_api_key")) config.llm_api_key = *value;
         if (auto value = TomlString(table, "llm_model")) config.llm_model = *value;
         if (auto value = TomlString(table, "interaction_mode")) config.interaction_mode = InteractionModeFromName(*value);
@@ -514,6 +516,7 @@ void AppConfig::Write(std::ostream& output) const {
     output << "openai_api_key = \"" << TomlEscape(openai_api_key) << "\"\n";
     output << "volcengine_api_key = \"" << TomlEscape(volcengine_api_key) << "\"\n";
     output << "llm_base_url = \"" << TomlEscape(llm_base_url) << "\"\n";
+    output << "update_source = \"" << TomlEscape(update_source) << "\"\n";
     output << "llm_api_key = \"" << TomlEscape(llm_api_key) << "\"\n";
     output << "llm_model = \"" << TomlEscape(llm_model) << "\"\n";
     output << "interaction_mode = \"" << InteractionModeName(interaction_mode) << "\"\n";
@@ -909,3 +912,29 @@ std::vector<std::string> ParseHotwordList(std::string_view text) {
 }
 
 } // namespace voicestick
+namespace voicestick {
+static std::string g_update_source = "Hkydzt/voicestick-air";
+void SetUpdateSourceRuntime(const std::string& source) { g_update_source = source; }
+std::string UpdateSourceRepo() {
+    std::string s = g_update_source;
+    while (!s.empty() && (s.back() == '/' || s.back() == ' ')) s.pop_back();
+    if (s.rfind("http://", 0) == 0 || s.rfind("https://", 0) == 0) {
+        const auto p = s.find("github.com/");
+        if (p == std::string::npos) return "";  /* 非 github URL = 自定义 manifest 地址 */
+        s = s.substr(p + 11);
+    }
+    if (s.size() > 4 && s.substr(s.size() - 4) == ".git") s.resize(s.size() - 4);
+    const auto slash = s.find('/');
+    if (slash == std::string::npos) return "";
+    const auto rest = s.find('/', slash + 1);
+    if (rest != std::string::npos) s.resize(rest);
+    return s;
+}
+std::string UpdateSourceManifestUrl() {
+    std::string s = g_update_source;
+    if (s.rfind("http://", 0) == 0 || s.rfind("https://", 0) == 0) {
+        if (s.find("github.com/") == std::string::npos) return s;  /* 直接 manifest URL */
+    }
+    return "https://github.com/" + UpdateSourceRepo() + "/releases/latest/download/manifest.json";
+}
+}

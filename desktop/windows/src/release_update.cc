@@ -1,4 +1,5 @@
 #include "release_update.h"
+#include "app_config.h"
 
 #include "cJSON.h"
 
@@ -138,12 +139,14 @@ std::optional<LatestReleaseInfo> ParseLatestReleaseInfo(std::string_view json) {
     cJSON_Delete(root);
     if (tag.size() > 1 && (tag[0] == 'v' || tag[0] == 'V')) tag.erase(0, 1);
     if (tag.empty()) return std::nullopt;
-    if (html.empty()) html = "https://github.com/Hkydzt/voicestick-air/releases/tag/v" + tag;
+    if (html.empty()) html = "https://github.com/" + UpdateSourceRepo() + "/releases/tag/v" + tag;
     return LatestReleaseInfo{std::move(tag), std::move(html), std::move(client_zip_url), std::move(client_zip_sha256), client_zip_size};
 }
 
 std::optional<LatestReleaseInfo> FetchLatestReleaseInfo(std::string& error) {
-    const std::wstring url = L"https://api.github.com/repos/Hkydzt/voicestick-air/releases/latest";
+    const std::string repo = UpdateSourceRepo();
+    if (repo.empty()) return LatestReleaseInfo{};  /* 自定义地址: 只检查固件 manifest */
+    const std::wstring url = std::wstring(L"https://api.github.com/repos/") + std::wstring(repo.begin(), repo.end()) + L"/releases/latest";
     auto body = FetchUrl(url, error);
     if (!error.empty() || body.empty()) return std::nullopt;
     auto info = ParseLatestReleaseInfo(body);
