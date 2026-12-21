@@ -1,0 +1,3 @@
+bf5d086f03f9832187547af5eb5e2170c8c430e27a3d4392b12c6e82d2db8604  VoiceStick-0.7.0-windows-x64.zip
+652870a39e6b888f0fc2a721498809a728be117cf9cbd6f5150ed3b0beaec747  VoiceStick-0.7.0-ota.bin
+d0db4e4cbfc4a0cc779277d71e41592feaa6b356625499fce611edf0b02f2fde  VoiceStick-0.7.0-merged.bin
