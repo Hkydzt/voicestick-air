@@ -2826,8 +2826,9 @@ static void process_conditional_tilt(float gx, float gy, int64_t now)
             s_att_filt_ay += a * (gy - s_att_filt_ay);
         }
         const float kTiltGain = 2.0f;
-        const float dh = (-s_att_filt_ay - (-s_att_base_ay)) * kTiltGain;
-        const float dv = (-s_att_filt_ax - (-s_att_base_ax)) * kTiltGain;
+        /* right_up_front frame (board.c remaps): old dh=-ay == -(ax_new), old dv=-ax == ay_new. */
+        const float dh = (-(s_att_filt_ax - s_att_base_ax)) * kTiltGain;
+        const float dv = (s_att_filt_ay - s_att_base_ay) * kTiltGain;
         const float tilt_mag_deg = tilt_angle_deg(dh, dv);
         const bool tilt_horiz = fabsf(dh) >= fabsf(dv);
         const float tilt_deg = tilt_horiz ? (dh >= 0.0f ? tilt_mag_deg : -tilt_mag_deg) : 0.0f;
