@@ -1238,8 +1238,8 @@ void OverlayWindow::PaintWave(Gdiplus::Graphics& graphics, int width, int height
     }
 
     const double dock_amp_mul = 1.0 - 0.20 * dock;
-    const double dock_alpha_mul = 1.0 - 0.42 * dock;
-    const double amp_scale = level_ * 1.65 * dock_amp_mul;
+    const double dock_alpha_mul = 1.0 - 0.20 * dock;
+    const double amp_scale = level_ * 4.0 * dock_amp_mul;
     const double reveal = std::min(1.0, level_ * 3.5);
     struct Wave { double amp, freq, speed, phase, stroke; Gdiplus::Color color; };
     const Wave waves[] = {
