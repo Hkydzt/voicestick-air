@@ -2165,7 +2165,7 @@ static inline am_vec3 am_cross(am_vec3 a, am_vec3 b) {
     return am_make(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x);
 }
 
-static inline float am_soften(float r) {
+static inline __attribute__((unused)) float am_soften(float r) {
     const float dz = 1.5f, knee = 1.0f;
     const float e = fabsf(r) - dz;
     if (e <= 0.0f) return 0.0f;
@@ -2174,7 +2174,7 @@ static inline float am_soften(float r) {
 }
 
 /* Project gyro rate onto gravity-relative yaw (about UP) and pitch (about RIGHT). */
-static void am_project(am_vec3 omega, am_vec3 gravity, bool valid, float *yaw, float *pitch) {
+static void __attribute__((unused)) am_project(am_vec3 omega, am_vec3 gravity, bool valid, float *yaw, float *pitch) {
     const float n = am_len(gravity);
     if (!valid || n < 0.1f) { *yaw = omega.z; *pitch = omega.x; return; }
     const am_vec3 up = am_make(gravity.x / n, gravity.y / n, gravity.z / n);
@@ -2197,8 +2197,32 @@ static int am_take(float *v) {
     return d;
 }
 
+
+/* Port of VoiceStick games shared/air-mouse.js OneEuroFilter (Casiez et al.) */
+typedef struct { float x_prev; float dx_prev; int has; } am_one_euro_t;
+static am_one_euro_t s_am_euro_x, s_am_euro_y;
+
+static float am_one_euro_alpha(float cutoff, float dt) {
+    const float tau = 1.0f / (2.0f * 3.14159265f * cutoff);
+    return 1.0f / (1.0f + tau / (dt > 0.001f ? dt : 0.001f));
+}
+
+static float am_one_euro_filter(am_one_euro_t *f, float x, float dt) {
+    if (!f->has) { f->x_prev = x; f->dx_prev = 0.0f; f->has = 1; return x; }
+    const float d = dt > 0.002f ? dt : 0.002f;
+    const float dx = (x - f->x_prev) / d;
+    const float ad = am_one_euro_alpha(1.0f, dt);
+    f->dx_prev += ad * (dx - f->dx_prev);
+    const float cutoff = 1.8f + 0.045f * fabsf(f->dx_prev);
+    const float a = am_one_euro_alpha(cutoff, dt);
+    f->x_prev = f->x_prev + a * (x - f->x_prev);
+    return f->x_prev;
+}
+
 static void am_reset(void) {
     s_am_calibrated = false;
+    s_am_euro_x.has = 0;
+    s_am_euro_y.has = 0;
     s_am_bias = am_make(0, 0, 0);
     s_am_gravity = am_make(0, 0, 0);
     s_am_has_prev = false;
@@ -2271,18 +2295,35 @@ static void am_sample(am_vec3 raw_gyro, am_vec3 accel, int64_t now) {
                                       (accel.y - s_am_gravity.y) * f,
                                       (accel.z - s_am_gravity.z) * f));
     }
-    float yaw, pitch;
-    am_project(omega, s_am_gravity, valid_g, &yaw, &pitch);
-    yaw = am_soften(yaw);
-    pitch = am_soften(pitch);
-    if (fabsf(yaw) < 1.2f) yaw = 0.0f;
-    if (fabsf(pitch) < 1.2f) pitch = 0.0f;
-    s_am_filt_yaw = (yaw == 0.0f) ? 0.0f : (s_am_filt_yaw + 0.80f * (yaw - s_am_filt_yaw));
-    s_am_filt_pitch = (pitch == 0.0f) ? 0.0f : (s_am_filt_pitch + 0.80f * (pitch - s_am_filt_pitch));
-    const float px_per_deg = 22.0f;
-    const float xsign = -1.0f, ysign = -1.0f;
-    s_am_pend_x += xsign * px_per_deg * s_am_filt_yaw * dt;
-    s_am_pend_y += ysign * px_per_deg * s_am_filt_pitch * dt;
+    /* Ported from VoiceStick games shared/air-mouse.js AirMouseController.pushTracker:
+     * world-gravity orthogonal projection + OneEuro filter (1.8/0.045/1.0) + 1.1 dps deadzone
+     * + precision/flick curves (accel 0.55, pxPerDeg 34 x 25 = balanced preset).
+     * (vwScale/vhScale from JS are 1.0 here: firmware does not know the screen size.) */
+    const float gnorm = am_len(s_am_gravity);
+    const am_vec3 ge = gnorm > 0.01f ? am_make(s_am_gravity.x / gnorm, s_am_gravity.y / gnorm,
+                                               s_am_gravity.z / gnorm)
+                                     : am_make(0.0f, 1.0f, 0.0f);
+    const float yaw_world = omega.x * ge.x + omega.y * ge.y + omega.z * ge.z;
+    const float upright = fmaxf(0.0f, fminf(1.0f, ge.y));
+    const float raw_horiz = yaw_world + 0.58f * upright * omega.z;
+    float rx = 1.0f - ge.x * ge.x;
+    float ry = -ge.x * ge.y;
+    float rz = -ge.x * ge.z;
+    float rlen = sqrtf(rx * rx + ry * ry + rz * rz);
+    if (rlen < 0.25f) { rx = -ge.y; ry = ge.x; rz = 0.0f; rlen = sqrtf(rx * rx + ry * ry); if (rlen < 0.001f) rlen = 1.0f; }
+    const float raw_vert = (omega.x * rx + omega.y * ry + omega.z * rz) / rlen;
+
+    const float f_horiz = am_one_euro_filter(&s_am_euro_x, raw_horiz, dt);
+    const float f_vert = am_one_euro_filter(&s_am_euro_y, raw_vert, dt);
+    const float dz = 1.1f;
+    const float wx = fabsf(f_horiz) < dz ? 0.0f : (fabsf(f_horiz) - dz) * (f_horiz >= 0.0f ? 1.0f : -1.0f);
+    const float wy = fabsf(f_vert) < dz ? 0.0f : (fabsf(f_vert) - dz) * (f_vert >= 0.0f ? 1.0f : -1.0f);
+    const float ang_speed = sqrtf(wx * wx + wy * wy);
+    const float precision = ang_speed < 20.0f ? (0.76f + 0.24f * (ang_speed / 20.0f)) : 1.0f;
+    const float flick = 1.0f + 0.55f * fminf(1.3f, fmaxf(0.0f, (ang_speed - 35.0f) / 140.0f));
+    const float curve = precision * flick;
+    s_am_pend_x += -wx * dt * 34.0f * curve;
+    s_am_pend_y += -wy * dt * 25.0f * curve;
 }
 
 static void tilt_emit_direction(int d)
