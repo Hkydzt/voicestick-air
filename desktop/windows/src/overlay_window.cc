@@ -1025,7 +1025,7 @@ void OverlayWindow::PaintPreview(HDC dc) {
         graphics.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
         graphics.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHighQuality);
         const int indicator = Dp(kIndicatorSize);
-        if (mode_ == Mode::kListening && text_.empty()) PaintWave(graphics, width, height);
+        if (mode_ == Mode::kListening) PaintWave(graphics, width, height);
         else PaintIndicator(graphics, Dp(kHorizontalPadding), (height - indicator) / 2, indicator);
     }
     BitBlt(dc, 0, 0, width, height, frame_dc_, 0, 0, SRCCOPY);
@@ -1209,24 +1209,57 @@ void OverlayWindow::PaintText(void* bits, int width, int height) {
 }
 
 void OverlayWindow::PaintWave(Gdiplus::Graphics& graphics, int width, int height) {
-    struct Wave { double amp, freq, speed, phase, stroke; Gdiplus::Color color; };
-    const double reveal = std::min(1., level_ * 3.5);
-    const Wave waves[] = {
-        {5.2,.095,.78,3.1,1.6,Gdiplus::Color(BYTE(107 * reveal),41,194,217)},
-        {7.5,.078,1.28,1.7,2.2,Gdiplus::Color(BYTE(140 * reveal),97,117,245)},
-        {10.5,.055,1.,0.,2.4 + .6 * reveal,Gdiplus::Color(BYTE(115 + 120 * reveal),36,138,242)}
-    };
-    for (auto& wave : waves) {
-        Gdiplus::PointF points[161];
-        for (int i = 0; i <= 160; ++i) {
-            double t = i / 160., envelope = std::sin(t * 3.14159265);
-            double y = std::sin((10 + 240 * t) * wave.freq - wave_phase_ * wave.speed + wave.phase) *
-                       wave.amp * level_ * 1.65 * envelope * envelope;
-            points[i] = {width * .5f + DpF(240) * float(t - .5), height * .5f + DpF(1) * float(y)};
-        }
-        Gdiplus::Pen pen(wave.color, DpF(1) * float(wave.stroke));
+    const double dock = text_.empty() ? 0.0 : 1.0;
+    const float centered_span = DpF(164);
+    const float docked_span = std::max(centered_span, static_cast<float>(width) - DpF(56));
+    const float span = centered_span + (docked_span - centered_span) * static_cast<float>(dock);
+    const float left_x = (static_cast<float>(width) - span) * 0.5f;
+    const float right_x = left_x + span;
+    const float centered_y = static_cast<float>(height) * 0.5f;
+    const float docked_y = static_cast<float>(height) - DpF(13);
+    const float mid_y = centered_y + (docked_y - centered_y) * static_cast<float>(dock);
+
+    const double idle_alpha = 0.45 * (1.0 - 0.36 * dock);
+    const double base_stroke = 2.4 * (1.0 - 0.30 * dock);
+    if (level_ <= 0.001) {
+        Gdiplus::Pen pen(
+            Gdiplus::Color(static_cast<BYTE>(std::lround(idle_alpha * 255.0)), 36, 138, 242),
+            DpF(1) * static_cast<float>(base_stroke));
         pen.SetStartCap(Gdiplus::LineCapRound);
         pen.SetEndCap(Gdiplus::LineCapRound);
+        graphics.DrawLine(&pen, left_x, mid_y, right_x, mid_y);
+        return;
+    }
+
+    const double dock_amp_mul = 1.0 - 0.68 * dock;
+    const double dock_alpha_mul = 1.0 - 0.42 * dock;
+    const double amp_scale = level_ * 1.65 * dock_amp_mul;
+    const double reveal = std::min(1.0, level_ * 3.5);
+    struct Wave { double amp, freq, speed, phase, stroke; Gdiplus::Color color; };
+    const Wave waves[] = {
+        {5.2 * amp_scale, 0.095, 0.78, 3.1, 1.6 * (1.0 - 0.30 * dock),
+         Gdiplus::Color(static_cast<BYTE>(std::lround(0.42 * 255.0 * reveal * dock_alpha_mul)), 41, 194, 217)},
+        {7.5 * amp_scale, 0.078, 1.28, 1.7, 2.2 * (1.0 - 0.32 * dock),
+         Gdiplus::Color(static_cast<BYTE>(std::lround(0.55 * 255.0 * reveal * dock_alpha_mul)), 97, 117, 245)},
+        {10.5 * amp_scale, 0.055, 1.0, 0.0, base_stroke + (0.6 * (1.0 - 0.5 * dock)) * reveal,
+         Gdiplus::Color(static_cast<BYTE>(std::lround((0.45 + 0.47 * reveal) * 255.0 * dock_alpha_mul)), 36, 138, 242)}
+    };
+    const float inv_dp = 1.0f / std::max(0.5f, DpF(1));
+    for (const auto& wave : waves) {
+        Gdiplus::PointF points[161];
+        for (int i = 0; i <= 160; ++i) {
+            const double t = i / 160.0;
+            const double env = std::sin(t * 3.14159265);
+            const float px = left_x + span * static_cast<float>(t);
+            const double local_dp = (px - left_x) * inv_dp + 10.0;
+            const double y = std::sin(local_dp * wave.freq - wave_phase_ * wave.speed + wave.phase) *
+                             wave.amp * env * env;
+            points[i] = {px, mid_y + DpF(1) * static_cast<float>(y)};
+        }
+        Gdiplus::Pen pen(wave.color, DpF(1) * static_cast<float>(wave.stroke));
+        pen.SetStartCap(Gdiplus::LineCapRound);
+        pen.SetEndCap(Gdiplus::LineCapRound);
+        pen.SetLineJoin(Gdiplus::LineJoinRound);
         graphics.DrawLines(&pen, points, 161);
     }
 }

@@ -1177,7 +1177,6 @@ void VoiceStickCoordinator::HandlePrimaryButtonDown(std::uint32_t session_id, co
         debug_audio_recorder_.Start(device_id, session_id);
         SetSessionState(SessionState::kRecording, "primary_down");
     }
-    ArmGesture(device_id);
     meter_.reset(opus_decoder_create(16000, 1, nullptr), opus_decoder_destroy);
     ui_->ShowListening(OutputProfileForDevice(active_device_id_), active_device_id_);
     SendUiStateForActiveDevice("recording");
@@ -1345,10 +1344,16 @@ void VoiceStickCoordinator::MeterAudio(const AudioStreamFrame& frame) {
     opus_int16 pcm[1920];
     const int count = opus_decode(meter_.get(), frame.payload.data(), static_cast<opus_int32>(frame.payload.size()),
                                   pcm, 1920, 0);
-    if (count <= 0 || received_audio_frames_ <= 3) return;
+    if (count <= 0) {
+        if (received_audio_frames_ <= 5) LogCoordinatorLine("meter decode: count=" + std::to_string(count) + " bytes=" + std::to_string(frame.payload.size()));
+        return;
+    }
+    if (received_audio_frames_ <= 3) return;
     double energy = 0;
     for (int i = 0; i < count; ++i) energy += double(pcm[i]) * pcm[i];
     const double rms = std::sqrt(energy / count);
+    if (received_audio_frames_ <= 5 || received_audio_frames_ % 25 == 0)
+        LogCoordinatorLine("meter: n=" + std::to_string(count) + " rms=" + std::to_string((int)rms));
     if (on_audio_level) on_audio_level(std::clamp((rms - 620.) / 2600., 0., 1.));
 }
 
