@@ -2199,6 +2199,8 @@ static int am_take(float *v) {
 
 static void am_reset(void) {
     s_am_calibrated = false;
+    s_am_bias = am_make(0, 0, 0);
+    s_am_gravity = am_make(0, 0, 0);
     s_am_has_prev = false;
     s_am_prev_us = 0;
     s_am_window_start_us = 0;
@@ -2212,38 +2214,14 @@ static void am_reset(void) {
     s_am_cal_has_prev = false;
 }
 
-/* Calibration MUST anchor to a truly still pose. We only accumulate gyro/accel
- * while the device is stationary (low angular rate AND stable accel) and require
- * ~0.5 s of such samples. Any motion discards the window and restarts, so a
- * moving pose can never become the zero/bias baseline (which would cause drift). */
+/* 试验版（手势菜单同款）: 首帧 accel 方向直接作为 gravity，不再等 0.5 s 静止校准。
+ * gyro bias 从 0 开始，由 am_sample 的低速慢跟踪持续收敛。 */
 static void am_calibrate(am_vec3 gyro, am_vec3 accel, int64_t now) {
-    const float gn = am_len(gyro);
-    const float an = am_len(accel);
-    const bool accel_stable = !s_am_cal_has_prev ||
-                              am_len(am_sub(accel, s_am_cal_prev_accel)) < 0.04f;
-    s_am_cal_prev_accel = accel;
-    s_am_cal_has_prev = true;
-    const bool still = s_am_fast_cal
-                           ? ((gn < 6.0f) && (an > 0.82f && an < 1.18f))
-                           : ((gn < 1.8f) && (an > 0.85f && an < 1.15f) && accel_stable);
-    if (!still) {
-        /* Motion: discard the candidate window, wait for stillness again. */
-        s_am_cal_n = 0;
-        s_am_cal_gyro_sum = am_make(0, 0, 0);
-        s_am_cal_accel_sum = am_make(0, 0, 0);
-        s_am_window_start_us = now;
-        return;
-    }
-    if (s_am_cal_n == 0) s_am_window_start_us = now;
-    s_am_cal_gyro_sum = am_add(s_am_cal_gyro_sum, gyro);
-    s_am_cal_accel_sum = am_add(s_am_cal_accel_sum, accel);
-    s_am_cal_n++;
-    const bool enough_samples = (s_am_cal_n >= (s_am_fast_cal ? 8 : 20));
-    const bool enough_time = (now - s_am_window_start_us >= (s_am_fast_cal ? 250000 : 500000));
-    if (!enough_samples || !enough_time) return;
-    const float inv = 1.0f / (float)s_am_cal_n;
-    s_am_bias = am_make(s_am_cal_gyro_sum.x * inv, s_am_cal_gyro_sum.y * inv, s_am_cal_gyro_sum.z * inv);
-    s_am_gravity = am_make(s_am_cal_accel_sum.x * inv, s_am_cal_accel_sum.y * inv, s_am_cal_accel_sum.z * inv);
+    (void)gyro;
+    (void)now;
+    if (am_len(accel) < 0.1f) return;
+    s_am_gravity = accel;
+    s_am_bias = am_make(0, 0, 0);
     s_am_calibrated = true;
 }
 
@@ -2257,6 +2235,14 @@ static void am_sample(am_vec3 raw_gyro, am_vec3 accel, int64_t now) {
     am_vec3 omega = am_sub(raw_gyro, s_am_bias);
     const float an = am_len(accel);
     const bool valid_g = fabsf(an - 1.0f) <= 0.20f;
+    /* 手势菜单同款 bias 慢跟踪: 低角速度时把 zero 慢慢拉向当前读数，无需静止窗口。 */
+    if (valid_g && am_len(raw_gyro) < 4.5f) {
+        const float bf = 0.02f;
+        s_am_bias = am_add(s_am_bias, am_make((raw_gyro.x - s_am_bias.x) * bf,
+                                               (raw_gyro.y - s_am_bias.y) * bf,
+                                               (raw_gyro.z - s_am_bias.z) * bf));
+        omega = am_sub(raw_gyro, s_am_bias);
+    }
     s_am_moving = false;
     const bool steady = fabsf(an - 1.0f) <= 0.06f &&
                         am_len(am_sub(accel, s_am_prev_accel)) <= 0.025f &&
@@ -2289,6 +2275,8 @@ static void am_sample(am_vec3 raw_gyro, am_vec3 accel, int64_t now) {
     am_project(omega, s_am_gravity, valid_g, &yaw, &pitch);
     yaw = am_soften(yaw);
     pitch = am_soften(pitch);
+    if (fabsf(yaw) < 1.2f) yaw = 0.0f;
+    if (fabsf(pitch) < 1.2f) pitch = 0.0f;
     s_am_filt_yaw = (yaw == 0.0f) ? 0.0f : (s_am_filt_yaw + 0.80f * (yaw - s_am_filt_yaw));
     s_am_filt_pitch = (pitch == 0.0f) ? 0.0f : (s_am_filt_pitch + 0.80f * (pitch - s_am_filt_pitch));
     const float px_per_deg = 22.0f;
