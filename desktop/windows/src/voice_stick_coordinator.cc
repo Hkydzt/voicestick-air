@@ -904,6 +904,7 @@ void VoiceStickCoordinator::HandleButtonEvent(const std::string& device_id,
                                               bool is_down,
                                               std::uint32_t timestamp_ms) {
     if (!CanUseDeviceInput(device_id)) return;
+    if (motion_bridge_ && motion_bridge_->HandleButton(device_id, button, is_down, timestamp_ms)) return;
     if (gesture_.Visible() && gesture_device_ != device_id) return;
     if (gesture_device_ == device_id && gesture_.Visible()) {
         if (button == "primary" && !is_down) EndGesture(true);
@@ -1357,7 +1358,21 @@ void VoiceStickCoordinator::MeterAudio(const AudioStreamFrame& frame) {
     if (on_audio_level) on_audio_level(std::clamp((rms - 620.) / 2600., 0., 1.));
 }
 
+void VoiceStickCoordinator::SetMotionBridge(MotionBridge* bridge) {
+    if (motion_bridge_) motion_bridge_->on_device_released = nullptr;
+    motion_bridge_ = bridge;
+    if (motion_bridge_) {
+        motion_bridge_->on_device_released = [this](const std::string& id) { RestoreVoiceMode(id); };
+    }
+}
+
+std::vector<MotionDevice> VoiceStickCoordinator::ConnectedMotionDevices() {
+    return {};
+}
+
 void VoiceStickCoordinator::HandleImuFrame(const ImuStreamFrame& frame, const std::string& device_id) {
+    if (motion_bridge_) motion_bridge_->ReceiveImuFrame(device_id, frame);
+    if (motion_bridge_ && motion_bridge_->OwnsDevice(device_id)) return;
     if (gesture_device_ == device_id && !CanArmGesture(device_id)) EndGesture();
     if (gesture_device_ == device_id && frame.gx && frame.gy && frame.gz) {
         const auto& cap = device_imu_caps_.at(device_id);

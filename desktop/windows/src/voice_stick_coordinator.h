@@ -2,6 +2,7 @@
 
 #include "app_config.h"
 #include "gesture_tracker.h"
+#include "motion_input.h"
 struct OpusDecoder;
 #include "asr_protocol.h"
 #include "ble_protocol.h"
@@ -339,6 +340,8 @@ public:
     /* Toggle the foreground app in/out of the switch whitelist (ButtonAction::kSaveApp). */
     std::function<void(const std::string& device_id)> on_save_app;
     std::function<void(double)> on_audio_level;
+    void SetMotionBridge(MotionBridge* bridge);
+    std::vector<MotionDevice> ConnectedMotionDevices();
     std::function<void(GestureAction, double)> on_gesture_menu;
     std::function<void()> on_hide_gesture_menu;
     std::function<void(GestureAction, const std::string&)> on_gesture_action;
@@ -540,6 +543,7 @@ private:
     std::vector<std::string> paired_device_ids_;
     std::map<std::string, ButtonGestureDetector> button_gesture_detectors_;
     mutable std::mutex button_gesture_mutex_;
+    MotionBridge* motion_bridge_ = nullptr;
     std::shared_ptr<OpusDecoder> meter_;
     GestureTracker gesture_;
     std::optional<std::string> gesture_device_;
