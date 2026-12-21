@@ -1434,26 +1434,9 @@ void Win32App::PromptGamesAuthorization(MotionWebBridgeWin::ClientId id, const s
     using Authorization = MotionWebBridgeWin::Authorization;
     auto decision = Authorization::kDeny;
     if (motion_bridge_->IsAwaitingAuthorization(id)) {
-        constexpr int kAllowOnce = 101;
-        constexpr int kAllowAlways = 102;
-        const TASKDIALOG_BUTTON buttons[] = {
-            {kAllowAlways, L"Allow Always"}, {kAllowOnce, L"Allow Once"}, {IDCANCEL, L"Deny"},
-        };
-        const auto heading = L"Allow " + Utf16(origin) + L" to use VoiceStick?";
-        TASKDIALOGCONFIG dialog{};
-        dialog.cbSize = sizeof(dialog);
-        dialog.hwndParent = game_window_ && game_window_->Window() ? game_window_->Window() : hwnd_;
-        dialog.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION | TDF_SIZE_TO_CONTENT;
-        dialog.pszWindowTitle = L"VoiceStick Games";
-        dialog.pszMainInstruction = heading.c_str();
-        dialog.pszContent = L"This website wants to use your VoiceStick's motion and buttons for games.";
-        dialog.cButtons = static_cast<UINT>(std::size(buttons));
-        dialog.pButtons = buttons;
-        dialog.nDefaultButton = IDCANCEL;
-        int picked = IDCANCEL;
-        if (SUCCEEDED(TaskDialogIndirect(&dialog, &picked, nullptr, nullptr))) {
-            if (picked == kAllowOnce) decision = Authorization::kAllowOnce;
-            if (picked == kAllowAlways) decision = Authorization::kAllowAlways;
+        const auto text = L"Allow " + Utf16(origin) + L" to use VoiceStick's motion and buttons for games? Yes = Allow Once, No = Deny";
+        if (MessageBoxW(hwnd_, text.c_str(), L"VoiceStick Games", MB_YESNO | MB_ICONQUESTION) == IDYES) {
+            decision = Authorization::kAllowOnce;
         }
     }
     if (motion_bridge_) motion_bridge_->CompleteAuthorization(id, decision);
