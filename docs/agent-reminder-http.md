@@ -1,5 +1,18 @@
 # Agent 完成提醒 — HTTP/WiFi 方案
 
+## Windows 本机自动提醒
+
+打开托盘「设置 → Agent 提醒」，启用提醒，点击「扫描本机 Agent…」，逐个确认添加 UMACode 和 ChatGPT（含 Codex），保存并关闭设置。设备与电脑需处于能接收 UDP 广播的同一局域网。按设备主键确认后，客户端尝试唤起对应应用，不定位到具体对话。
+
+客户端每约两秒检查一次已选应用的默认会话目录。首次扫描跳过已有记录，后续仅在本机解析新增记录。已配对设备通过局域网查询，客户端按照 Air 上游协议向对应设备单播。自动提醒包含应用名、固定完成提示、提醒 ID 和队列信息，不包含会话正文或路径。无需修改应用配置或额外运行 HTTP 脚本。
+
+| 应用 | 当前支持的本地事件 |
+| --- | --- |
+| UMACode | `~/.uma/sessions/**/session.v4.jsonl.zstd` 中的 `turn/end`，且 `data.reason.kind` 为 `completed` |
+| ChatGPT（含 Codex） | `~/.codex/sessions/**/rollout-*.jsonl` 中的 `event_msg`，且 `payload.type` 为 `task_complete` |
+
+普通网页聊天、没有写入这些文件的任务及自定义会话目录不在支持范围内。应用升级后若记录格式变化，自动提醒可能需要适配。关闭「启用 Agent 提醒」可停止监听。
+
 ## 目标
 Agent（Claude Code / Claude Desktop / DSH / 其他）完成后：
 1. 客户端收到通用 HTTP 通知；

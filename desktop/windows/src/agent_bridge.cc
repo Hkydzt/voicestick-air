@@ -1,3 +1,5 @@
+#include "agent_sessions.h"
+#include <cstdlib>
 #include "agent_bridge.h"
 
 #include <winsock2.h>
@@ -171,6 +173,16 @@ bool ActivateWindowForExecutable(const wchar_t* exe_suffix, bool maximize = fals
 }
 
 void OpenTarget(const std::string& kind, const std::string& url) {
+    if (kind == "umacode" || kind == "chatgpt") {
+        const bool uma = kind == "umacode";
+        if (uma ? ActivateWindowForExecutable(L"\\UMACode.exe") :
+                  (ActivateWindowForExecutable(L"\\ChatGPT.exe") ||
+                   ActivateWindowForExecutable(L"\\Codex.exe"))) return;
+        const auto target = uma ? L"shell:AppsFolder\\studio.uma.desktop" :
+                                  L"shell:AppsFolder\\OpenAI.Codex_2p2nqsd0c76g0!App";
+        ShellExecuteW(nullptr, L"open", target, nullptr, nullptr, SW_SHOWNORMAL);
+        return;
+    }
     if (kind == "claude_desktop") {
         if (ActivateWindowForExecutable(L"claude.exe")) return;
         ShellExecuteW(nullptr, L"open", L"claude://", nullptr, nullptr, SW_SHOWNORMAL);
@@ -250,6 +262,27 @@ public:
             return false;
         }
         running_ = true;
+        const auto* home = _wgetenv(L"USERPROFILE");
+        if (home && (std::find(allowed_agents.begin(), allowed_agents.end(), "umacode") != allowed_agents.end() ||
+                     std::find(allowed_agents.begin(), allowed_agents.end(), "chatgpt") != allowed_agents.end())) {
+            session_thread_ = std::thread([this, sessions = AgentSessions(home, allowed_agents)]() mutable {
+                unsigned sequence = 0;
+                while (running_) {
+                    for (const auto& id : sessions.Poll()) {
+                        Item item;
+                        item.id = id + "-" + std::to_string(GetTickCount64()) + "-" + std::to_string(++sequence);
+                        item.agent = id == "umacode" ? "UMACode" : "ChatGPT";
+                        item.title = "任务完成";
+                        item.message = item.agent + " 已完成任务";
+                        item.agent_id = id;
+                        item.open_kind = id;
+                        Enqueue(std::move(item));
+                    }
+                    for (int i = 0; running_ && i < 20; ++i)
+                        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                }
+            });
+        }
         http_thread_ = std::thread([this] { HttpLoop(); });
         udp_thread_ = std::thread([this] { UdpLoop(); });
         return true;
@@ -267,6 +300,7 @@ public:
             closesocket(udp_socket_);
             udp_socket_ = INVALID_SOCKET;
         }
+        if (session_thread_.joinable()) session_thread_.join();
         if (http_thread_.joinable()) http_thread_.join();
         if (udp_thread_.joinable()) udp_thread_.join();
         WSACleanup();
@@ -348,6 +382,10 @@ private:
             }
         }
         cJSON_Delete(root);
+        Enqueue(std::move(item));
+    }
+
+    void Enqueue(Item item) {
         if (item.id.empty()) return;
         const std::string agent_key = CanonicalAgentKey(item.agent_id.empty() ? item.agent : item.agent_id);
         if (!allowed_agent_keys_.empty() &&
@@ -582,6 +620,7 @@ private:
     std::atomic<bool> running_{false};
     SOCKET http_socket_ = INVALID_SOCKET;
     SOCKET udp_socket_ = INVALID_SOCKET;
+    std::thread session_thread_;
     std::thread http_thread_;
     std::thread udp_thread_;
     std::mutex mutex_;
