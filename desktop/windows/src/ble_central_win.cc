@@ -1093,6 +1093,8 @@ winrt::fire_and_forget BleCentralWin::ConnectDeviceAsync(std::uint64_t bluetooth
                                                          bool pairing) {
     auto session = std::make_shared<DeviceSession>();
     session->device = ConnectedDevice{device_id, local_name.empty() ? "VS-" + device_id : local_name};
+    session->bluetooth_address = bluetooth_address;
+    session->address_kind = address_kind;
 
     auto detach_device_handlers = [device_id](std::shared_ptr<DeviceSession> s) {
         if (!s || !s->ble_device) return;
@@ -2534,7 +2536,30 @@ void BleCentralWin::HandleDeviceDisconnected(const std::string& device_id,
             }
         }).detach();
     }
-    if (removed) CloseSession(std::move(removed));
+    std::uint64_t reconnect_address = 0;
+    BluetoothAddressKind reconnect_kind = BluetoothAddressKind::kUnspecified;
+    std::string reconnect_name;
+    if (removed) {
+        reconnect_address = removed->bluetooth_address;
+        reconnect_kind = removed->address_kind;
+        reconnect_name = removed->device.name;
+        CloseSession(std::move(removed));
+    }
+    /* Windows may miss the reconnect advertisement after a peripheral reboots;
+     * retry with the last connected address so the retry path bypasses the
+     * stale GATT cache. (upstream 0.7.1 2f7baf8, adapted to our fork) */
+    if (reconnect_address != 0 && !shutting_down_ && !pairing_dialog_open_ && !update_session &&
+        !wifi_pending && paired_device_ids_.contains(device_id)) {
+        std::weak_ptr<BleCentralWin> weak = weak_from_this();
+        std::thread([weak, device_id, reconnect_address, reconnect_kind, reconnect_name] {
+            std::this_thread::sleep_for(std::chrono::milliseconds(500));
+            if (auto self = weak.lock()) {
+                self->DispatchToUiThread([self, device_id, reconnect_address, reconnect_kind, reconnect_name] {
+                    self->StartDirectConnect(device_id, reconnect_address, reconnect_kind, reconnect_name, false);
+                });
+            }
+        }).detach();
+    }
     LogBleLine("device disconnected VS-" + device_id + "; restarting scan for reconnection");
     DispatchToUiThread([this, restart_scan = (!update_session && !wifi_pending)] {
         PublishConnections();
