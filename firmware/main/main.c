@@ -2219,8 +2219,123 @@ static float am_one_euro_filter(am_one_euro_t *f, float x, float dt) {
     return f->x_prev;
 }
 
+
+/* ---- Port of game-shell.js SixAxisTracker gEst (Mahony AHRS quaternion + rawGEst) ---- */
+static struct {
+    float raw_gyro_bias[3];
+    am_vec3 raw_g_est;
+    float quat[4];
+    float mahony_err_int[3];
+    am_vec3 g_est;
+    float quiet_sec;
+    int boot_quiet_samples;
+    int sample_count;
+} s_six;
+
+static void am_sixaxis_reset(void) {
+    memset(&s_six, 0, sizeof(s_six));
+    s_six.quat[0] = 1.0f;
+    s_six.raw_g_est = am_make(0.0f, 1.0f, 0.0f);
+    s_six.g_est = am_make(0.0f, 1.0f, 0.0f);
+}
+
+static void am_six_quat_from_up(am_vec3 a, float *q) {
+    const float dot = fmaxf(-1.0f, fminf(1.0f, a.y));
+    if (dot > 0.99999f) { q[0] = 1.0f; q[1] = 0.0f; q[2] = 0.0f; q[3] = 0.0f; return; }
+    if (dot < -0.99999f) { q[0] = 0.0f; q[1] = 1.0f; q[2] = 0.0f; q[3] = 0.0f; return; }
+    const float w = 1.0f + dot;
+    const float x = -a.z;
+    const float z = a.x;
+    const float inv = 1.0f / (sqrtf(w * w + x * x + z * z) + 1e-12f);
+    q[0] = w * inv; q[1] = x * inv; q[2] = 0.0f; q[3] = z * inv;
+}
+
+static void am_sixaxis_update(am_vec3 raw_acc, am_vec3 raw_gyr, float dt) {
+    const float aMag = am_len(raw_acc) > 0.0001f ? am_len(raw_acc) : 1.0f;
+    const float rawGMag = am_len(raw_gyr);
+    const bool at_rest = fabsf(aMag - 1.0f) < 0.06f && rawGMag < 3.5f;
+    s_six.quiet_sec = at_rest ? s_six.quiet_sec + dt : 0.0f;
+    if (at_rest && s_six.boot_quiet_samples < 25) {
+        s_six.boot_quiet_samples++;
+        const float aBoot = 0.25f;
+        s_six.raw_gyro_bias[0] += (raw_gyr.x - s_six.raw_gyro_bias[0]) * aBoot;
+        s_six.raw_gyro_bias[1] += (raw_gyr.y - s_six.raw_gyro_bias[1]) * aBoot;
+        s_six.raw_gyro_bias[2] += (raw_gyr.z - s_six.raw_gyro_bias[2]) * aBoot;
+    } else if (s_six.quiet_sec > 0.20f) {
+        const float a = fminf(1.0f, dt * 1.6f);
+        s_six.raw_gyro_bias[0] += (raw_gyr.x - s_six.raw_gyro_bias[0]) * a;
+        s_six.raw_gyro_bias[1] += (raw_gyr.y - s_six.raw_gyro_bias[1]) * a;
+        s_six.raw_gyro_bias[2] += (raw_gyr.z - s_six.raw_gyro_bias[2]) * a;
+    }
+    const am_vec3 unbiased = am_make(raw_gyr.x - s_six.raw_gyro_bias[0],
+                                     raw_gyr.y - s_six.raw_gyro_bias[1],
+                                     raw_gyr.z - s_six.raw_gyro_bias[2]);
+    if (s_six.sample_count == 0) {
+        s_six.raw_g_est = am_make(raw_acc.x / aMag, raw_acc.y / aMag, raw_acc.z / aMag);
+    } else {
+        const float rRad = 3.14159265f / 180.0f;
+        const am_vec3 rw = am_make(unbiased.x * rRad * dt, unbiased.y * rRad * dt, unbiased.z * rRad * dt);
+        const am_vec3 rc = am_cross(rw, s_six.raw_g_est);
+        float rx = s_six.raw_g_est.x - rc.x;
+        float ry = s_six.raw_g_est.y - rc.y;
+        float rz = s_six.raw_g_est.z - rc.z;
+        if (fabsf(aMag - 1.0f) < 0.22f) {
+            const float k = rawGMag < 30.0f ? 0.08f : 0.025f;
+            rx += (raw_acc.x / aMag - rx) * k;
+            ry += (raw_acc.y / aMag - ry) * k;
+            rz += (raw_acc.z / aMag - rz) * k;
+        }
+        const float rn = sqrtf(rx * rx + ry * ry + rz * rz) + 1e-12f;
+        s_six.raw_g_est = am_make(rx / rn, ry / rn, rz / rn);
+    }
+    const am_vec3 a_norm = am_make(raw_acc.x / aMag, raw_acc.y / aMag, raw_acc.z / aMag);
+    const float deg2rad = 3.14159265f / 180.0f;
+    if (s_six.sample_count == 0) {
+        am_six_quat_from_up(a_norm, s_six.quat);
+        s_six.mahony_err_int[0] = s_six.mahony_err_int[1] = s_six.mahony_err_int[2] = 0.0f;
+    } else {
+        float qw = s_six.quat[0], qx = s_six.quat[1], qy = s_six.quat[2], qz = s_six.quat[3];
+        const float gvx = 2.0f * (qx * qy + qw * qz);
+        const float gvy = qw * qw - qx * qx + qy * qy - qz * qz;
+        const float gvz = 2.0f * (qy * qz - qw * qx);
+        float wx = unbiased.x * deg2rad;
+        float wy = unbiased.y * deg2rad;
+        float wz = unbiased.z * deg2rad;
+        const float aErr = fabsf(aMag - 1.0f);
+        const float gyroMag = am_len(unbiased);
+        if (aErr < 0.14f && gyroMag < 120.0f) {
+            const bool strict = aErr < 0.06f && gyroMag < 32.0f;
+            const float kp = strict ? 2.6f : 0.75f;
+            const float ki = strict ? 0.08f : 0.012f;
+            const float ex = a_norm.y * gvz - a_norm.z * gvy;
+            const float ey = a_norm.z * gvx - a_norm.x * gvz;
+            const float ez = a_norm.x * gvy - a_norm.y * gvx;
+            s_six.mahony_err_int[0] = fmaxf(-0.25f, fminf(0.25f, s_six.mahony_err_int[0] + ex * ki * dt));
+            s_six.mahony_err_int[1] = fmaxf(-0.25f, fminf(0.25f, s_six.mahony_err_int[1] + ey * ki * dt));
+            s_six.mahony_err_int[2] = fmaxf(-0.25f, fminf(0.25f, s_six.mahony_err_int[2] + ez * ki * dt));
+            wx += kp * ex + s_six.mahony_err_int[0];
+            wy += kp * ey + s_six.mahony_err_int[1];
+            wz += kp * ez + s_six.mahony_err_int[2];
+        }
+        const float hdt = 0.5f * dt;
+        const float dw = (-qx * wx - qy * wy - qz * wz) * hdt;
+        const float dx = (qw * wx + qy * wz - qz * wy) * hdt;
+        const float dy = (qw * wy - qx * wz + qz * wx) * hdt;
+        const float dz = (qw * wz + qx * wy - qy * wx) * hdt;
+        qw += dw; qx += dx; qy += dy; qz += dz;
+        const float qInv = 1.0f / (sqrtf(qw * qw + qx * qx + qy * qy + qz * qz) + 1e-12f);
+        s_six.quat[0] = qw * qInv; s_six.quat[1] = qx * qInv; s_six.quat[2] = qy * qInv; s_six.quat[3] = qz * qInv;
+    }
+    const float fqw = s_six.quat[0], fqx = s_six.quat[1], fqy = s_six.quat[2], fqz = s_six.quat[3];
+    s_six.g_est = am_make(2.0f * (fqx * fqy + fqw * fqz),
+                          fqw * fqw - fqx * fqx + fqy * fqy - fqz * fqz,
+                          2.0f * (fqy * fqz - fqw * fqx));
+    s_six.sample_count++;
+}
+
 static void am_reset(void) {
     s_am_calibrated = false;
+    am_sixaxis_reset();
     s_am_euro_x.has = 0;
     s_am_euro_y.has = 0;
     s_am_bias = am_make(0, 0, 0);
@@ -2256,6 +2371,7 @@ static void am_sample(am_vec3 raw_gyro, am_vec3 accel, int64_t now) {
     s_am_has_prev = true;
     if (!s_am_calibrated) { am_calibrate(raw_gyro, accel, now); s_am_prev_accel = accel; return; }
     const float dt = (elapsed > 0) ? ((float)elapsed * 0.000001f) : 0.01f;
+    am_sixaxis_update(accel, raw_gyro, dt);
     am_vec3 omega = am_sub(raw_gyro, s_am_bias);
     const float an = am_len(accel);
     const bool valid_g = fabsf(an - 1.0f) <= 0.20f;
@@ -2299,10 +2415,7 @@ static void am_sample(am_vec3 raw_gyro, am_vec3 accel, int64_t now) {
      * world-gravity orthogonal projection + OneEuro filter (1.8/0.045/1.0) + 1.1 dps deadzone
      * + precision/flick curves (accel 0.55, pxPerDeg 34 x 25 = balanced preset).
      * (vwScale/vhScale from JS are 1.0 here: firmware does not know the screen size.) */
-    const float gnorm = am_len(s_am_gravity);
-    const am_vec3 ge = gnorm > 0.01f ? am_make(s_am_gravity.x / gnorm, s_am_gravity.y / gnorm,
-                                               s_am_gravity.z / gnorm)
-                                     : am_make(0.0f, 1.0f, 0.0f);
+    const am_vec3 ge = s_six.g_est;
     const float yaw_world = omega.x * ge.x + omega.y * ge.y + omega.z * ge.z;
     const float upright = fmaxf(0.0f, fminf(1.0f, ge.y));
     const float raw_horiz = yaw_world + 0.58f * upright * omega.z;
@@ -2323,7 +2436,7 @@ static void am_sample(am_vec3 raw_gyro, am_vec3 accel, int64_t now) {
     const float flick = 1.0f + 0.55f * fminf(1.3f, fmaxf(0.0f, (ang_speed - 35.0f) / 140.0f));
     const float curve = precision * flick;
     s_am_pend_x += -wx * dt * 34.0f * curve;
-    s_am_pend_y += -wy * dt * 25.0f * curve;
+    s_am_pend_y += wy * dt * 25.0f * curve;
 }
 
 static void tilt_emit_direction(int d)
