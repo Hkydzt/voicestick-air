@@ -940,7 +940,9 @@ void VoiceStickCoordinator::HandleButtonGesture(const std::string& device_id,
         if (task_switch_active_) {
             if (input_injector_) input_injector_->TaskSwitchEnd();
             task_switch_active_ = false;
-            ble_->SetTiltMode(device_id, false);
+            ble_->StopImu(device_id);
+            task_switch_device_.clear();
+            task_switch_tracker_ = GestureTracker();
         }
         if (wheel_mode_active_) {
             ble_->SetWheelMode(device_id, false);
@@ -1039,9 +1041,12 @@ void VoiceStickCoordinator::ExecuteButtonAction(const std::string& device_id, Bu
             if (gesture == ButtonGesture::kLongPress) {
                 input_injector_->TaskSwitchBegin();  // hold: switcher stays until release
                 task_switch_active_ = true;
-                /* Tilt is only meaningful while cycling the switcher, so the IMU
-                 * stays off the rest of the time. */
-                ble_->SetTiltMode(device_id, true);
+                task_switch_device_ = device_id;
+                task_switch_tracker_ = GestureTracker();
+                task_switch_tracker_.OpenNow();
+                task_switch_renew_ms_ = 0;
+                /* 手势菜单同款陀螺仪转角检测（50Hz 6axis IMU）替代固件倾角 */
+                ble_->StartImu(device_id, "6axis", 50, 5000);
             } else {
                 input_injector_->SwitchTask();       // quick switch for click gestures
             }
@@ -1388,6 +1393,22 @@ std::vector<MotionDevice> VoiceStickCoordinator::ConnectedMotionDevices() {
 void VoiceStickCoordinator::HandleImuFrame(const ImuStreamFrame& frame, const std::string& device_id) {
     if (motion_bridge_) motion_bridge_->ReceiveImuFrame(device_id, frame);
     if (motion_bridge_ && motion_bridge_->OwnsDevice(device_id)) return;
+    if (task_switch_active_ && device_id == task_switch_device_ && frame.gx && frame.gy && frame.gz) {
+        const auto& ts_cap = device_imu_caps_.at(device_id);
+        const double ts_a = ts_cap.accel_lsb_per_g, ts_g = ts_cap.gyro_lsb_per_dps;
+        const int ts_before = static_cast<int>(task_switch_tracker_.Selected());
+        task_switch_tracker_.Push(frame.timestamp_ms, frame.ax / ts_a, frame.ay / ts_a, frame.az / ts_a,
+                                  *frame.gx / ts_g, *frame.gy / ts_g, *frame.gz / ts_g);
+        const int ts_now = static_cast<int>(task_switch_tracker_.Selected());
+        if (ts_now != ts_before && input_injector_) {
+            const int n = std::abs(ts_now - ts_before);
+            for (int i = 0; i < n; ++i) input_injector_->TaskSwitchStep(ts_now > ts_before);
+        }
+        if (frame.timestamp_ms - task_switch_renew_ms_ >= 2000) {
+            ble_->RenewImu(device_id, 5000);
+            task_switch_renew_ms_ = frame.timestamp_ms;
+        }
+    }
     if (gesture_device_ == device_id && !CanArmGesture(device_id)) EndGesture();
     if (gesture_device_ == device_id && frame.gx && frame.gy && frame.gz) {
         const auto& cap = device_imu_caps_.at(device_id);

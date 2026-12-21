@@ -86,6 +86,7 @@ class GestureTracker {
 
 public:
     bool Visible() const { return opened_.has_value(); }
+    void OpenNow() { opened_ = 0; }
     GestureAction Selected() const { return static_cast<GestureAction>(slot_); }
     double Pointer() const {
         double a = std::abs(degrees_);

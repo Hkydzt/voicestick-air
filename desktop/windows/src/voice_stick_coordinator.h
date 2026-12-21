@@ -579,6 +579,9 @@ private:
     // while the audio stream is still closed and does not start a new recording.
     std::uint64_t suppress_reopen_until_ms_ = 0;
     bool task_switch_active_ = false;
+    GestureTracker task_switch_tracker_;
+    std::string task_switch_device_;
+    std::uint32_t task_switch_renew_ms_ = 0;
     bool wheel_mode_active_ = false;
     std::uint64_t tilt_suppress_until_ms_ = 0;
     std::uint64_t tilt_last_log_ms_ = 0;
