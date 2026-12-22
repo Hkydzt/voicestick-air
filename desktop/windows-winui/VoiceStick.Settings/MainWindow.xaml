@@ -335,16 +335,16 @@
                                     <Button Content="查看设备日志…" Click="ViewDeviceLog_Click" />
                                     <Button Content="打开配置文件夹" Click="OpenConfigFolder_Click" />
                                 </StackPanel>
-                            </StackPanel>
-                        </Border>
-                    </StackPanel>
-                        <Border Style="{StaticResource SettingsCard}">
+                                <Border Style="{StaticResource SettingsCard}">
                             <StackPanel Spacing="12">
                                 <TextBlock Style="{StaticResource CardHeading}" Text="更新源" />
                                 <TextBlock Style="{StaticResource Hint}" Text="检查更新使用的 GitHub 仓库（owner/repo），也可填自定义 manifest 地址。" />
                                 <TextBox x:Name="UpdateSourceBox" PlaceholderText="Hkydzt/voicestick-air" />
                             </StackPanel>
                         </Border>
+                    </StackPanel>
+                        </Border>
+                    </StackPanel>
                 </Grid>
             </ScrollViewer>
         </NavigationView>
